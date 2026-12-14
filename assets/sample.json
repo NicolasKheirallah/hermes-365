@@ -1,0 +1,82 @@
+[
+  {
+    "name": "pnp-teams-dev-samples-tab-bot-hermes-365",
+    "source": "pnp",
+    "title": "Hermes 365: Teams workspace for a local Hermes Agent organization",
+    "shortDescription": "Local-first Microsoft Teams tab, bot, Adaptive Cards, and message extensions that connect an existing Hermes Agent installation to Teams at zero fixed cloud cost.",
+    "url": "https://github.com/pnp/teams-dev-samples/tree/main/samples/tab-bot-hermes-365",
+    "downloadUrl": "https://pnp.github.io/download-partial/?url=https://github.com/pnp/teams-dev-samples/tree/main/samples/tab-bot-hermes-365",
+    "longDescription": [
+      "Hermes 365 turns Microsoft Teams into the chat, review, and approval surface for an existing, locally running Hermes Agent organization.",
+      "It ships a personal tab, a channel tab, one conversational bot, Adaptive Card approvals, and message extensions. A local Node.js integration service validates Entra and Bot Framework tokens, enforces tenant and user allowlists, and talks to the Hermes gateway over loopback only.",
+      "The sample demonstrates Teams SSO with Nested App Authentication, Fluent UI v9 with Teams theme sync, Server-Sent Events streaming, Graph least-privilege access (Sites.Selected, Planner, Calendar, Outlook drafts), and Tailscale Funnel ingress with no paid hosting."
+    ],
+    "creationDateTime": "2026-12-14",
+    "updateDateTime": "2026-12-14",
+    "products": [
+      "Microsoft Teams",
+      "Microsoft Entra ID",
+      "Microsoft Graph",
+      "SharePoint",
+      "Planner",
+      "Outlook"
+    ],
+    "metadata": [
+      { "key": "CLIENT-SIDE-DEV", "value": "React" },
+      { "key": "CLIENT-SIDE-DEV", "value": "TypeScript" },
+      { "key": "TEAMS-APP-TYPE", "value": "Tab" },
+      { "key": "TEAMS-APP-TYPE", "value": "Bot" },
+      { "key": "TEAMS-APP-TYPE", "value": "Message Extension" },
+      { "key": "TEAMS-TOOLKIT-VERSION", "value": "Not used" },
+      { "key": "API-PERMISSIONS", "value": "User.Read" },
+      { "key": "API-PERMISSIONS", "value": "Sites.Selected" },
+      { "key": "API-PERMISSIONS", "value": "Tasks.ReadWrite" },
+      { "key": "API-PERMISSIONS", "value": "Calendars.Read" },
+      { "key": "API-PERMISSIONS", "value": "Mail.ReadWrite" }
+    ],
+    "thumbnails": [
+      {
+        "type": "image",
+        "order": 100,
+        "url": "https://raw.githubusercontent.com/pnp/teams-dev-samples/main/samples/tab-bot-hermes-365/assets/screenshot.png",
+        "alt": "Organization overview with the Chief of Staff prompt bar, active projects, and specialist agents"
+      },
+      {
+        "type": "image",
+        "order": 101,
+        "url": "https://raw.githubusercontent.com/pnp/teams-dev-samples/main/samples/tab-bot-hermes-365/assets/screenshot-agents.png",
+        "alt": "Agent directory grouped by team"
+      },
+      {
+        "type": "image",
+        "order": 102,
+        "url": "https://raw.githubusercontent.com/pnp/teams-dev-samples/main/samples/tab-bot-hermes-365/assets/screenshot-projects.png",
+        "alt": "Project portfolio with the native Hermes Kanban board"
+      }
+    ],
+    "authors": [
+      {
+        "gitHubAccount": "NicolasKheirallah",
+        "pictureUrl": "https://github.com/NicolasKheirallah.png",
+        "name": "Nicolas Kheirallah"
+      }
+    ],
+    "references": [
+      {
+        "name": "Microsoft Teams developer documentation",
+        "description": "Build apps for Microsoft Teams",
+        "url": "https://learn.microsoft.com/microsoftteams/platform/"
+      },
+      {
+        "name": "Fluent UI React v9",
+        "description": "Fluent UI React components",
+        "url": "https://react.fluentui.dev/"
+      },
+      {
+        "name": "Hermes Agent",
+        "description": "Nous Research Hermes Agent",
+        "url": "https://github.com/NousResearch/hermes-agent"
+      }
+    ]
+  }
+]

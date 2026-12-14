@@ -191,6 +191,7 @@ export class HermesGatewayClient {
         body: JSON.stringify({
           prompt: input.prompt,
           input: input.prompt,
+          ...(input.sessionKey ? { session_id: input.sessionKey, session_key: input.sessionKey } : {}),
           metadata: {
             project_id: input.projectId ?? null,
             correlation_id: input.correlationId ?? null,
@@ -586,13 +587,18 @@ function parseSseFrame(frame: string, runId: string): RunEvent | null {
   }
 
   const timestamp =
-    typeof payload.timestamp === "string" ? payload.timestamp : new Date().toISOString();
-  const kind = String(payload.type ?? eventName ?? "delta").toLowerCase();
+    typeof payload.timestamp === "string"
+      ? payload.timestamp
+      : typeof payload.timestamp === "number"
+        ? new Date(payload.timestamp * 1000).toISOString()
+        : new Date().toISOString();
+  const kind = String(payload.event ?? payload.type ?? eventName ?? "delta").toLowerCase();
 
   switch (kind) {
     case "delta":
     case "text_delta":
     case "message_delta":
+    case "message.delta":
       return {
         type: "delta",
         runId,
@@ -600,23 +606,38 @@ function parseSseFrame(frame: string, runId: string): RunEvent | null {
         timestamp,
       };
     case "tool_call":
+    case "tool.started":
+    case "tool_started":
       return {
         type: "tool_call",
         runId,
-        toolName: String(payload.tool_name ?? payload.toolName ?? "unknown"),
-        summary: typeof payload.summary === "string" ? payload.summary : undefined,
+        toolName: String(payload.tool ?? payload.tool_name ?? payload.toolName ?? "unknown"),
+        summary:
+          typeof payload.preview === "string" && payload.preview
+            ? payload.preview
+            : typeof payload.summary === "string"
+              ? payload.summary
+              : undefined,
         timestamp,
       };
     case "tool_result":
+    case "tool.completed":
+    case "tool_completed":
       return {
         type: "tool_result",
         runId,
-        toolName: String(payload.tool_name ?? payload.toolName ?? "unknown"),
-        ok: Boolean(payload.ok ?? true),
-        summary: typeof payload.summary === "string" ? payload.summary : undefined,
+        toolName: String(payload.tool ?? payload.tool_name ?? payload.toolName ?? "unknown"),
+        ok: payload.error !== undefined ? !Boolean(payload.error) : Boolean(payload.ok ?? true),
+        summary:
+          typeof payload.preview === "string" && payload.preview
+            ? payload.preview
+            : typeof payload.summary === "string"
+              ? payload.summary
+              : undefined,
         timestamp,
       };
     case "approval_required":
+    case "approval.required":
       return {
         type: "approval_required",
         runId,
@@ -634,14 +655,18 @@ function parseSseFrame(frame: string, runId: string): RunEvent | null {
         timestamp,
       };
     case "clarify_required":
+    case "clarify.required":
+    case "clarification.required":
       return {
         type: "clarify_required",
         runId,
-        question: String(payload.question ?? ""),
+        question: String(payload.question ?? payload.prompt ?? ""),
         timestamp,
       };
     case "completed":
     case "done":
+    case "run.completed":
+    case "run_completed":
       return {
         type: "completed",
         runId,
@@ -650,20 +675,25 @@ function parseSseFrame(frame: string, runId: string): RunEvent | null {
       };
     case "failed":
     case "error":
+    case "run.failed":
+    case "run_failed":
       return {
         type: "failed",
         runId,
-        error: String(payload.error ?? "Run failed"),
+        error: String(payload.error ?? payload.message ?? "Run failed"),
         timestamp,
       };
     case "cancelled":
     case "stopped":
+    case "run.cancelled":
+    case "run.stopped":
       return {
         type: "cancelled",
         runId,
         timestamp,
       };
     case "heartbeat":
+    case "run.started":
       return {
         type: "heartbeat",
         runId,

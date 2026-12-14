@@ -220,7 +220,7 @@ export function ProjectsView({
     );
   };
 
-  const statuses = ["todo", "ready", "in_progress", "review", "blocked", "done"];
+  const statuses = ["todo", "scheduled", "ready", "in_progress", "review", "blocked", "done"];
 
   return (
     <div className={styles.page}>

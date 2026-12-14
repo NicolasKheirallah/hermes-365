@@ -477,8 +477,20 @@ export class HermesGatewayClient {
     const raw = await this.requestJson<Record<string, unknown> | Array<Record<string, unknown>>>(
       this.profilePath(profileSlug, `/api/sessions/${encodeURIComponent(sessionId)}/messages`)
     );
-    if (Array.isArray(raw)) return raw;
-    return Array.isArray(raw.messages) ? (raw.messages as Array<Record<string, unknown>>) : [];
+    const list = Array.isArray(raw)
+      ? raw
+      : Array.isArray(raw.data)
+        ? (raw.data as Array<Record<string, unknown>>)
+        : Array.isArray(raw.messages)
+          ? (raw.messages as Array<Record<string, unknown>>)
+          : [];
+    return list.map((m) => ({
+      ...m,
+      timestamp:
+        typeof m.timestamp === "number"
+          ? new Date(m.timestamp * 1000).toISOString()
+          : m.timestamp,
+    }));
   }
 
   async forkSession(profileSlug: string, sessionId: string): Promise<Record<string, unknown>> {

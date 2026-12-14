@@ -376,14 +376,21 @@ export function ConversationView({
     try {
       const msgs = await api.getSessionMessages(agent.slug, sessionId);
       setTurns(
-        msgs.map((m, idx) => ({
-          id: `hist-${idx}-${Date.now()}`,
-          role: m.role === "user" ? "user" : "agent",
-          text: m.content,
-          timestamp: m.timestamp
-            ? new Date(m.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-            : "",
-        }))
+        msgs
+          .filter(
+            (m) =>
+              (m.role === "user" || m.role === "assistant") &&
+              typeof m.content === "string" &&
+              m.content.trim().length > 0
+          )
+          .map((m, idx) => ({
+            id: `hist-${idx}-${Date.now()}`,
+            role: m.role === "user" ? "user" : "agent",
+            text: m.content,
+            timestamp: m.timestamp
+              ? new Date(m.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+              : "",
+          }))
       );
     } catch {
       setTurns([]);

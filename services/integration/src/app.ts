@@ -1212,7 +1212,15 @@ export function createIntegrationApp(deps: IntegrationAppDeps): {
   app.get("/api/v1/projects/:id/worktrees", requireEntraAuth, async (_req: AuthenticatedRequest, res: Response) => {
     try {
       const result = await cliBridge.listWorktrees();
-      res.json({ output: result.stdout });
+      const worktrees = result.stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l && !l.toLowerCase().startsWith("no worktrees"))
+        .map((line) => {
+          const parts = line.split(/\s+/);
+          return { branch: parts[0] ?? line, path: parts.slice(1).join(" ") || line };
+        });
+      res.json({ worktrees, output: result.stdout });
     } catch (err) {
       handleError(err, res);
     }

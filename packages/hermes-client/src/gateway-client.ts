@@ -363,6 +363,7 @@ export class HermesGatewayClient {
       this.profilePath(profileSlug, "/api/sessions")
     );
     if (Array.isArray(raw)) return raw;
+    if (Array.isArray(raw.data)) return raw.data as Array<Record<string, unknown>>;
     return Array.isArray(raw.sessions) ? (raw.sessions as Array<Record<string, unknown>>) : [];
   }
 

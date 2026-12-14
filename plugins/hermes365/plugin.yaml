@@ -1,0 +1,12 @@
+name: hermes365
+version: 0.1.0
+description: "Thin optional Hermes 365 bridge plugin exposing structured metadata and approval hooks without modifying Hermes core."
+author: Hermes 365 Contributors
+kind: standalone
+manifest_version: 2
+api_version: 1
+requires_hermes: ">=0.23.1"
+license: MIT
+tags: [teams, microsoft365, collaboration, approvals]
+provides_tools: []
+provides_hooks: []

@@ -1,0 +1,264 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
+import { AllowlistPolicy, EntraJwtVerifier } from "@hermes365/auth";
+import { HermesGatewayClient } from "@hermes365/hermes-client";
+import { Hermes365Store } from "@hermes365/persistence";
+import type { OutgoingTeamsMessage, ProactiveSender } from "@hermes365/teams-adapter";
+import { createIntegrationApp } from "../services/integration/src/app.js";
+import { ConfiguredTunnelProvider } from "../services/integration/src/tunnel.js";
+
+describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
+  const tenantId = "11111111-1111-1111-1111-111111111111";
+  const clientId = "22222222-2222-2222-2222-222222222222";
+  const ownerOid = "33333333-3333-3333-3333-333333333333";
+  const apiKey = "test-hermes-api-server-key-strong-1234";
+
+  let mockHermesServer: http.Server;
+  let mockHermesUrl = "";
+  let integrationServer: http.Server;
+  let integrationUrl = "";
+  let validToken = "";
+  let store: Hermes365Store;
+  const proactiveMessages: OutgoingTeamsMessage[] = [];
+  const submittedApprovals: Array<Record<string, unknown>> = [];
+
+  beforeAll(async () => {
+    // 1. Start mock Hermes v0.23.1 gateway on loopback
+    mockHermesServer = http.createServer((req, res) => {
+      if (req.headers.authorization !== `Bearer ${apiKey}`) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+
+      if (req.url === "/health/detailed") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "ok", version: "0.23.1" }));
+        return;
+      }
+      if (req.url === "/v1/capabilities") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ runs: true, profile_multiplexing: true, room_grants: true, jobs: true }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/p/chief-of-staff/v1/runs") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ run_id: "run-mock-1", status: "running", session_id: "sess-1" }));
+        return;
+      }
+      if (req.method === "GET" && req.url === "/p/chief-of-staff/v1/runs/run-mock-1/events") {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(
+          `event: approval_required\ndata: ${JSON.stringify({
+            type: "approval_required",
+            approval_id: "appr-mock-1",
+            action_type: "git_push",
+            summary: "Push branch feature/phase-1",
+            resource_target: "origin/feature/phase-1",
+            risk_level: "high",
+          })}\n\n`
+        );
+        res.write(
+          `event: completed\ndata: ${JSON.stringify({
+            type: "completed",
+            output_text: "<think>hidden</think>Chief of Staff briefed the portfolio. Key: sk-proj-123456789012345678901234",
+          })}\n\n`
+        );
+        res.end();
+        return;
+      }
+      if (req.method === "POST" && req.url === "/p/chief-of-staff/v1/runs/run-mock-1/approval") {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", () => {
+          submittedApprovals.push(JSON.parse(body));
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true }));
+        });
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => mockHermesServer.listen(0, "127.0.0.1", resolve));
+    mockHermesUrl = `http://127.0.0.1:${(mockHermesServer.address() as AddressInfo).port}`;
+
+    // 2. Mint local RS256 Entra test token
+    const { publicKey, privateKey } = await generateKeyPair("RS256");
+    const jwk = await exportJWK(publicKey);
+    jwk.kid = "int-test-1";
+    validToken = await new SignJWT({ oid: ownerOid, tid: tenantId, name: "Owner" })
+      .setProtectedHeader({ alg: "RS256", kid: "int-test-1" })
+      .setIssuer(`https://login.microsoftonline.com/${tenantId}/v2.0`)
+      .setAudience(clientId)
+      .setIssuedAt()
+      .setExpirationTime("5m")
+      .sign(privateKey);
+
+    store = new Hermes365Store(":memory:");
+    const allowlist = new AllowlistPolicy({
+      allowedTenantId: tenantId,
+      allowedUserOids: [ownerOid],
+    });
+    const jwtVerifier = new EntraJwtVerifier({
+      tenantId,
+      clientId,
+      allowlist,
+      jwksResolver: createLocalJWKSet({ keys: [jwk] }),
+    });
+    const hermesClient = new HermesGatewayClient({
+      baseUrl: mockHermesUrl,
+      apiServerKey: apiKey,
+    });
+    const proactiveSender: ProactiveSender = {
+      async send(msg) {
+        proactiveMessages.push(msg);
+      },
+    };
+
+    const { app } = createIntegrationApp({
+      config: {
+        host: "127.0.0.1",
+        port: 0,
+        localDiagPort: 0,
+        publicBaseUrl: "https://mac.tailnet.ts.net",
+        hermesHome: "/tmp/unused",
+        hermesGatewayUrl: mockHermesUrl,
+        hermesApiServerKey: apiKey,
+        defaultChiefOfStaffSlug: "chief-of-staff",
+        dbPath: ":memory:",
+        entraTenantId: tenantId,
+        entraClientId: clientId,
+        allowedTenantId: tenantId,
+        allowedUserOids: [ownerOid],
+        botAppId: "",
+        botAppPassword: "",
+        botTenantId: "",
+        tunnelProvider: "tailscale",
+        maxConcurrentRuns: 3,
+        approvalTtlSeconds: 3600,
+      },
+      store,
+      hermesClient,
+      jwtVerifier,
+      allowlist,
+      tunnelProvider: new ConfiguredTunnelProvider("tailscale", "https://mac.tailnet.ts.net"),
+      proactiveSender,
+      discoverProfiles: () => [
+        {
+          slug: "chief-of-staff",
+          displayName: "Chief of Staff",
+          description: "Routes work across teams.",
+          sectionId: "sec-ops",
+          sectionName: "Personal Operations",
+          model: "deepseek-v4.1-flash",
+          provider: "ollama",
+          skills: [],
+          status: "idle",
+          isChiefOfStaff: true,
+          activeRunCount: 0,
+        },
+      ],
+      verifyBotRequest: async () => undefined,
+    });
+
+    integrationServer = http.createServer(app);
+    await new Promise<void>((resolve) => integrationServer.listen(0, "127.0.0.1", resolve));
+    integrationUrl = `http://127.0.0.1:${(integrationServer.address() as AddressInfo).port}`;
+  });
+
+  afterAll(() => {
+    integrationServer?.close();
+    mockHermesServer?.close();
+    store?.close();
+  });
+
+  it("exposes minimal /healthz publicly and enforces Entra auth on /api/v1/*", async () => {
+    const healthz = await fetch(`${integrationUrl}/healthz`);
+    expect(healthz.status).toBe(200);
+    expect(await healthz.json()).toEqual({ status: "ok" });
+
+    const unauth = await fetch(`${integrationUrl}/api/v1/agents`);
+    expect(unauth.status).toBe(401);
+
+    const authAgents = await fetch(`${integrationUrl}/api/v1/agents`, {
+      headers: { Authorization: `Bearer ${validToken}` },
+    });
+    expect(authAgents.status).toBe(200);
+    const data = (await authAgents.json()) as { agents: Array<{ slug: string }> };
+    expect(data.agents[0]?.slug).toBe("chief-of-staff");
+  });
+
+  it("routes Teams DM -> Hermes async run -> sanitized proactive card + approval card -> backend-verified approval", async () => {
+    const botRes = await fetch(`${integrationUrl}/api/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer mock-bot-jwt" },
+      body: JSON.stringify({
+        type: "message",
+        id: "teams-act-1",
+        text: "<at>Hermes 365</at> Give me a portfolio briefing",
+        serviceUrl: "https://smba.trafficmanager.net/emea/",
+        conversation: { id: "conv-1", tenantId },
+        from: { id: "29:abc", aadObjectId: ownerOid },
+      }),
+    });
+    expect(botRes.status).toBe(202);
+
+    // Wait briefly for async SSE delivery
+    await new Promise((r) => setTimeout(r, 150));
+
+    expect(proactiveMessages.length).toBe(2);
+    const approvalCard = proactiveMessages[0]?.card;
+    const responseCard = proactiveMessages[1]?.card;
+    expect(JSON.stringify(approvalCard)).toContain("Approval Required");
+    expect(JSON.stringify(responseCard)).toContain("Chief of Staff briefed the portfolio.");
+    expect(JSON.stringify(responseCard)).not.toContain("hidden");
+    expect(JSON.stringify(responseCard)).toContain("[REDACTED_API_KEY]");
+
+    // Approve via authenticated /api/v1/approvals/:id/decide
+    const pendingRes = await fetch(`${integrationUrl}/api/v1/approvals`, {
+      headers: { Authorization: `Bearer ${validToken}` },
+    });
+    const pendingData = (await pendingRes.json()) as {
+      approvals: Array<{ id: string; nonce: string }>;
+    };
+    expect(pendingData.approvals).toHaveLength(1);
+    const pending = pendingData.approvals[0]!;
+
+    const decideRes = await fetch(`${integrationUrl}/api/v1/approvals/${pending.id}/decide`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${validToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        decision: "approved",
+        nonce: pending.nonce,
+        reason: "Verified in test",
+      }),
+    });
+    expect(decideRes.status).toBe(200);
+    expect(submittedApprovals).toHaveLength(1);
+    expect(submittedApprovals[0]?.approved).toBe(true);
+
+    // Duplicate Teams activity ID is ignored
+    const dupRes = await fetch(`${integrationUrl}/api/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer mock-bot-jwt" },
+      body: JSON.stringify({
+        type: "message",
+        id: "teams-act-1",
+        text: "Replay attempt",
+        serviceUrl: "https://smba.trafficmanager.net/emea/",
+        conversation: { id: "conv-1", tenantId },
+        from: { id: "29:abc", aadObjectId: ownerOid },
+      }),
+    });
+    expect(dupRes.status).toBe(200);
+    expect((await dupRes.json()).status).toBe("duplicate_ignored");
+  });
+});

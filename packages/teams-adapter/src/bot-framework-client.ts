@@ -1,0 +1,175 @@
+import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
+import { AuthenticationError, isAllowedBotServiceUrl } from "@hermes365/auth";
+import type { OutgoingTeamsMessage, ProactiveSender } from "./bot-handler.js";
+
+const BOT_FRAMEWORK_JWKS_URL = "https://login.botframework.com/v1/.well-known/keys";
+const BOT_FRAMEWORK_ISSUER = "https://api.botframework.com";
+
+export interface BotFrameworkJwtVerifierOptions {
+  botAppId: string;
+  jwksResolver?: JWTVerifyGetKey;
+}
+
+/**
+ * Verifies inbound Microsoft Bot Framework JWTs on POST /api/messages against
+ * Microsoft's Bot Framework OpenID/JWKS signing keys.
+ */
+export class BotFrameworkJwtVerifier {
+  private readonly jwks: JWTVerifyGetKey;
+  private readonly botAppId: string;
+
+  constructor(options: BotFrameworkJwtVerifierOptions) {
+    if (!options.botAppId.trim()) {
+      throw new Error("BotFrameworkJwtVerifier requires non-empty botAppId.");
+    }
+    this.botAppId = options.botAppId.trim();
+    this.jwks = options.jwksResolver ?? createRemoteJWKSet(new URL(BOT_FRAMEWORK_JWKS_URL));
+  }
+
+  async verifyAuthorizationHeader(authHeader: string | undefined): Promise<void> {
+    if (!authHeader) {
+      throw new AuthenticationError("Missing Bot Framework Authorization header.");
+    }
+    const [scheme, token] = authHeader.split(" ");
+    if (!scheme || scheme.toLowerCase() !== "bearer" || !token) {
+      throw new AuthenticationError("Bot Framework Authorization header must use Bearer scheme.");
+    }
+    try {
+      await jwtVerify(token.trim(), this.jwks, {
+        issuer: BOT_FRAMEWORK_ISSUER,
+        audience: this.botAppId,
+        algorithms: ["RS256"],
+      });
+    } catch (err) {
+      throw new AuthenticationError(
+        `Invalid Bot Framework JWT: ${err instanceof Error ? err.message : "verification failed"}`
+      );
+    }
+  }
+}
+
+export interface BotFrameworkProactiveSenderOptions {
+  botAppId: string;
+  botAppPassword: string;
+  botTenantId: string;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Acquires single-tenant Bot Framework OAuth2 client_credentials tokens and delivers
+ * proactive messages / Adaptive Cards to Teams conversations.
+ */
+export class BotFrameworkProactiveSender implements ProactiveSender {
+  private readonly fetchImpl: typeof fetch;
+  private cachedToken: { token: string; expiresAtMs: number } | null = null;
+
+  constructor(private readonly options: BotFrameworkProactiveSenderOptions) {
+    this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  private async getAccessToken(): Promise<string> {
+    if (this.cachedToken && Date.now() < this.cachedToken.expiresAtMs - 60_000) {
+      return this.cachedToken.token;
+    }
+
+    const tokenUrl = `https://login.microsoftonline.com/${encodeURIComponent(this.options.botTenantId)}/oauth2/v2.0/token`;
+    const body = new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: this.options.botAppId,
+      client_secret: this.options.botAppPassword,
+      scope: "https://api.botframework.com/.default",
+    });
+
+    const res = await this.fetchImpl(tokenUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`Bot OAuth token acquisition failed (${res.status}): ${errText}`);
+    }
+
+    const data = (await res.json()) as { access_token: string; expires_in?: number };
+    const ttlSec = Number(data.expires_in ?? 3599);
+    this.cachedToken = {
+      token: data.access_token,
+      expiresAtMs: Date.now() + ttlSec * 1000,
+    };
+    return data.access_token;
+  }
+
+  async send(message: OutgoingTeamsMessage): Promise<{ activityId: string | null }> {
+    if (!isAllowedBotServiceUrl(message.serviceUrl)) {
+      throw new Error(`Refusing proactive delivery to untrusted serviceUrl: ${message.serviceUrl}`);
+    }
+
+    const token = await this.getAccessToken();
+    const base = message.serviceUrl.replace(/\/+$/, "");
+    const url = `${base}/v3/conversations/${encodeURIComponent(message.conversationId)}/activities`;
+
+    const activity: Record<string, unknown> = {
+      type: "message",
+      text: message.text ?? "",
+    };
+
+    if (message.card) {
+      activity.attachments = [
+        {
+          contentType: "application/vnd.microsoft.card.adaptive",
+          content: message.card,
+        },
+      ];
+    }
+
+    const res = await this.fetchImpl(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(activity),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`Teams proactive send failed (${res.status}): ${errText}`);
+    }
+    const body = (await res.json().catch(() => ({}))) as { id?: string };
+    return { activityId: typeof body.id === "string" ? body.id : null };
+  }
+
+  async updateActivity(params: {
+    conversationId: string;
+    serviceUrl: string;
+    activityId: string;
+    card: OutgoingTeamsMessage["card"];
+  }): Promise<void> {
+    if (!isAllowedBotServiceUrl(params.serviceUrl)) {
+      throw new Error(`Refusing activity update to untrusted serviceUrl: ${params.serviceUrl}`);
+    }
+    const token = await this.getAccessToken();
+    const base = params.serviceUrl.replace(/\/+$/, "");
+    const url = `${base}/v3/conversations/${encodeURIComponent(params.conversationId)}/activities/${encodeURIComponent(params.activityId)}`;
+
+    const res = await this.fetchImpl(url, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        type: "message",
+        attachments: params.card
+          ? [{ contentType: "application/vnd.microsoft.card.adaptive", content: params.card }]
+          : [],
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`Teams activity update failed (${res.status}): ${errText}`);
+    }
+  }
+}

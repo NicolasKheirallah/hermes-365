@@ -1,0 +1,10 @@
+# Optional alternative to Tailscale Funnel: Cloudflare Named Tunnel
+# Replace placeholders and run: cloudflared tunnel --config config.yml run
+
+tunnel: REPLACE_WITH_TUNNEL_UUID
+credentials-file: /Users/REPLACE_WITH_USER/.cloudflared/REPLACE_WITH_TUNNEL_UUID.json
+
+ingress:
+  - hostname: hermes365.yourdomain.com
+    service: http://127.0.0.1:3978
+  - service: http_status:404

@@ -1,0 +1,11 @@
+# Contributing to Hermes 365
+
+Contributions are welcome under the Microsoft 365 & Power Platform Community (PnP) guidelines.
+
+## Engineering rules
+
+1. **Do not fork Hermes core:** Communicate strictly through documented Hermes HTTP/SSE/CLI interfaces or a thin plugin under `plugins/hermes365/`.
+2. **Keep security fail-closed:** Every inbound Teams activity and `/api/v1/*` request must validate JWT signatures and enforce tenant and user allowlists. Never commit `.env`, tenant IDs, or credentials.
+3. **Follow Fluent UI v9 and WCAG 2.2 AA:** Use `@fluentui/react-components` semantic tokens synced to Teams Light, Dark, and High-Contrast themes.
+4. **Support macOS and Windows:** Keep Node.js code cross-platform (use `node:path` and `node:os` rather than hardcoded Unix paths), and provide PowerShell equivalents for shell scripts.
+5. **Run all checks before opening a PR:** Run `pnpm build`, `pnpm test`, and (on macOS) `cd apps/macos && swift test`. Clearly distinguish mocked tests from live M365 tenant checks.

@@ -1,0 +1,28 @@
+{
+  "name": "@hermes365/integration",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@hermes365/auth": "workspace:*",
+    "@hermes365/contracts": "workspace:*",
+    "@hermes365/hermes-client": "workspace:*",
+    "@hermes365/microsoft-graph": "workspace:*",
+    "@hermes365/persistence": "workspace:*",
+    "@hermes365/project-management": "workspace:*",
+    "@hermes365/teams-adapter": "workspace:*",
+    "express": "^5.1.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.1"
+  }
+}

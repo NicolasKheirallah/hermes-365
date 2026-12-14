@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+*.tsbuildinfo
+
+# Local secrets & environment
+.env
+.env.local
+.env.*.local
+
+# Local SQLite databases & runtime data
+*.db
+*.db-shm
+*.db-wal
+.hermes365/
+
+# Generated Teams packages (contain tenant-specific IDs)
+apps/teams/build/
+apps/teams/*.zip
+apps/teams/manifest.json
+
+# macOS SwiftPM build cache
+apps/macos/.build/
+.unslopovich/
+
+# macOS / IDE
+.DS_Store
+*.swp
+.vscode/
+.idea/
+coverage/

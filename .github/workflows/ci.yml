@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - name: Secret leak check
+        run: |
+          if git grep -E "(BOT_APP_PASSWORD|API_SERVER_KEY)=[A-Za-z0-9._~+/=-]{20,}" -- ':!.env.example' ':!tests/'; then
+            echo "Potential hardcoded secret detected!"
+            exit 1
+          fi
+      - run: pnpm build
+      - run: pnpm test
+      - name: Build & Test macOS Companion (SwiftPM)
+        run: cd apps/macos && swift build && swift test

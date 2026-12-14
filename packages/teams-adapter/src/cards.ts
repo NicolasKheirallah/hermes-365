@@ -1,0 +1,432 @@
+import type { AgentProfile, ApprovalRequest, HealthDetailed } from "@hermes365/contracts";
+import { sanitizeForTeams } from "@hermes365/auth";
+
+export interface AdaptiveCardPayload {
+  type: "AdaptiveCard";
+  $schema: string;
+  version: "1.5";
+  body: Array<Record<string, unknown>>;
+  actions?: Array<Record<string, unknown>>;
+}
+
+const SCHEMA_URL = "http://adaptivecards.io/schemas/adaptive-card.json";
+
+export function buildAgentResponseCard(params: {
+  agent: Pick<AgentProfile, "slug" | "displayName" | "sectionName" | "model">;
+  text: string;
+  runId: string;
+  deepLinkUrl?: string;
+}): AdaptiveCardPayload {
+  const safeText = sanitizeForTeams(params.text) || "(No output returned)";
+  const metaParts = [params.agent.sectionName, params.agent.model].filter(Boolean);
+
+  const actions: Array<Record<string, unknown>> = [];
+  if (params.deepLinkUrl) {
+    actions.push({
+      type: "Action.OpenUrl",
+      title: "Inspect in Hermes 365",
+      url: params.deepLinkUrl,
+    });
+  }
+
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      {
+        type: "TextBlock",
+        text: params.agent.displayName,
+        weight: "Bolder",
+        size: "Medium",
+        wrap: true,
+      },
+      {
+        type: "TextBlock",
+        text: metaParts.length > 0 ? `Hermes Agent · ${metaParts.join(" · ")}` : `Hermes Agent · ${params.agent.slug}`,
+        isSubtle: true,
+        size: "Small",
+        spacing: "None",
+        wrap: true,
+      },
+      {
+        type: "TextBlock",
+        text: safeText,
+        wrap: true,
+        spacing: "Medium",
+      },
+      {
+        type: "TextBlock",
+        text: `Run ID: ${params.runId}`,
+        isSubtle: true,
+        size: "Small",
+        spacing: "Medium",
+      },
+    ],
+    actions: actions.length > 0 ? actions : undefined,
+  };
+}
+
+export function buildApprovalCard(params: {
+  approval: ApprovalRequest;
+  deepLinkUrl?: string;
+}): AdaptiveCardPayload {
+  const { approval } = params;
+  const actions: Array<Record<string, unknown>> = [
+    {
+      type: "Action.Submit",
+      title: "Approve",
+      style: "positive",
+      data: {
+        action: "h365_approval",
+        approvalId: approval.id,
+        nonce: approval.nonce,
+        decision: "approved",
+      },
+    },
+    {
+      type: "Action.Submit",
+      title: "Deny",
+      style: "destructive",
+      data: {
+        action: "h365_approval",
+        approvalId: approval.id,
+        nonce: approval.nonce,
+        decision: "denied",
+      },
+    },
+  ];
+
+  if (params.deepLinkUrl) {
+    actions.push({
+      type: "Action.OpenUrl",
+      title: "Inspect",
+      url: params.deepLinkUrl,
+    });
+  }
+
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      {
+        type: "TextBlock",
+        text: "Approval Required",
+        weight: "Bolder",
+        size: "Medium",
+        color: approval.riskLevel === "critical" || approval.riskLevel === "high" ? "Attention" : "Warning",
+      },
+      {
+        type: "TextBlock",
+        text: sanitizeForTeams(approval.summary),
+        wrap: true,
+        spacing: "Small",
+      },
+      {
+        type: "FactSet",
+        facts: [
+          { title: "Agent", value: approval.profileSlug },
+          { title: "Action", value: approval.actionType },
+          { title: "Target", value: sanitizeForTeams(approval.resourceTarget) },
+          { title: "Risk", value: approval.riskLevel.toUpperCase() },
+          { title: "Expires", value: approval.expiresAt },
+        ],
+      },
+    ],
+    actions,
+  };
+}
+
+/**
+ * Immutable post-decision Adaptive Card replacing Approve/Deny buttons via PUT /activities/{id}.
+ */
+export function buildApprovalDecisionReceiptCard(approval: ApprovalRequest): AdaptiveCardPayload {
+  const isApproved = approval.status === "approved";
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      {
+        type: "TextBlock",
+        text: isApproved ? "Approval Granted" : `Approval ${approval.status.toUpperCase()}`,
+        weight: "Bolder",
+        size: "Medium",
+        color: isApproved ? "Good" : "Attention",
+      },
+      {
+        type: "TextBlock",
+        text: sanitizeForTeams(approval.summary),
+        wrap: true,
+        spacing: "Small",
+      },
+      {
+        type: "FactSet",
+        facts: [
+          { title: "Agent", value: approval.profileSlug },
+          { title: "Target", value: sanitizeForTeams(approval.resourceTarget) },
+          { title: "Decision", value: approval.status.toUpperCase() },
+          { title: "Decided At", value: approval.decidedAt ?? new Date().toISOString() },
+        ],
+      },
+    ],
+  };
+}
+
+export function buildOfflineCard(reason: string): AdaptiveCardPayload {
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      {
+        type: "TextBlock",
+        text: "Local Hermes Runtime Unavailable",
+        weight: "Bolder",
+        size: "Medium",
+        color: "Attention",
+      },
+      {
+        type: "TextBlock",
+        text: sanitizeForTeams(reason),
+        wrap: true,
+      },
+      {
+        type: "TextBlock",
+        text: "No work was fabricated or silently discarded. Verify that your Mac is awake and `hermes gateway` is running.",
+        isSubtle: true,
+        size: "Small",
+        wrap: true,
+      },
+    ],
+  };
+}
+
+export function buildStatusCard(health: HealthDetailed): AdaptiveCardPayload {
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      {
+        type: "TextBlock",
+        text: `Hermes 365 Status — ${health.status.toUpperCase()}`,
+        weight: "Bolder",
+        size: "Medium",
+      },
+      {
+        type: "FactSet",
+        facts: [
+          { title: "Hermes Gateway", value: health.hermes.gatewayReachable ? "Connected" : "Offline" },
+          { title: "Hermes Version", value: health.hermes.hermesVersion ?? "Unavailable" },
+          { title: "Tunnel", value: `${health.tunnel.provider} (${health.tunnel.connected ? "connected" : "disconnected"})` },
+          { title: "Agents", value: `${health.discoveredAgentsCount.value ?? 0} (${health.discoveredAgentsCount.provenance})` },
+          { title: "Active Runs", value: `${health.activeRunsCount.value ?? 0} (${health.activeRunsCount.provenance})` },
+          { title: "Pending Approvals", value: `${health.pendingApprovalsCount.value ?? 0} (${health.pendingApprovalsCount.provenance})` },
+        ],
+      },
+    ],
+  };
+}
+
+export function buildProjectProposalCard(params: {
+  proposalId: string;
+  name: string;
+  objectives: string;
+  recommendedAgents: string[];
+  nonce: string;
+}): AdaptiveCardPayload {
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      { type: "TextBlock", text: `Project Proposal: ${sanitizeForTeams(params.name)}`, weight: "Bolder", size: "Medium", wrap: true },
+      { type: "TextBlock", text: sanitizeForTeams(params.objectives), wrap: true },
+      {
+        type: "FactSet",
+        facts: [
+          { title: "Recommended Agents", value: params.recommendedAgents.join(", ") },
+          { title: "Isolation", value: "Dedicated Git worktrees + Standard Guardrails" },
+        ],
+      },
+    ],
+    actions: [
+      {
+        type: "Action.Submit",
+        title: "Approve & Provision",
+        style: "positive",
+        data: { action: "h365_project_proposal", proposalId: params.proposalId, nonce: params.nonce, decision: "approved" },
+      },
+      {
+        type: "Action.Submit",
+        title: "Decline",
+        data: { action: "h365_project_proposal", proposalId: params.proposalId, nonce: params.nonce, decision: "denied" },
+      },
+    ],
+  };
+}
+
+export function buildTaskAssignmentCard(params: {
+  taskId: string;
+  title: string;
+  assignee: string;
+  boardSlug: string;
+}): AdaptiveCardPayload {
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      { type: "TextBlock", text: "Task Assigned", weight: "Bolder", size: "Medium" },
+      { type: "TextBlock", text: sanitizeForTeams(params.title), wrap: true },
+      {
+        type: "FactSet",
+        facts: [
+          { title: "Task ID", value: params.taskId },
+          { title: "Assignee", value: params.assignee },
+          { title: "Kanban Board", value: params.boardSlug },
+        ],
+      },
+    ],
+  };
+}
+
+export function buildExecutionProgressCard(params: {
+  runId: string;
+  profileSlug: string;
+  stepSummary: string;
+  status: string;
+}): AdaptiveCardPayload {
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      { type: "TextBlock", text: `Execution Progress · ${params.profileSlug}`, weight: "Bolder", size: "Medium" },
+      { type: "TextBlock", text: sanitizeForTeams(params.stepSummary), wrap: true },
+      { type: "TextBlock", text: `Run ${params.runId} · ${params.status}`, isSubtle: true, size: "Small" },
+    ],
+  };
+}
+
+export function buildArchitectureProposalCard(params: {
+  title: string;
+  summary: string;
+  risks: string[];
+  authorSlug: string;
+}): AdaptiveCardPayload {
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      { type: "TextBlock", text: `Architecture Proposal: ${sanitizeForTeams(params.title)}`, weight: "Bolder", size: "Medium", wrap: true },
+      { type: "TextBlock", text: sanitizeForTeams(params.summary), wrap: true },
+      {
+        type: "FactSet",
+        facts: [
+          { title: "Author Agent", value: params.authorSlug },
+          { title: "Key Risks", value: params.risks.map(sanitizeForTeams).join("; ") || "None noted" },
+        ],
+      },
+    ],
+  };
+}
+
+export function buildAgentQuestionCard(params: {
+  runId: string;
+  profileSlug: string;
+  question: string;
+}): AdaptiveCardPayload {
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      { type: "TextBlock", text: `Clarification Requested by ${params.profileSlug}`, weight: "Bolder", size: "Medium" },
+      { type: "TextBlock", text: sanitizeForTeams(params.question), wrap: true },
+      { type: "Input.Text", id: "clarificationAnswer", placeholder: "Enter your answer...", isMultiline: true },
+    ],
+    actions: [
+      {
+        type: "Action.Submit",
+        title: "Reply to Agent",
+        style: "positive",
+        data: { action: "h365_clarify", runId: params.runId, profileSlug: params.profileSlug },
+      },
+    ],
+  };
+}
+
+export function buildPullRequestReviewCard(params: {
+  branchName: string;
+  summary: string;
+  reviewerSlug: string;
+  verdict: "approved" | "changes_requested" | "pending";
+}): AdaptiveCardPayload {
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      { type: "TextBlock", text: `Worktree Review · ${params.branchName}`, weight: "Bolder", size: "Medium" },
+      { type: "TextBlock", text: sanitizeForTeams(params.summary), wrap: true },
+      {
+        type: "FactSet",
+        facts: [
+          { title: "Reviewer", value: params.reviewerSlug },
+          { title: "Verdict", value: params.verdict.toUpperCase() },
+        ],
+      },
+    ],
+  };
+}
+
+export function buildMilestoneCompletionCard(params: {
+  projectName: string;
+  milestone: string;
+  completedCount: number;
+}): AdaptiveCardPayload {
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      { type: "TextBlock", text: `Milestone Completed: ${sanitizeForTeams(params.milestone)}`, weight: "Bolder", size: "Medium", color: "Good" },
+      {
+        type: "FactSet",
+        facts: [
+          { title: "Project", value: sanitizeForTeams(params.projectName) },
+          { title: "Tasks Completed", value: String(params.completedCount) },
+        ],
+      },
+    ],
+  };
+}
+
+export function buildBlockerEscalationCard(params: {
+  projectName: string;
+  taskId: string;
+  blockerReason: string;
+  ownerAgent: string;
+}): AdaptiveCardPayload {
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      { type: "TextBlock", text: "Blocker Escalation", weight: "Bolder", size: "Medium", color: "Attention" },
+      { type: "TextBlock", text: sanitizeForTeams(params.blockerReason), wrap: true },
+      {
+        type: "FactSet",
+        facts: [
+          { title: "Project", value: sanitizeForTeams(params.projectName) },
+          { title: "Task", value: params.taskId },
+          { title: "Escalated By", value: params.ownerAgent },
+        ],
+      },
+    ],
+  };
+}

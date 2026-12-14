@@ -1,0 +1,112 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.19/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.19",
+  "version": "0.1.0",
+  "id": "${TEAMS_APP_ID}",
+  "developer": {
+    "name": "Hermes 365 (Self-Hosted)",
+    "websiteUrl": "https://${PUBLIC_DOMAIN}",
+    "privacyUrl": "https://${PUBLIC_DOMAIN}/privacy",
+    "termsOfUseUrl": "https://${PUBLIC_DOMAIN}/terms"
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "name": {
+    "short": "Hermes 365",
+    "full": "Hermes 365 — Agent Collaboration Workspace"
+  },
+  "description": {
+    "short": "Collaborate with your local Hermes Agent organization in Teams.",
+    "full": "Local-first Microsoft Teams workspace connecting to your existing Hermes Agent profiles, projects, Kanban boards, and autonomous workflows."
+  },
+  "accentColor": "#5B5FC7",
+  "supportsChannelFeatures": "tier1",
+  "staticTabs": [
+    {
+      "entityId": "hermes365-home",
+      "name": "Workspace",
+      "contentUrl": "https://${PUBLIC_DOMAIN}/app/",
+      "websiteUrl": "https://${PUBLIC_DOMAIN}/app/",
+      "scopes": ["personal"]
+    },
+    {
+      "entityId": "hermes365-chief",
+      "name": "Chief of Staff",
+      "contentUrl": "https://${PUBLIC_DOMAIN}/app/chief-of-staff",
+      "websiteUrl": "https://${PUBLIC_DOMAIN}/app/chief-of-staff",
+      "scopes": ["personal"]
+    },
+    {
+      "entityId": "hermes365-approvals",
+      "name": "Approvals",
+      "contentUrl": "https://${PUBLIC_DOMAIN}/app/approvals",
+      "websiteUrl": "https://${PUBLIC_DOMAIN}/app/approvals",
+      "scopes": ["personal"]
+    }
+  ],
+  "configurableTabs": [
+    {
+      "configurationUrl": "https://${PUBLIC_DOMAIN}/app/channel-config",
+      "canUpdateConfiguration": true,
+      "scopes": ["team", "groupChat"]
+    }
+  ],
+  "bots": [
+    {
+      "botId": "${BOT_APP_ID}",
+      "scopes": ["personal", "team", "groupChat"],
+      "supportsFiles": true,
+      "isNotificationOnly": false,
+      "commandLists": [
+        {
+          "scopes": ["personal", "team", "groupChat"],
+          "commands": [
+            {
+              "title": "status",
+              "description": "Show Hermes 365 gateway, tunnel, and active run status"
+            },
+            {
+              "title": "agent",
+              "description": "Route a prompt to a specific Hermes profile (/agent <slug> <prompt>)"
+            },
+            {
+              "title": "approvals",
+              "description": "List pending human approval requests"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "composeExtensions": [
+    {
+      "botId": "${BOT_APP_ID}",
+      "commands": [
+        {
+          "id": "createTaskFromMessage",
+          "type": "action",
+          "context": ["message"],
+          "title": "Create Hermes Task",
+          "description": "Convert this Teams message into a native Hermes Kanban task",
+          "fetchTask": true
+        },
+        {
+          "id": "captureDecisionFromMessage",
+          "type": "action",
+          "context": ["message"],
+          "title": "Record Project Decision",
+          "description": "Capture this message in the project decision log",
+          "fetchTask": true
+        }
+      ]
+    }
+  ],
+  "permissions": ["identity", "messageTeamMembers"],
+  "validDomains": ["${PUBLIC_DOMAIN}"],
+  "webApplicationInfo": {
+    "id": "${ENTRA_CLIENT_ID}",
+    "resource": "api://${PUBLIC_DOMAIN}/${ENTRA_CLIENT_ID}"
+  }
+}

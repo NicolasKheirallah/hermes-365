@@ -150,6 +150,7 @@ const useStyles = makeStyles({
   },
   taskActionButton: {
     minHeight: "44px",
+    ":disabled": { color: tokens.colorNeutralForeground3 },
   },
   taskRow: {
     padding: "8px 4px",
@@ -970,7 +971,7 @@ export function KanbanView({
                   <div>
                     <Caption1 className={styles.fieldLabel}>New board slug</Caption1>
                     <Input
-                      style={{ minHeight: "44px" }}
+                      style={{ width: "100%", minHeight: "44px" }}
                       aria-label="New board slug"
                       placeholder="e.g. hanterill"
                       value={newBoardSlug}
@@ -980,7 +981,7 @@ export function KanbanView({
                   <div>
                     <Caption1 className={styles.fieldLabel}>Display name (optional)</Caption1>
                     <Input
-                      style={{ minHeight: "44px" }}
+                      style={{ width: "100%", minHeight: "44px" }}
                       aria-label="New board display name"
                       placeholder="Hanterill"
                       value={newBoardName}
@@ -1000,20 +1001,22 @@ export function KanbanView({
                 <div
                   style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px", alignItems: "flex-end" }}
                 >
-                  <div>
+                  <div style={{ flex: "1 1 200px", minWidth: 0 }}>
+                    <Caption1 className={styles.fieldLabel}>Import path</Caption1>
                     <Input
-                      style={{ minHeight: "44px" }}
+                      style={{ width: "100%", minHeight: "44px" }}
                       aria-label="Import board path"
                       placeholder="Import board path"
                       value={boardImportPath}
                       onChange={(_ev, d) => setBoardImportPath(d.value)}
                     />
                   </div>
-                  <div>
+                  <div style={{ flex: "1 1 160px", minWidth: 0 }}>
+                    <Caption1 className={styles.fieldLabel}>Import slug (optional)</Caption1>
                     <Input
-                      style={{ minHeight: "44px" }}
+                      style={{ width: "100%", minHeight: "44px" }}
                       aria-label="Import board slug (optional)"
-                      placeholder="Import board slug (optional)"
+                      placeholder="Import slug (optional)"
                       value={boardImportSlug}
                       onChange={(_ev, d) => setBoardImportSlug(d.value)}
                     />
@@ -1189,7 +1192,7 @@ export function KanbanView({
                   <div style={{ flex: "1 1 200px", minWidth: 0 }}>
                     <Caption1 className={styles.fieldLabel}>New display name</Caption1>
                     <Input
-                      style={{ minHeight: "44px" }}
+                      style={{ width: "100%", minHeight: "44px" }}
                       aria-label="Board display name"
                       placeholder="Board display name"
                       value={renameValue}
@@ -1223,7 +1226,7 @@ export function KanbanView({
                   <div style={{ flex: "1 1 200px", minWidth: 0 }}>
                     <Caption1 className={styles.fieldLabel}>Default workdir</Caption1>
                     <Input
-                      style={{ minHeight: "44px" }}
+                      style={{ width: "100%", minHeight: "44px" }}
                       aria-label="Board default workdir"
                       placeholder="Default workdir"
                       value={workdirValue}
@@ -1253,8 +1256,9 @@ export function KanbanView({
                 </div>
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
                   <div style={{ flex: "1 1 200px", minWidth: 0 }}>
+                    <Caption1 className={styles.fieldLabel}>Export path</Caption1>
                     <Input
-                      style={{ minHeight: "44px" }}
+                      style={{ width: "100%", minHeight: "44px" }}
                       aria-label="Export path"
                       placeholder="Export path"
                       value={exportPath}

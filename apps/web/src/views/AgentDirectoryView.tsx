@@ -84,6 +84,11 @@ const useStyles = makeStyles({
     ":hover": {
       backgroundColor: tokens.colorNeutralBackground1Hover,
     },
+    // Pane widths 821-1100px: let the identity track shrink below its
+    // 220px floor instead of squeezing the meta column into ellipsis.
+    "@media (max-width: 1100px)": {
+      gridTemplateColumns: "minmax(0, 1.2fr) minmax(0, 1.5fr) auto",
+    },
     "@media (max-width: 820px)": {
       gridTemplateColumns: "1fr",
       gap: "8px",

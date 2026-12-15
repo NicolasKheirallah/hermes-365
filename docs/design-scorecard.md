@@ -171,3 +171,12 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   search/shortcuts buttons minWidth 36px. Accepted residues: Agents meta
   ellipsis band 821-1100px, sort/filter zigzag ≤900 cosmetic, Kanban 640
   peek fade nit. Mean ≈8.8 (R24 reviewer 8.82 exact convergence).
+- Round 26 (2026-12-15): board-admin forms verified (axe 0, no overflow,
+  44px targets at 375/1280 incl. unbound import branch via override);
+  polish fixes applied — visible labels for Export/Import inputs, admin
+  inputs fill wrappers (were 178px fixed), import slug placeholder
+  shortened, taskActionButton disabled legibility; Agents identity track
+  shrinks <1100px (meta wrap band). Committed and pushed with R24/R25
+  fixes (tree clean, origin in sync). Mean ≈8.8 (R24 reviewer 8.82).
+  Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
+  perf + Segoe/comfortable mandates unchanged frontier.

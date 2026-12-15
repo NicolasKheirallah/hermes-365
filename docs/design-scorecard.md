@@ -202,3 +202,8 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   full-width row), Chief mid-void (anchored strip tradeoff), Kanban Running
   peek fade (intentional scroll cue). Mean ≈8.8. Goal remains ACTIVE:
   AT walkthrough, live Teams host, real-network perf frontier unchanged.
+- Round 29 (2026-12-15): README asset screenshots regenerated from current
+  build (47/47, Segoe era: single-column Home, Kanban tools disclosure,
+  collapsible cards, legible disabled states) and committed/pushed.
+  No code changes this round. Mean ≈8.8 (R28 reviewer 8.83). Goal remains
+  ACTIVE: AT walkthrough, live Teams host, real-network perf frontier.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractUsage, HermesGatewayClient } from "@hermes365/hermes-client";
+import { extractUsage, HermesApiError, HermesGatewayClient } from "@hermes365/hermes-client";
 
 type RecordedCall = { url: string; method: string; body: unknown };
 
@@ -130,5 +130,18 @@ describe("HermesGatewayClient canonical-authority run statuses", () => {
     const caps = await client.probeCapabilities();
     expect(caps.runUnknownResolution).toBe(true);
     expect(caps.runsApi).toBe(true);
+  });
+});
+
+describe("HermesGatewayClient path-segment validation (SEC-2)", () => {
+  it("rejects dot-segment parents/profiles/ids before any fetch, as HTTP 400", async () => {
+    const { client, calls } = makeClient(() => ({}));
+    await expect(client.getRun("..", "run-1")).rejects.toMatchObject({ statusCode: 400 });
+    await expect(client.getRun(".", "run-1")).rejects.toBeInstanceOf(HermesApiError);
+    await expect(client.listSessions("..")).rejects.toMatchObject({ statusCode: 400 });
+    await expect(client.getRun("chief-of-staff", "..")).rejects.toMatchObject({ statusCode: 400 });
+    await expect(client.getRun("chief-of-staff", "a/b")).rejects.toMatchObject({ statusCode: 400 });
+    await expect(client.getRun("chief-of-staff", "a%2fb")).rejects.toMatchObject({ statusCode: 400 });
+    expect(calls).toHaveLength(0);
   });
 });

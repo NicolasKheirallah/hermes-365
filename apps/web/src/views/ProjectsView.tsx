@@ -1394,7 +1394,7 @@ export function ProjectsView({
                                   {fileOpen && (
                                     <>
                                       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable diff region must be keyboard-focusable to scroll */}
-                                      <section className={styles.diffPre} tabIndex={0} aria-label={`Diff for ${f.header}`}>
+                                      <section className={styles.diffPre} tabIndex={0} aria-label="File diff">
                                         {f.body}
                                       </section>
                                     </>

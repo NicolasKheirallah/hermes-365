@@ -476,6 +476,50 @@ describe("@hermes365/project-management", () => {
     });
   });
 
+  it("dispatch/repair never re-run after a successful run with unparseable stdout (ARCH-3)", async () => {
+    const calls: string[][] = [];
+    const bridge = new HermesCliBridge({
+      runner: async (_bin, args) => {
+        calls.push([...args]);
+        return { stdout: "not json at all", stderr: "" };
+      },
+    });
+    await expect(bridge.dispatchKanbanBoard("default")).resolves.toEqual({ raw: "not json at all" });
+    expect(calls).toHaveLength(1);
+    calls.length = 0;
+    await expect(bridge.repairKanbanBoard("default")).resolves.toEqual({ raw: "not json at all" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("repair");
+  });
+
+  it("dispatch falls back to the text variant only when the --json run itself fails", async () => {
+    const calls: string[][] = [];
+    const bridge = new HermesCliBridge({
+      runner: async (_bin, args) => {
+        calls.push([...args]);
+        if (args.includes("--json")) throw new Error("unknown flag --json");
+        return { stdout: "dispatched (text)", stderr: "" };
+      },
+    });
+    await expect(bridge.dispatchKanbanBoard("default")).resolves.toEqual({ raw: "dispatched (text)" });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).not.toContain("--json");
+  });
+
+  it("mutating dispatch does not fall back after a post-side-effect failure (ARCH-3 residual)", async () => {
+    const calls: string[][] = [];
+    const bridge = new HermesCliBridge({
+      runner: async (_bin, args) => {
+        calls.push([...args]);
+        const err = new Error("worker spawn failed mid-dispatch") as Error & { code: number };
+        err.code = 1;
+        throw err;
+      },
+    });
+    await expect(bridge.dispatchKanbanBoard("default")).rejects.toThrow("worker spawn failed mid-dispatch");
+    expect(calls).toHaveLength(1);
+  });
+
   it("import resolves Hermes-bound boards and leaves unbound projects unbound", async () => {
     const store = new Hermes365Store(":memory:");
     try {

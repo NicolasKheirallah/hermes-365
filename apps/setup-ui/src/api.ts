@@ -117,11 +117,16 @@ export async function stopRun(token: string): Promise<void> {
 }
 
 export function initialToken(): string {
-  const fromUrl = new URLSearchParams(window.location.search).get("token");
+  // Fragment-delivered token first (audit SEC-7); query form kept for
+  // backward compatibility with already-printed launch URLs.
+  const fromHash = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("token");
+  const fromQuery = new URLSearchParams(window.location.search).get("token");
+  const fromUrl = fromHash ?? fromQuery;
   if (fromUrl) {
     sessionStorage.setItem("h365-setup-token", fromUrl);
     const url = new URL(window.location.href);
     url.searchParams.delete("token");
+    url.hash = "";
     window.history.replaceState(null, "", url.toString());
     return fromUrl;
   }

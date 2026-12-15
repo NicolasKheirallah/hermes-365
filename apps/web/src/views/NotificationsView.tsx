@@ -11,7 +11,7 @@ import {
 } from "@fluentui/react-components";
 import { AlertRegular } from "@fluentui/react-icons";
 import { EmptyState, PageHeader } from "@hermes365/ui";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuditEventDto, Hermes365ApiClient } from "../api/client.js";
 
 const useStyles = makeStyles({
@@ -121,13 +121,23 @@ const useStyles = makeStyles({
 
 export interface NotificationsViewProps {
   events: AuditEventDto[];
+  /** Server-side total matching the current server filter (audit PROD-2). */
+  auditTotal?: number;
   api?: Hermes365ApiClient;
   loading?: boolean;
   /** Audit feed is owner-only server-side; non-owners see a restricted notice, not a false empty state. */
   restricted?: boolean;
 }
 
-export function NotificationsView({ events, api, loading = false, restricted = false }: NotificationsViewProps) {
+const AUDIT_PAGE_SIZE = 100;
+
+export function NotificationsView({
+  events,
+  auditTotal,
+  api,
+  loading = false,
+  restricted = false,
+}: NotificationsViewProps) {
   const [exportMsg, setExportMsg] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [outcomeFilter, setOutcomeFilter] = useState<string>("all");
@@ -135,26 +145,102 @@ export function NotificationsView({ events, api, loading = false, restricted = f
   const styles = useStyles();
   const mountStagger = ["", styles.mountIn40, styles.mountIn80, styles.mountIn120];
 
+  // Server-paginated rows (audit PROD-2): when an api client is present the
+  // view owns paging/filtering against /api/v1/audit; the events prop is the
+  // App-loaded first page seed. Without api (tests/stories) props are used
+  // as-is with client-side filtering over the loaded set.
+  const [rows, setRows] = useState<AuditEventDto[]>(events);
+  const [total, setTotal] = useState<number>(auditTotal ?? events.length);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const fetchSeq = useRef(0);
+
+  useEffect(() => {
+    if (!api) {
+      setRows(events);
+      setTotal(auditTotal ?? events.length);
+      return;
+    }
+    // Merge App-level refreshes (SSE-triggered reloads land in the events
+    // prop) into the paged rows so the open view stays live (reviewer
+    // regression fix). Only for the unfiltered stream: a server-filtered
+    // page must not be polluted by the unfiltered seed.
+    if (outcomeFilter !== "all") return;
+    setRows((prev) => {
+      if (prev.length === 0) return events;
+      const seen = new Set(prev.map((e) => e.id));
+      const fresh = events.filter((e) => !seen.has(e.id));
+      if (fresh.length === 0) return prev;
+      const byId = new Map<string, AuditEventDto>();
+      for (const e of [...events, ...prev]) if (!byId.has(e.id)) byId.set(e.id, e);
+      return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    });
+    if (auditTotal !== undefined) setTotal(auditTotal);
+  }, [api, events, auditTotal, outcomeFilter]);
+
+  const fetchPage = useCallback(
+    async (offset: number, outcome: string, replace: boolean) => {
+      if (!api) return;
+      const seq = ++fetchSeq.current;
+      if (replace) setLoadingMore(false);
+      else setLoadingMore(true);
+      try {
+        const page = await api.listAuditEventsPage({
+          limit: AUDIT_PAGE_SIZE,
+          offset,
+          outcome: outcome === "all" ? undefined : outcome,
+        });
+        if (seq !== fetchSeq.current) return;
+        setFetchError(null);
+        setTotal(page.total);
+        setRows((prev) => {
+          if (replace) return page.events;
+          const seen = new Set(prev.map((e) => e.id));
+          return [...prev, ...page.events.filter((e) => !seen.has(e.id))];
+        });
+      } catch (e) {
+        if (seq === fetchSeq.current) {
+          setFetchError(e instanceof Error ? e.message : "Could not load audit events.");
+        }
+      } finally {
+        if (seq === fetchSeq.current) setLoadingMore(false);
+      }
+    },
+    [api],
+  );
+
+  const mountSeedCount = useRef(events.length);
+  useEffect(() => {
+    // App already seeds page 1; only fetch on mount when there is no seed
+    // (avoids a duplicate first-page request on every open).
+    if (api && mountSeedCount.current === 0) void fetchPage(0, "all", true);
+  }, [api, fetchPage]);
+
   const outcomes = useMemo(() => {
-    const present = new Set(events.map((ev) => ev.outcome));
-    return ["allowed", "denied", "error"].filter((o) => present.has(o as AuditEventDto["outcome"]));
-  }, [events]);
+    const present = new Set(rows.map((ev) => ev.outcome));
+    const base = ["allowed", "denied", "error"].filter((o) => present.has(o as AuditEventDto["outcome"]));
+    // Keep the selected tab visible even when a server-filtered page holds
+    // only that outcome (it will be present) — no-op safeguard for empty pages.
+    if (outcomeFilter !== "all" && !base.includes(outcomeFilter)) base.push(outcomeFilter);
+    return base;
+  }, [rows, outcomeFilter]);
 
   const activeOutcome =
     outcomeFilter !== "all" && outcomes.includes(outcomeFilter as AuditEventDto["outcome"]) ? outcomeFilter : "all";
   const trimmedQuery = query.trim().toLowerCase();
   const filtered = useMemo(() => {
-    return events.filter((ev) => {
+    return rows.filter((ev) => {
       if (activeOutcome !== "all" && ev.outcome !== activeOutcome) return false;
       if (!trimmedQuery) return true;
       return [ev.action, ev.target, ev.actorOid].join(" ").toLowerCase().includes(trimmedQuery);
     });
-  }, [events, activeOutcome, trimmedQuery]);
+  }, [rows, activeOutcome, trimmedQuery]);
 
   const clearFilters = () => {
     setQuery("");
     setOutcomeFilter("all");
     setShowAllEvents(false);
+    if (api) void fetchPage(0, "all", true);
   };
   // Render cap: audit logs grow unbounded; first 50 rows paint immediately
   // and the rest behind an explicit user toggle (AT-safe expansion).
@@ -190,7 +276,7 @@ export function NotificationsView({ events, api, loading = false, restricted = f
               size="small"
               appearance="outline"
               className={styles.actionBtn}
-              disabled={events.length === 0}
+              disabled={rows.length === 0}
               onClick={exportCsv}
             >
               Export Audit CSV
@@ -234,7 +320,7 @@ export function NotificationsView({ events, api, loading = false, restricted = f
           title="Activity is visible to owners only"
           description="Your role can run agents and review work, but the audit feed is restricted to workspace owners. Ask an owner to show you this history."
         />
-      ) : events.length === 0 ? (
+      ) : rows.length === 0 && total === 0 ? (
         <EmptyState
           icon={<AlertRegular />}
           title="No notifications yet"
@@ -244,7 +330,8 @@ export function NotificationsView({ events, api, loading = false, restricted = f
         <>
           <div className={styles.controls}>
             {/* Outcome FILTER (one list, re-filtered in place) — pressed-
-                button group, not tabs: no per-outcome tabpanel exists. */}
+                button group, not tabs: no per-outcome tabpanel exists.
+                Selection also re-queries the server page (audit PROD-2). */}
             {/* biome-ignore lint/a11y/useSemanticElements: filter button group — fieldset would imply form semantics these toggles don't carry */}
             <div role="group" aria-label="Filter by outcome" style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
               <Button
@@ -255,6 +342,7 @@ export function NotificationsView({ events, api, loading = false, restricted = f
                 onClick={() => {
                   setOutcomeFilter("all");
                   setShowAllEvents(false);
+                  if (api) void fetchPage(0, "all", true);
                 }}
               >
                 All
@@ -269,6 +357,7 @@ export function NotificationsView({ events, api, loading = false, restricted = f
                   onClick={() => {
                     setOutcomeFilter(outcome);
                     setShowAllEvents(false);
+                    if (api) void fetchPage(0, outcome, true);
                   }}
                 >
                   {outcome.charAt(0).toUpperCase() + outcome.slice(1)}
@@ -287,8 +376,27 @@ export function NotificationsView({ events, api, loading = false, restricted = f
             />
           </div>
           <Caption1 role="status" className={`${styles.subtle} ${styles.nums}`}>
-            {filtered.length} of {events.length} events shown
+            {filtered.length} matching · {rows.length} loaded of {total} total event{total === 1 ? "" : "s"}
+            {trimmedQuery ? " · text filter applies to loaded events" : ""}
           </Caption1>
+          {fetchError && (
+            <div role="alert" className={styles.banner}>
+              <div className={styles.bannerRow}>
+                <Text size={300} style={{ color: tokens.colorPaletteRedForeground1 }}>
+                  We couldn't refresh the audit log. Showing previously loaded events.
+                </Text>
+                <Button
+                  size="small"
+                  appearance="secondary"
+                  className={styles.actionBtn}
+                  onClick={() => void fetchPage(0, activeOutcome, true)}
+                >
+                  Retry
+                </Button>
+              </div>
+              <Caption1 className={styles.subtle}>{fetchError}</Caption1>
+            </div>
+          )}
           {(trimmedQuery || activeOutcome !== "all") && (
             <Button appearance="subtle" size="small" className={styles.actionBtn} onClick={clearFilters}>
               Clear filters
@@ -329,6 +437,14 @@ export function NotificationsView({ events, api, loading = false, restricted = f
                         {ev.target} · actor {ev.actorOid.slice(0, 8)} · correlation {ev.correlationId.slice(0, 8)}
                       </Caption1>
                     </div>
+                    {ev.metadata && Object.keys(ev.metadata).length > 0 && (
+                      <details>
+                        <summary className={styles.detailsSummary}>Details</summary>
+                        <div className={styles.mono} style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
+                          {JSON.stringify(ev.metadata, null, 2)}
+                        </div>
+                      </details>
+                    )}
                   </div>
                   <div style={{ display: "flex", gap: "8px", alignItems: "center", flexShrink: 0 }}>
                     <Badge
@@ -357,6 +473,18 @@ export function NotificationsView({ events, api, loading = false, restricted = f
                     : `Show all ${filtered.length} events (${EVENT_CAP} shown)`}
                 </Button>
               )}
+              {api && rows.length < total && (
+                <Button
+                  appearance="outline"
+                  size="small"
+                  className={styles.actionBtn}
+                  disabled={loadingMore}
+                  onClick={() => void fetchPage(rows.length, activeOutcome, false)}
+                >
+                  {loadingMore ? "Loading older events…" : `Load older events (${rows.length} of ${total} loaded)`}
+                </Button>
+              )}
+              {api && <Caption1 className={styles.subtle}>CSV export includes up to 1000 most recent events.</Caption1>}
             </div>
           )}
         </>

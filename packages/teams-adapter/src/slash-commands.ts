@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentProfile } from "@hermes365/contracts";
 import type { HermesGatewayClient } from "@hermes365/hermes-client";
 import type { Hermes365Store } from "@hermes365/persistence";
+import { sanitizeForTeams } from "@hermes365/auth";
 import type { BotActivityResponse, ProactiveSender } from "./bot-handler.js";
 
 /**
@@ -54,7 +55,7 @@ export async function handleSlashCommand(
     await deps.proactiveSender.send({
       conversationId,
       serviceUrl,
-      text: `Hermes 365 Status: Gateway ${caps.gatewayReachable ? `connected (${caps.hermesVersion ?? "v0.23.1"})` : "offline"} · ${profiles.length} agents discovered · ${pending} pending approval(s).`,
+      text: `Hermes 365 Status: Gateway ${caps.gatewayReachable ? `connected (${sanitizeForTeams(caps.hermesVersion ?? "v0.23.1")})` : "offline"} · ${profiles.length} agents discovered · ${pending} pending approval(s).`,
     });
     return { status: 200, body: { status: "command_handled", command: "status" } };
   }
@@ -63,7 +64,12 @@ export async function handleSlashCommand(
     const summary =
       pending.length === 0
         ? "No pending approvals."
-        : pending.map((a) => `• [${a.riskLevel.toUpperCase()}] ${a.summary} (${a.profileSlug})`).join("\n");
+        : pending
+            .map(
+              (a) =>
+                `• [${a.riskLevel.toUpperCase()}] ${sanitizeForTeams(a.summary)} (${sanitizeForTeams(a.profileSlug)})`,
+            )
+            .join("\n");
     await deps.proactiveSender.send({ conversationId, serviceUrl, text: summary });
     return { status: 200, body: { status: "command_handled", command: "approvals", count: pending.length } };
   }
@@ -72,7 +78,12 @@ export async function handleSlashCommand(
     const summary =
       projs.length === 0
         ? "No projects registered yet. Open the Workspace tab to import existing Hermes projects."
-        : projs.map((p) => `• ${p.name} (${p.slug}), board: ${p.hermesKanbanBoard ?? "default"}`).join("\n");
+        : projs
+            .map(
+              (p) =>
+                `• ${sanitizeForTeams(p.name)} (${sanitizeForTeams(p.slug)}), board: ${sanitizeForTeams(p.hermesKanbanBoard ?? "default")}`,
+            )
+            .join("\n");
     await deps.proactiveSender.send({ conversationId, serviceUrl, text: summary });
     return { status: 200, body: { status: "command_handled", command: "projects", count: projs.length } };
   }
@@ -117,10 +128,11 @@ export async function handleSlashCommand(
   if (lowerCmd === "/skills" || lowerCmd === "skills") {
     const activeProfile = profiles.find((p) => p.slug === params.routedProfileSlug);
     const skillList = activeProfile?.skills ?? [];
+    const routedSlug = sanitizeForTeams(params.routedProfileSlug);
     const text =
       skillList.length === 0
-        ? `No profile-specific skills listed for ${params.routedProfileSlug}. Invoke any installed global Hermes skill with \`/<skill-slug> <prompt>\` or open the Capabilities tab.`
-        : `Skills for ${params.routedProfileSlug}: ${skillList.map((s) => `\`/${s}\``).join(", ")}. Invoke with \`/<skill-slug> <prompt>\`.`;
+        ? `No profile-specific skills listed for ${routedSlug}. Invoke any installed global Hermes skill with \`/<skill-slug> <prompt>\` or open the Capabilities tab.`
+        : `Skills for ${routedSlug}: ${skillList.map((s) => `\`/${sanitizeForTeams(s)}\``).join(", ")}. Invoke with \`/<skill-slug> <prompt>\`.`;
     await deps.proactiveSender.send({ conversationId, serviceUrl, text });
     return { status: 200, body: { status: "command_handled", command: "skills", count: skillList.length } };
   }

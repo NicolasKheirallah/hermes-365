@@ -24,6 +24,15 @@
         /* dvh tracks mobile browser chrome; vh fallback above via height:100% chain */
         height: 100dvh;
       }
+      /* Pre-React paint colour (audit UI-1): keeps the blank-root interval
+         dark/black for dark/HC standalone users instead of flashing white.
+         The Fluent theme takes over as soon as React mounts. */
+      @media (prefers-color-scheme: dark) {
+        html { background: #141414; }
+      }
+      @media (prefers-contrast: more) {
+        html { background: #000; }
+      }
       ::selection {
         background: rgba(91, 95, 199, 0.28);
       }

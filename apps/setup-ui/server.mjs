@@ -79,9 +79,15 @@ function tokenOk(req) {
   return buf.length === TOKEN_BUF.length && timingSafeEqual(buf, TOKEN_BUF);
 }
 
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'",
+};
+
 function sendJson(res, status, body) {
   const payload = JSON.stringify(body);
-  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-cache" });
+  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-cache", ...SECURITY_HEADERS });
   res.end(payload);
 }
 
@@ -382,7 +388,7 @@ function serveStatic(req, res) {
     }
   }
   const type = CONTENT_TYPES[extname(filePath).toLowerCase()] ?? "application/octet-stream";
-  res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-cache" });
+  res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-cache", ...SECURITY_HEADERS });
   if (req.method === "HEAD") {
     res.end();
     return;
@@ -429,7 +435,9 @@ const server = createServer((req, res) => {
 
 server.listen(args.port, "127.0.0.1", () => {
   const actualPort = server.address().port;
-  const launchUrl = `http://127.0.0.1:${actualPort}/?token=${TOKEN}`;
+  // Token in the fragment (audit SEC-7): fragments are never sent to a
+  // server or written to server/proxy logs; the SPA strips it on load.
+  const launchUrl = `http://127.0.0.1:${actualPort}/#token=${TOKEN}`;
   console.log(`Hermes 365 setup wizard: ${launchUrl}`);
   if (args.open) {
     const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";

@@ -58,6 +58,10 @@ describe("setup-ui server (loopback wizard API)", () => {
         headers: { "x-setup-token": token },
       });
       expect(res.status).toBe(200);
+      // Security headers on wizard responses (audit SEC-7).
+      expect(res.headers.get("content-security-policy")).toContain("default-src 'self'");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
       const state = (await res.json()) as {
         tools: Array<{ name: string; ok: boolean }>;
         modeDetected: string;
@@ -96,4 +100,31 @@ describe("setup-ui server (loopback wizard API)", () => {
       await stopServer(child);
     }
   }, 120_000);
+
+  it("rejects a concurrent run with 409 while one is in flight (TEST-8)", async () => {
+    const port = await freePort();
+    const { child, token } = await startServer(port);
+    try {
+      const headers = { "x-setup-token": token, "Content-Type": "application/json" };
+      const first = fetch(`http://127.0.0.1:${port}/api/run`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ dryRun: true, only: ["tools", "mode", "hermes"] }),
+      });
+      // Headers resolve once the run begins streaming; the run is in flight
+      // until its SSE body completes, so the next POST must 409.
+      const firstRes = await first;
+      expect(firstRes.status).toBe(200);
+      const second = await fetch(`http://127.0.0.1:${port}/api/run`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ dryRun: true, only: ["tools"] }),
+      });
+      expect(second.status).toBe(409);
+      const firstText = await firstRes.text();
+      expect(firstText).toContain('"type":"done"');
+    } finally {
+      await stopServer(child);
+    }
+  }, 180_000);
 });

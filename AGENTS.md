@@ -11,5 +11,5 @@
 ## Monorepo conventions
 - Package manager: `pnpm` workspaces (`apps/*`, `services/*`, `packages/*`).
 - Language: TypeScript (strict mode, ESM) for Node.js & React; Swift 6 / SwiftPM for `apps/macos`.
-- Validation: Zod schemas in `packages/contracts` are the single source of truth for runtime validation; the OpenAPI document served at `/api/v1/openapi.json` is a hand-maintained path registry kept in parity with the routes.
+- Validation: Zod schemas in `packages/contracts` are the single source of truth for runtime validation; the OpenAPI document served at `/api/v1/openapi.json` is a hand-maintained registry kept in method-level parity with the routes (enforced by test); request payloads are Zod-validated server-side, while client response parsers cover health/agents/projects with warn-and-degrade fallback (other responses pass through typed).
 - Reference Docs: Read `ARCHITECTURE.md`, `SECURITY.md`, `DESIGN.md`, and `docs/adr/0001-hermes-365-architecture.md` before making structural changes.

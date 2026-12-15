@@ -218,6 +218,7 @@ export function DiagnosticsView({
   const [backups, setBackups] = useState<Array<{ file: string; bytes: number; modifiedAt: string }>>([]);
   const [backupsError, setBackupsError] = useState<{ headline: string; detail: string | null } | null>(null);
   const [confirmingDeletePrincipalOid, setConfirmingDeletePrincipalOid] = useState<string | null>(null);
+  const [showAllBackups, setShowAllBackups] = useState(false);
   const [confirmRestoreFile, setConfirmRestoreFile] = useState<string | null>(null);
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [principalsLoaded, setPrincipalsLoaded] = useState(false);
@@ -310,6 +311,7 @@ export function DiagnosticsView({
         setBackupsError(null);
       })
       .catch((e) => {
+        // Never render a load failure as "No backups yet" (audit UI-4).
         setBackups([]);
         setBackupsError({
           headline: "We couldn't load backups.",
@@ -1004,6 +1006,34 @@ export function DiagnosticsView({
                     </Caption1>
                   </div>
                 ))}
+            {health?.tokenUsage?.byModel &&
+              Object.entries(health.tokenUsage.byModel)
+                .sort((a, b) => b[1].totalTokens - a[1].totalTokens)
+                .slice(0, 5)
+                .map(([model, v]) => (
+                  <div key={model} className={styles.row}>
+                    <Text size={300}>{model}</Text>
+                    <Caption1 className={`${styles.mono} ${styles.nums}`}>
+                      {v.totalTokens.toLocaleString()} total · {v.runs} run(s)
+                      {tokenProvenance === "measured" || tokenProvenance === "estimated" ? ` · ${tokenProvenance}` : ""}
+                    </Caption1>
+                  </div>
+                ))}
+            {metrics?.tokenUsageRecent && metrics.tokenUsageRecent.length > 0 && (
+              <>
+                <Caption1 className={styles.subtle}>Most recent measured runs</Caption1>
+                {metrics.tokenUsageRecent.slice(0, 5).map((r) => (
+                  <div key={r.runId} className={styles.row}>
+                    <Text size={300}>
+                      {r.profileSlug} · {r.model ?? "(unknown model)"}
+                    </Text>
+                    <Caption1 className={`${styles.mono} ${styles.nums}`}>
+                      {r.totalTokens.toLocaleString()} total · {new Date(r.recordedAt).toLocaleString()} · measured
+                    </Caption1>
+                  </div>
+                ))}
+              </>
+            )}
             {health?.tokenUsage?.note && <Caption1 className={styles.subtle}>{health.tokenUsage.note}</Caption1>}
           </div>
         )}
@@ -1120,12 +1150,7 @@ export function DiagnosticsView({
           </Caption1>
         ) : (
           <div className={styles.list}>
-            {backups.length > 5 && (
-              <Caption1 className={`${styles.subtle} ${styles.nums}`}>
-                Showing the first 5 of {backups.length} backups.
-              </Caption1>
-            )}
-            {backups.slice(0, 5).map((b) => (
+            {(showAllBackups ? backups : backups.slice(0, 5)).map((b) => (
               <div key={b.file} className={styles.row}>
                 <div>
                   <Text size={300} className={styles.mono}>
@@ -1194,6 +1219,22 @@ export function DiagnosticsView({
                 </span>
               </div>
             ))}
+            {backups.length > 5 && (
+              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <Caption1 className={styles.subtle}>
+                  Showing {showAllBackups ? backups.length : 5} of {backups.length} backups
+                </Caption1>
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  className={styles.actionBtn}
+                  aria-expanded={showAllBackups}
+                  onClick={() => setShowAllBackups((v) => !v)}
+                >
+                  {showAllBackups ? "Show fewer" : "Show all"}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </section>

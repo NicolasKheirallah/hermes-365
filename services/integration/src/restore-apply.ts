@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 export type RestoreOutcome = "restored" | "swap-failed" | "rejected-corrupt" | "rejected-unreadable" | "no-op";
 
@@ -20,6 +20,18 @@ export type RestoreLog = (level: "info" | "error", event: string, fields?: Recor
  */
 export function applyPendingRestore(dbPath: string, log: RestoreLog): RestoreOutcome {
   const pendingRestore = `${dbPath}.restore-pending`;
+  // Sweep staging temps leaked by a crash mid-copy (audit REL-2 follow-up):
+  // they are never valid restore candidates and must not accumulate.
+  try {
+    const dir = dirname(dbPath);
+    for (const entry of readdirSync(dir)) {
+      if (entry.startsWith(`${basename(pendingRestore)}.tmp-`)) {
+        rmSync(join(dir, entry), { force: true });
+      }
+    }
+  } catch {
+    /* best effort sweep */
+  }
   if (dbPath === ":memory:" || !existsSync(pendingRestore)) return "no-op";
 
   let verdict: unknown;
@@ -60,6 +72,18 @@ export function applyPendingRestore(dbPath: string, log: RestoreLog): RestoreOut
     if (existsSync(`${dbPath}-wal`)) renameSync(`${dbPath}-wal`, `${aside}-wal`);
     rmSync(`${dbPath}-shm`, { force: true });
     renameSync(pendingRestore, dbPath);
+    // fsync the parent dir so the swap rename survives OS crash (REL-5);
+    // best-effort where the platform refuses it (e.g. Windows dir handles).
+    try {
+      const dirFd = openSync(dirname(dbPath), "r");
+      try {
+        fsyncSync(dirFd);
+      } finally {
+        closeSync(dirFd);
+      }
+    } catch {
+      /* best effort */
+    }
     log("info", "db.restored_at_startup", {
       backupFile: "restore-pending",
       preRestoreSnapshot: aside,

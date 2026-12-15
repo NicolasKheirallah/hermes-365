@@ -96,6 +96,77 @@ describe("discussion stream shape guards (web client)", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("subscribeSystemEvents waits signed-out, connects, delivers frames, and exits on abort (TEST-1)", async () => {
+    vi.useFakeTimers();
+    try {
+      const encoder = new TextEncoder();
+      const streamHolder: { controller: ReadableStreamDefaultController<Uint8Array> | null } = { controller: null };
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          streamHolder.controller = c;
+        },
+      });
+      let tokenCalls = 0;
+      const fetchMock = vi.fn(async () => ({ ok: true, status: 200, body }));
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new Hermes365ApiClient(async () => (++tokenCalls === 1 ? null : "tok-1"), "http://test.local");
+      const events: Array<[string, string | undefined]> = [];
+      const states: string[] = [];
+      const ac = new AbortController();
+      const done = client.subscribeSystemEvents(
+        (type, approvalId) => events.push([type, approvalId]),
+        ac.signal,
+        (s) => states.push(s),
+      );
+      await vi.advanceTimersByTimeAsync(999);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(states).toContain("reconnecting");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(states).toContain("connected");
+      expect(streamHolder.controller).not.toBeNull();
+      streamHolder.controller?.enqueue(
+        encoder.encode('event: approval.created\ndata: {"payload":{"approvalId":"appr-9"}}\n\n'),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events).toEqual([["approval.created", "appr-9"]]);
+      ac.abort();
+      streamHolder.controller?.close();
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(done).resolves.toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("subscribeSystemEvents backs off at least 5s after a 401 (TEST-1)", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn(async () => ({ ok: false, status: 401, body: null }));
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new Hermes365ApiClient(async () => "tok-1", "http://test.local");
+      const ac = new AbortController();
+      const done = client.subscribeSystemEvents(
+        () => undefined,
+        ac.signal,
+        () => undefined,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      ac.abort();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(done).resolves.toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("buildBriefingSynthesisPrompt (web client)", () => {

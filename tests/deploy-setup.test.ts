@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -530,6 +530,64 @@ describe.skipIf(process.platform === "win32")("setup wizard: full mode against f
     expect(st2.appCreates).toBe(1);
     expect(st2.botCreates).toBe(1);
     expect(st2.secretResets).toBe(1);
+  }, 120000);
+
+  it("dry-run mutates nothing on disk (audit TEST-9)", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "h365-dryrun-test-"));
+    const bin = join(tmp, "bin");
+    mkdirSync(join(bin), { recursive: true });
+    mkdirSync(join(tmp, ".hermes", "profiles", "chief-of-staff"), { recursive: true });
+    writeShim(bin, "az", FAKE_AZ);
+    writeShim(bin, "tailscale", FAKE_TAILSCALE);
+    const statePath = join(tmp, "fake-state.json");
+    writeFileSync(statePath, "{}");
+    const envPath = join(tmp, "repo.env");
+    writeFileSync(envPath, "EXISTING_KEY=keep-me\n");
+    writeFileSync(join(tmp, ".hermes", ".env"), "API_SERVER_KEY=existing-hermes-key-1234567890\n");
+
+    // Snapshot every wizard-owned file. The fake-az state file is excluded:
+    // dry-run intentionally executes read-only probes (execCapture
+    // readOnly), and the shim persists its state on any invocation — what
+    // must not happen is any MUTATING az/tailscale call, asserted below via
+    // the shim's counters.
+    const snapshot = (): Record<string, string> => {
+      const out: Record<string, string> = {};
+      const walk = (dir: string): void => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const full = join(dir, entry.name);
+          if (entry.isDirectory()) walk(full);
+          else if (full !== statePath) out[full.slice(tmp.length)] = readFileSync(full, "utf8");
+        }
+      };
+      walk(tmp);
+      return out;
+    };
+    const before = snapshot();
+
+    const res = spawnSync(
+      process.execPath,
+      [SETUP_MJS, "--yes", "--mode", "full", "--dry-run", "--home", tmp, "--env-path", envPath],
+      {
+        encoding: "utf8",
+        timeout: 90000,
+        cwd: REPO_ROOT,
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          FAKE_STATE: statePath,
+          HERMES365_SETUP_NO_GATEWAY_RESTART: "1",
+        },
+      },
+    );
+    expect(res.status, res.stdout + res.stderr).toBe(0);
+    expect(snapshot()).toEqual(before);
+    const st = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
+    expect(st.appCreates).toBeUndefined();
+    expect(st.botCreates).toBeUndefined();
+    expect(st.secretResets).toBeUndefined();
+    expect(st.funnel).toBeFalsy();
+    expect(st.consent).toBeFalsy();
+    expect(st.patches ?? []).toEqual([]);
   }, 120000);
 
   it("fails with a message naming the fix when no public domain can be detected", () => {

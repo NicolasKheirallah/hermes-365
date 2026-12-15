@@ -33,9 +33,13 @@ writeFileSync(outPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
 
 for (const icon of ["color.png", "outline.png"]) {
   const src = resolve("apps/teams", icon);
-  if (existsSync(src)) {
-    copyFileSync(src, resolve(outDir, icon));
+  if (!existsSync(src)) {
+    // Fail closed (audit OPS-2): the zip unconditionally includes both
+    // icons; a missing icon previously produced a silently broken package.
+    console.error(`Missing required Teams icon: ${src}`);
+    process.exit(1);
   }
+  copyFileSync(src, resolve(outDir, icon));
 }
 
 if (existsSync(zipPath)) {
@@ -59,7 +63,16 @@ try {
       resolve(outDir, "outline.png"),
     ]);
   }
+  if (!existsSync(zipPath)) {
+    throw new Error(`zip command reported success but ${zipPath} was not created`);
+  }
   console.log(`Built sideload-ready Teams package (Manifest v${parsed.manifestVersion}): ${zipPath}`);
-} catch {
-  console.log(`Rendered Manifest v${parsed.manifestVersion} and icons into ${outDir} (zip manually to sideload).`);
+} catch (err) {
+  // Fail closed (audit OPS-2): callers (setup wizard) must not report
+  // "package built" for an artifact that does not exist.
+  console.error(
+    `Teams packaging failed: ${err instanceof Error ? err.message : String(err)}. ` +
+      `Rendered manifest + icons in ${outDir}; install a zip tool (or PowerShell Compress-Archive on Windows) and re-run.`,
+  );
+  process.exit(1);
 }

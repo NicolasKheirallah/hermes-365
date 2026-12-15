@@ -72,6 +72,8 @@ const ConfigSchema = z
     /** Optional operator price table ($/1K tokens by model id) for estimated cost surfacing. */
     tokenPrices: z.record(z.string(), TokenPriceSchema).optional(),
     approvalTtlSeconds: z.coerce.number().int().min(60).max(604_800).default(86_400),
+    /** Max lifetime of one pinned run-event SSE stream (default 30m in the route). */
+    runStreamMaxLifetimeMs: z.coerce.number().int().min(1_000).max(7_200_000).optional(),
     localDiagToken: z.string().min(16).optional(),
     trustProxy: z.boolean().default(false),
     logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
@@ -158,6 +160,7 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Integra
     kanbanWatchMaxBoards: env.HERMES365_KANBAN_WATCH_MAX_BOARDS,
     tokenPrices: parseTokenPrices(env.HERMES365_TOKEN_PRICES_JSON),
     approvalTtlSeconds: env.HERMES365_APPROVAL_TTL_SECONDS,
+    runStreamMaxLifetimeMs: env.HERMES365_RUN_STREAM_MAX_LIFETIME_MS,
     localDiagToken: env.HERMES365_LOCAL_DIAG_TOKEN || undefined,
     trustProxy: env.HERMES365_TRUST_PROXY === "true",
     logLevel: ["debug", "info", "warn", "error"].includes(env.HERMES365_LOG_LEVEL ?? "")

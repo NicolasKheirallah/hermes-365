@@ -5,6 +5,31 @@ import type { OutgoingTeamsMessage, ProactiveSender } from "./bot-handler.js";
 const BOT_FRAMEWORK_JWKS_URL = "https://login.botframework.com/v1/.well-known/keys";
 const BOT_FRAMEWORK_ISSUER = "https://api.botframework.com";
 
+function normaliseServiceUrl(value: string): string {
+  try {
+    return new URL(value).href.replace(/\/+$/, "");
+  } catch {
+    return value.trim().replace(/\/+$/, "");
+  }
+}
+
+/**
+ * Binds a verified Bot Framework JWT to the activity serviceUrl when the
+ * token carries a serviceUrl claim (audit SEC-8): claim present + mismatch
+ * (or missing body serviceUrl) rejects. Claim absent: accepted for now —
+ * whether every connector token shape carries the claim is unverified
+ * against a live tenant, so failing closed could break all bot delivery;
+ * absent-claim tokens remain constrained by JWT signature/audience and the
+ * host-suffix allowlist at send sites. Revisit once live token shapes are
+ * sampled.
+ */
+export function assertBotServiceUrlClaimMatches(claim: string | null, activityServiceUrl: string): void {
+  if (!claim) return;
+  if (!activityServiceUrl || normaliseServiceUrl(activityServiceUrl) !== normaliseServiceUrl(claim)) {
+    throw new AuthenticationError("Bot Framework JWT serviceUrl claim does not match activity serviceUrl.");
+  }
+}
+
 export interface BotFrameworkJwtVerifierOptions {
   botAppId: string;
   jwksResolver?: JWTVerifyGetKey;
@@ -26,7 +51,7 @@ export class BotFrameworkJwtVerifier {
     this.jwks = options.jwksResolver ?? createRemoteJWKSet(new URL(BOT_FRAMEWORK_JWKS_URL));
   }
 
-  async verifyAuthorizationHeader(authHeader: string | undefined): Promise<void> {
+  async verifyAuthorizationHeader(authHeader: string | undefined): Promise<{ serviceUrlClaim: string | null }> {
     if (!authHeader) {
       throw new AuthenticationError("Missing Bot Framework Authorization header.");
     }
@@ -35,11 +60,13 @@ export class BotFrameworkJwtVerifier {
       throw new AuthenticationError("Bot Framework Authorization header must use Bearer scheme.");
     }
     try {
-      await jwtVerify(token.trim(), this.jwks, {
+      const { payload } = await jwtVerify(token.trim(), this.jwks, {
         issuer: BOT_FRAMEWORK_ISSUER,
         audience: this.botAppId,
         algorithms: ["RS256"],
       });
+      const claim = payload.serviceUrl;
+      return { serviceUrlClaim: typeof claim === "string" && claim.trim() ? claim.trim() : null };
     } catch {
       // Generic client-facing message: jose error detail must not leak.
       throw new AuthenticationError("Invalid Bot Framework JWT.");

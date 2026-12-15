@@ -44,7 +44,7 @@ async function main() {
 
   results.push(
     await check("Public /healthz on integration service", async () => {
-      const res = await fetch(`${localBase}/healthz`);
+      const res = await fetch(`${localBase}/healthz`, { signal: AbortSignal.timeout(5_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = await res.json();
       if (body.status !== "ok") throw new Error(`Unexpected status: ${JSON.stringify(body)}`);
@@ -54,7 +54,7 @@ async function main() {
 
   results.push(
     await check("Public /app/ serves SPA HTML", async () => {
-      const res = await fetch(`${localBase}/app/`);
+      const res = await fetch(`${localBase}/app/`, { signal: AbortSignal.timeout(5_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const html = await res.text();
       if (!html.includes("<div id=\"root\">")) throw new Error("Missing #root mount");
@@ -64,7 +64,7 @@ async function main() {
 
   results.push(
     await check("Fail-closed auth on /api/v1/agents", async () => {
-      const res = await fetch(`${localBase}/api/v1/agents`);
+      const res = await fetch(`${localBase}/api/v1/agents`, { signal: AbortSignal.timeout(5_000) });
       if (res.status !== 401) throw new Error(`Expected 401 without token, got ${res.status}`);
       return "401 Unauthorized (fail-closed verified)";
     })
@@ -74,6 +74,7 @@ async function main() {
     await check("Loopback /local/diagnostics & Hermes Gateway", async () => {
       const res = await fetch(`${diagBase}/local/diagnostics`, {
         headers: diagToken ? { Authorization: `Bearer ${diagToken}` } : {},
+        signal: AbortSignal.timeout(5_000),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = await res.json();

@@ -218,6 +218,32 @@ describe("Microsoft Graph pagination, throttling, and path encoding (R54 hardeni
     expect(postCalls).toBe(1);
   });
 
+  it("exhausts throttled GET retries after 3 attempts with Retry-After clamped to 5s (TEST-5)", async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const fetchImpl = (async () => {
+        calls++;
+        return new Response("throttled", { status: 429, headers: { "Retry-After": "60" } });
+      }) as typeof fetch;
+      const client = new MicrosoftGraphClient({ accessToken: "t", fetchImpl });
+      const promise = client.listPlannerPlans();
+      const expectation = expect(promise).rejects.toMatchObject({ statusCode: 429 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls).toBe(1);
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(calls).toBe(1); // 60s Retry-After clamped to 5s wait
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls).toBe(2);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(calls).toBe(3);
+      await expectation;
+      expect(calls).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("percent-encodes SharePoint create paths per segment", async () => {
     let seenUrl = "";
     const fetchImpl = (async (input: unknown) => {

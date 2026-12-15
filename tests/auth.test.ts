@@ -8,6 +8,7 @@ import {
   EntraJwtVerifier,
   generateApprovalNonce,
   isAllowedBotServiceUrl,
+  registerExactSecretsForRedaction,
   sanitizeForTeams,
   wrapUntrustedExternalContent,
 } from "@hermes365/auth";
@@ -77,6 +78,31 @@ describe("@hermes365/auth", () => {
     await expect(verifier.verifyBearerHeader(`Bearer ${unauthorizedUserJwt}`)).rejects.toThrow(AuthorizationError);
 
     await expect(verifier.verifyBearerHeader(undefined)).rejects.toThrow(AuthenticationError);
+
+    // Tampered signature (audit TEST-4): flip the final signature chars.
+    const [h, p, s] = validJwt.split(".");
+    const tampered = `${h}.${p}.${(s ?? "").slice(0, -4)}AAAA`;
+    await expect(verifier.verifyBearerHeader(`Bearer ${tampered}`)).rejects.toThrow(AuthenticationError);
+
+    // Expired token (audit TEST-4).
+    const expiredJwt = await new SignJWT({ oid: ownerOid, tid: tenantId })
+      .setProtectedHeader({ alg: "RS256", kid: "test-key-1" })
+      .setIssuer(`https://login.microsoftonline.com/${tenantId}/v2.0`)
+      .setAudience(clientId)
+      .setIssuedAt(new Date(Date.now() - 600_000))
+      .setExpirationTime(new Date(Date.now() - 300_000))
+      .sign(privateKey);
+    await expect(verifier.verifyBearerHeader(`Bearer ${expiredJwt}`)).rejects.toThrow(AuthenticationError);
+
+    // Wrong issuer (audit TEST-4).
+    const wrongIssuerJwt = await new SignJWT({ oid: ownerOid, tid: tenantId })
+      .setProtectedHeader({ alg: "RS256", kid: "test-key-1" })
+      .setIssuer(`https://login.microsoftonline.com/99999999-9999-9999-9999-999999999999/v2.0`)
+      .setAudience(clientId)
+      .setIssuedAt()
+      .setExpirationTime("5m")
+      .sign(privateKey);
+    await expect(verifier.verifyBearerHeader(`Bearer ${wrongIssuerJwt}`)).rejects.toThrow(AuthenticationError);
   });
 
   it("validates Bot Framework serviceUrl strictly", () => {
@@ -101,6 +127,16 @@ describe("@hermes365/auth", () => {
     expect(clean).toContain("[REDACTED_API_KEY]");
     expect(clean).toContain("[REDACTED_SECRET]");
     expect(clean).toContain("Here is the summary.");
+  });
+
+  it("redacts exact registered secrets (SEC-9) but preserves unrelated hex digests", () => {
+    const canary = "0123456789abcdef".repeat(4);
+    registerExactSecretsForRedaction([canary]);
+    const unrelated = "fedcba9876543210".repeat(4);
+    const clean = sanitizeForTeams(`the key is ${canary} and the digest is ${unrelated}`);
+    expect(clean).not.toContain(canary);
+    expect(clean).toContain("[REDACTED_SECRET]");
+    expect(clean).toContain(unrelated);
   });
 
   it("frames untrusted external content and computes deterministic approval hashes", () => {

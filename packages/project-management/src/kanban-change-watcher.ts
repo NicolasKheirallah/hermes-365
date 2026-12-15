@@ -32,9 +32,14 @@ export interface KanbanChangeEvent {
 }
 
 /** Point-in-time watcher health for metrics surfacing. */
+const MAX_WATCH_FAST_FAILURES = 10;
+const WATCH_CIRCUIT_RETRY_MS = 5 * 60_000;
+
 export interface KanbanWatcherState {
   /** Native watch processes currently registered (0 when unwired/stopped). */
   aliveWatches: number;
+  /** Boards whose watch circuit breaker tripped after repeated fast failures (audit REL-6). */
+  trippedBoards?: string[];
   /** Boards at ≥3 consecutive fetch failures (the onError streak threshold). */
   failingBoards: string[];
   /** Boards beyond the native-watch cap: stats-polled but with no watch child. */
@@ -81,6 +86,9 @@ export class KanbanChangeWatcher {
   private readonly lastFingerprint = new Map<string, string>();
   private readonly consecutiveFailures = new Map<string, number>();
   private readonly watches = new Map<string, WatchEntry>();
+  /** Consecutive fast exits / spawn throws per board (circuit breaker, REL-6). */
+  private readonly watchFastFailures = new Map<string, number>();
+  private readonly watchTripped = new Set<string>();
   private readonly hintTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Boards whose hint arrived while a poll was already running; drained
    * when the poll finishes instead of being dropped after retry attempts. */
@@ -238,6 +246,8 @@ export class KanbanChangeWatcher {
         entry.stop();
         if (entry.retryTimer) clearTimeout(entry.retryTimer);
         this.watches.delete(slug);
+        this.watchFastFailures.delete(slug);
+        this.watchTripped.delete(slug);
       }
     }
     for (const slug of wanted) {
@@ -278,7 +288,23 @@ export class KanbanChangeWatcher {
           // currently-registered entry may schedule a retry.
           if (this.watches.get(boardSlug) !== entry) return;
           const uptimeMs = Date.now() - spawnedAt;
-          const nextBackoff = uptimeMs > 10_000 ? 1_000 : Math.min(backoffMs * 2, 30_000);
+          if (uptimeMs > 10_000) {
+            // Healthy long-lived watch: reset the fast-failure counter.
+            this.watchFastFailures.delete(boardSlug);
+            const nextBackoff = 1_000;
+            entry.retryTimer = setTimeout(() => {
+              if (!this.stopping) this.spawnWatch(boardSlug, nextBackoff);
+            }, nextBackoff);
+            entry.retryTimer.unref?.();
+            return;
+          }
+          const failures = (this.watchFastFailures.get(boardSlug) ?? 0) + 1;
+          this.watchFastFailures.set(boardSlug, failures);
+          if (failures >= MAX_WATCH_FAST_FAILURES) {
+            this.tripWatchCircuit(boardSlug, entry);
+            return;
+          }
+          const nextBackoff = Math.min(backoffMs * 2, 30_000);
           entry.retryTimer = setTimeout(() => {
             if (!this.stopping) this.spawnWatch(boardSlug, nextBackoff);
           }, nextBackoff);
@@ -298,13 +324,44 @@ export class KanbanChangeWatcher {
           error: err instanceof Error ? err.message : String(err),
         }),
       );
-      const nextBackoff = Math.min(backoffMs * 2, 30_000);
-      entry.retryTimer = setTimeout(() => {
-        if (!this.stopping && this.watches.get(boardSlug) === entry) this.spawnWatch(boardSlug, nextBackoff);
-      }, nextBackoff);
-      entry.retryTimer.unref?.();
+      const failures = (this.watchFastFailures.get(boardSlug) ?? 0) + 1;
+      this.watchFastFailures.set(boardSlug, failures);
+      if (failures >= MAX_WATCH_FAST_FAILURES) {
+        this.tripWatchCircuit(boardSlug, entry);
+      } else {
+        const nextBackoff = Math.min(backoffMs * 2, 30_000);
+        entry.retryTimer = setTimeout(() => {
+          if (!this.stopping && this.watches.get(boardSlug) === entry) this.spawnWatch(boardSlug, nextBackoff);
+        }, nextBackoff);
+        entry.retryTimer.unref?.();
+      }
     }
     this.watches.set(boardSlug, entry);
+  }
+
+  /**
+   * Circuit breaker (audit REL-6): after MAX_WATCH_FAST_FAILURES consecutive
+   * fast exits/spawn throws, stop respawning (a missing CLI would otherwise
+   * churn forever across every board). Self-heals after a quiet interval so
+   * a fixed CLI is picked up without a service restart. Stats polling (the
+   * safety net) is unaffected.
+   */
+  private tripWatchCircuit(boardSlug: string, entry: WatchEntry): void {
+    this.watchTripped.add(boardSlug);
+    console.warn(
+      JSON.stringify({
+        level: "warn",
+        event: "kanban_watch_circuit_open",
+        boardSlug,
+        failures: MAX_WATCH_FAST_FAILURES,
+      }),
+    );
+    entry.retryTimer = setTimeout(() => {
+      this.watchFastFailures.delete(boardSlug);
+      this.watchTripped.delete(boardSlug);
+      if (!this.stopping && this.watches.get(boardSlug) === entry) this.spawnWatch(boardSlug, 1_000);
+    }, WATCH_CIRCUIT_RETRY_MS);
+    entry.retryTimer.unref?.();
   }
 
   /** Re-runs hint polls that arrived while a scheduled/hint poll was busy. */
@@ -359,6 +416,7 @@ export class KanbanChangeWatcher {
       // Only running children count as alive; entries sitting in
       // respawn backoff have a dead (or never-started) child.
       aliveWatches: [...this.watches.values()].filter((e) => e.alive).length,
+      trippedBoards: [...this.watchTripped].filter((slug) => this.watches.has(slug)),
       failingBoards: [...this.consecutiveFailures.entries()].filter(([, n]) => n >= 3).map(([slug]) => slug),
       watchCappedBoards: this.watchBoard ? [...new Set(this.boards())].slice(this.maxWatchBoards) : [],
     };
@@ -387,5 +445,8 @@ export class KanbanChangeWatcher {
       entry.stop();
     }
     this.watches.clear();
+    // Circuit state does not survive a stop/start cycle (audit REL-6 follow-up).
+    this.watchFastFailures.clear();
+    this.watchTripped.clear();
   }
 }

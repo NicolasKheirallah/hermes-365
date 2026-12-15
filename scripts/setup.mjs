@@ -1282,7 +1282,12 @@ async function packageTeams(ctx) {
     },
   });
   if (res.status !== 0) throw new Error(`Teams packaging failed (exit ${res.status}): ${(res.stderr ?? res.stdout ?? "").trim().split(/\r?\n/).slice(-3).join(" ")}`);
-  ok(`Teams package built: ${join(REPO_ROOT, "apps", "teams", "hermes365-teams-app.zip")}`);
+  const zipPath = join(REPO_ROOT, "apps", "teams", "hermes365-teams-app.zip");
+  if (!existsSync(zipPath)) {
+    // Packaging exited 0 but produced no artifact — never claim success (OPS-2).
+    throw new Error(`Teams packaging reported success but no package exists at ${zipPath}`);
+  }
+  ok(`Teams package built: ${zipPath}`);
 }
 
 // ── stage 8: verify ─────────────────────────────────────────────────────

@@ -117,5 +117,14 @@ export const RunEventSchema = z.discriminatedUnion("type", [
     runId: z.string(),
     timestamp: z.string().datetime(),
   }),
+  // Synthesized by the Hermes 365 service (never emitted by the Hermes
+  // gateway) when a pinned stream hits its server-side max lifetime: the
+  // run continues upstream, but this stream ends here (audit REL-1).
+  z.object({
+    type: z.literal("stream_expired"),
+    runId: z.string(),
+    error: z.string(),
+    timestamp: z.string().datetime(),
+  }),
 ]);
 export type RunEvent = z.infer<typeof RunEventSchema>;

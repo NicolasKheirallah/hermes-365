@@ -102,9 +102,7 @@ export class ProjectService {
     // a concurrent PATCH/archive in that window must not be overwritten
     // or resurrected by stale data.
     return this.store.withTransaction(() => {
-      const freshBySlug = new Map(
-        this.store.listProjects().map((p) => [p.hermesProjectSlug ?? p.slug, p] as const),
-      );
+      const freshBySlug = new Map(this.store.listProjects().map((p) => [p.hermesProjectSlug ?? p.slug, p] as const));
       const merged: ProjectContext[] = [];
       for (const project of imported) {
         const fresh = freshBySlug.get(project.hermesProjectSlug ?? project.slug) ?? freshBySlug.get(project.slug);

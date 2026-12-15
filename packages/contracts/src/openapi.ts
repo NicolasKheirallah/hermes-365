@@ -92,6 +92,9 @@ export function buildOpenApiDocument(serverUrl = "http://127.0.0.1:3978"): Recor
           responses: { "200": { description: "Array of ApprovalRequest objects" } },
         },
       },
+      "/api/v1/approvals/{id}/requeue": {
+        post: { summary: "Requeue a dead-lettered approval forward and retry immediately (owner only)" },
+      },
       "/api/v1/approvals/{id}/decide": {
         post: {
           summary: "Approve or deny a pending approval request (nonce-protected, atomic, updates Teams card in-place)",
@@ -176,7 +179,9 @@ export function buildOpenApiDocument(serverUrl = "http://127.0.0.1:3978"): Recor
       "/api/v1/skills/{skillSlug}": { get: { summary: "Read one SKILL.md" } },
       "/api/v1/artifacts": { get: { summary: "List discovered profile artifacts" } },
       "/api/v1/artifacts/{artifactId}": { get: { summary: "Read one artifact preview" } },
-      "/api/v1/audit": { get: { summary: "List recent audit events (latest 100)" } },
+      "/api/v1/audit": {
+        get: { summary: "List audit events (paginated; filters: action, outcome, actorOid, since; total included)" },
+      },
       "/api/v1/config/chief-of-staff": { post: { summary: "Set the Chief of Staff profile slug (owner only)" } },
       "/api/v1/jobs/{jobId}/{action}": { post: { summary: "Pause, resume, or run a scheduled job" } },
       "/api/v1/jobs/{jobId}": {

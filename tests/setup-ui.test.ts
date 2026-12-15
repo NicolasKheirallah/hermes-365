@@ -53,7 +53,7 @@ beforeAll(async () => {
   let captured = "";
   server.stdout?.on("data", (d) => {
     captured += String(d);
-    const m = /http:\/\/127\.0\.0\.1:(\d+)\/\?token=([0-9a-f]+)/.exec(captured);
+    const m = /http:\/\/127\.0\.0\.1:(\d+)\/#?token=([0-9a-f]+)/.exec(captured);
     if (m) {
       baseUrl = `http://127.0.0.1:${m[1]}`;
       token = m[2] ?? "";

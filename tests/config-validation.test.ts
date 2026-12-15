@@ -75,9 +75,7 @@ describe("loadConfigFromEnv identity validation", () => {
     expect(() => loadConfigFromEnv(baseEnv({ ...tunnelEnv, BOT_APP_ID: ZERO }))).toThrow(/all-zeros placeholder/);
     expect(() => loadConfigFromEnv(baseEnv({ ...tunnelEnv, BOT_TENANT_ID: ZERO }))).toThrow(/all-zeros placeholder/);
     expect(() => loadConfigFromEnv(baseEnv({ ...tunnelEnv, BOT_TENANT_ID: "not-a-guid" }))).toThrow(/BOT_TENANT_ID/);
-    expect(() => loadConfigFromEnv(baseEnv({ ...tunnelEnv, ENTRA_CLIENT_ID: ZERO }))).toThrow(
-      /all-zeros placeholder/,
-    );
+    expect(() => loadConfigFromEnv(baseEnv({ ...tunnelEnv, ENTRA_CLIENT_ID: ZERO }))).toThrow(/all-zeros placeholder/);
     expect(() => loadConfigFromEnv(baseEnv({ ...tunnelEnv, ALLOWED_USER_OIDS: ZERO }))).toThrow(
       /all-zeros placeholder/,
     );

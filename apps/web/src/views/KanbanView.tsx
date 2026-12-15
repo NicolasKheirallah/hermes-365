@@ -2553,7 +2553,7 @@ export function KanbanView({
                   ) : (
                     <>
                       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable detail region must be keyboard-focusable to scroll */}
-                      <section className={styles.diffPre} tabIndex={0} style={{ marginTop: "8px" }} aria-label="Task details">
+                      <section className={styles.diffPre} tabIndex={0} aria-label="Task details">
                         {taskDetailText || "(no details returned)"}
                       </section>
                     </>

@@ -1,6 +1,6 @@
 # Hermes 365: System Architecture
 
-**Version:** 0.3.0 (single source: root `package.json`; reported version is `SERVICE_VERSION` in `@hermes365/contracts`, parity-tested).  
+**Version:** 0.3.0 (single source: root `package.json`; reported version is `SERVICE_VERSION` in `@hermes365/contracts`, parity-tested).
 **Target Runtime:** macOS 14+ and Windows 11 (local-first) + Microsoft Teams (Desktop, Web, Mobile).  
 **Upstream Runtime:** Stock `Hermes Agent` (`>= v0.23.1`, zero-fork).
 
@@ -167,7 +167,7 @@ hermes365/
 │   ├── persistence/         # SQLite (WAL mode) schema, migrations, scheduled hot backups + staged restore (SETUP.md §6), audit log
 │   └── ui/                  # Shared Fluent UI v9 design tokens, components, motion primitives
 ├── plugins/
-│   └── hermes365/           # Optional thin Python Hermes plugin for any v0.23.1 API gaps
+│   └── hermes365/           # Intentional no-op scaffold plugin (registration is a no-op today; all bridging is HTTP/CLI in hermes-client)
 ├── infrastructure/
 │   ├── tailscale/           # Primary: Tailscale Funnel setup scripts (macOS/Linux .sh + Windows .ps1)
 │   ├── cloudflare/          # Optional: Cloudflare Named Tunnel templates

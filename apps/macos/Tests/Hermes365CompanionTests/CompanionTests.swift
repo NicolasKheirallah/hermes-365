@@ -7,7 +7,7 @@ final class CompanionTests: XCTestCase {
         let json = """
         {
           "status": "healthy",
-          "serviceVersion": "0.1.0",
+          "serviceVersion": "0.3.0",
           "hermes": { "hermesVersion": "0.23.1", "gatewayReachable": true },
           "tunnel": { "provider": "tailscale", "connected": true, "publicUrl": "https://mac.tailnet.ts.net" },
           "discoveredAgentsCount": { "value": 80, "provenance": "measured" },
@@ -20,6 +20,39 @@ final class CompanionTests: XCTestCase {
         XCTAssertEqual(decoded.hermes.hermesVersion, "0.23.1")
         XCTAssertEqual(decoded.discoveredAgentsCount.value, 80)
         XCTAssertEqual(decoded.tunnel.provider, "tailscale")
+    }
+
+    func testDecodesLocalApprovalsPayload() throws {
+        let json = """
+        { "approvals": [{ "id": "a1", "profileSlug": "chief-of-staff", "summary": "Push branch", "riskLevel": "high", "nonce": "n1" }] }
+        """
+        let decoded = try JSONDecoder().decode(LocalApprovalsResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.approvals.first?.id, "a1")
+        XCTAssertEqual(decoded.approvals.first?.profileSlug, "chief-of-staff")
+    }
+
+    func testMalformedDiagnosticsPayloadsThrow() {
+        // Non-JSON body (e.g. an HTML error page from a foreign service on the port).
+        XCTAssertThrowsError(try JSONDecoder().decode(LocalDiagnostics.self, from: Data("not json".utf8)))
+        // Missing required fields.
+        XCTAssertThrowsError(try JSONDecoder().decode(LocalDiagnostics.self, from: Data("{}".utf8)))
+        // Type mismatch: metric value must be numeric, not a string.
+        let badType = """
+        {
+          "status": "healthy", "serviceVersion": "0.3.0",
+          "hermes": { "hermesVersion": "0.23.1", "gatewayReachable": true },
+          "tunnel": { "provider": "tailscale", "connected": true, "publicUrl": "https://x" },
+          "discoveredAgentsCount": { "value": "eighty", "provenance": "measured" },
+          "pendingApprovalsCount": { "value": 0, "provenance": "measured" },
+          "activeRunsCount": { "value": 0, "provenance": "measured" }
+        }
+        """
+        XCTAssertThrowsError(try JSONDecoder().decode(LocalDiagnostics.self, from: Data(badType.utf8)))
+        // Approval item missing its nonce must not decode (decide would fail closed).
+        let badApproval = """
+        { "approvals": [{ "id": "a1", "profileSlug": "p", "summary": "s", "riskLevel": "low" }] }
+        """
+        XCTAssertThrowsError(try JSONDecoder().decode(LocalApprovalsResponse.self, from: Data(badApproval.utf8)))
     }
 
     func testDetectsCustomHermesHomeDirectory() throws {

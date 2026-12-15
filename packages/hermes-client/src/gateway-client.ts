@@ -71,6 +71,25 @@ export interface HermesGatewayClientOptions {
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
+/**
+ * Validates + encodes one URL path segment (audit SEC-2). encodeURIComponent
+ * alone leaves "." untouched, so a ".." segment is collapsed by WHATWG URL
+ * parsing and escapes the /p/{profile}/ prefix. Reject dot-segments and any
+ * separator/escape characters outright; legitimate ids never contain them.
+ */
+function pathSegment(value: string, label: string): string {
+  const hasControlChar = [...value].some((ch) => {
+    const code = ch.charCodeAt(0);
+    return code < 32 || code === 127;
+  });
+  if (!value || value === "." || value === ".." || /[/?#\\%]/.test(value) || hasControlChar) {
+    // HermesApiError(400) so route-layer handleError surfaces a client
+    // error, not a 500, for caller-supplied identifiers (audit SEC-2).
+    throw new HermesApiError(`Invalid ${label} for Hermes gateway path`, 400);
+  }
+  return encodeURIComponent(value);
+}
+
 export class HermesGatewayClient {
   private readonly baseUrl: string;
   private readonly apiServerKey: string;
@@ -113,8 +132,7 @@ export class HermesGatewayClient {
   }
 
   private profilePath(profileSlug: string, routePath: string): string {
-    const encoded = encodeURIComponent(profileSlug);
-    return `${this.baseUrl}/p/${encoded}${routePath}`;
+    return `${this.baseUrl}/p/${pathSegment(profileSlug, "profile slug")}${routePath}`;
   }
 
   private async requestJson<T>(url: string, init: RequestInit = {}, maxRetries = 2): Promise<T> {
@@ -138,7 +156,9 @@ export class HermesGatewayClient {
         const res = await this.fetchImpl(url, {
           ...init,
           headers,
-          signal: init.signal ?? controller.signal,
+          // Merge caller + timeout signals (audit ARCH-9): `??` discarded
+          // the timeout controller whenever a caller signal existed.
+          signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal,
         });
 
         if (!res.ok) {
@@ -225,16 +245,20 @@ export class HermesGatewayClient {
   private async probeCapabilitiesImpl(): Promise<HermesCapabilities> {
     const probedAt = new Date().toISOString();
     try {
-      const probeInit = { signal: AbortSignal.timeout(3_000) };
+      // Fresh timeout signal per call (audit ARCH-9): one shared signal made
+      // retries of slower probes reuse an already-aborted signal.
+      const probeSignal = () => AbortSignal.timeout(3_000);
       const [health, caps, profileReachable, cliAvailable] = await Promise.all([
-        this.requestJson<Record<string, unknown>>(`${this.baseUrl}/health/detailed`, probeInit),
-        this.requestJson<Record<string, unknown>>(`${this.baseUrl}/v1/capabilities`, probeInit).catch(
+        this.requestJson<Record<string, unknown>>(`${this.baseUrl}/health/detailed`, { signal: probeSignal() }),
+        this.requestJson<Record<string, unknown>>(`${this.baseUrl}/v1/capabilities`, { signal: probeSignal() }).catch(
           () => ({}) as Record<string, unknown>,
         ),
         (async () => {
           if (!this.defaultProfileSlug) return false;
           try {
-            await this.requestJson(this.profilePath(this.defaultProfileSlug, "/v1/capabilities"), probeInit);
+            await this.requestJson(this.profilePath(this.defaultProfileSlug, "/v1/capabilities"), {
+              signal: probeSignal(),
+            });
             return true;
           } catch {
             return false;
@@ -333,7 +357,7 @@ export class HermesGatewayClient {
 
   async getRun(profileSlug: string, runId: string): Promise<RunStatus> {
     const raw = await this.requestJson<Record<string, unknown>>(
-      this.profilePath(profileSlug, `/v1/runs/${encodeURIComponent(runId)}`),
+      this.profilePath(profileSlug, `/v1/runs/${pathSegment(runId, "run id")}`),
     );
     const status = normalizeRunStatus(raw.status);
     const usage = extractUsage(raw);
@@ -364,7 +388,7 @@ export class HermesGatewayClient {
     runId: string,
     signal?: AbortSignal,
   ): AsyncGenerator<RunEvent, void, void> {
-    const url = this.profilePath(profileSlug, `/v1/runs/${encodeURIComponent(runId)}/events`);
+    const url = this.profilePath(profileSlug, `/v1/runs/${pathSegment(runId, "run id")}/events`);
     let res: Response;
     try {
       res = await this.fetchImpl(url, {
@@ -437,7 +461,7 @@ export class HermesGatewayClient {
     runId: string,
     decision: { approvalId: string; approved: boolean; reason?: string },
   ): Promise<void> {
-    await this.requestJson(this.profilePath(profileSlug, `/v1/runs/${encodeURIComponent(runId)}/approval`), {
+    await this.requestJson(this.profilePath(profileSlug, `/v1/runs/${pathSegment(runId, "run id")}/approval`), {
       method: "POST",
       headers: {
         "Idempotency-Key": `h365-approval-${decision.approvalId}-${decision.approved ? "approved" : "denied"}`,
@@ -452,21 +476,21 @@ export class HermesGatewayClient {
   }
 
   async submitClarification(profileSlug: string, runId: string, answer: string): Promise<void> {
-    await this.requestJson(this.profilePath(profileSlug, `/v1/runs/${encodeURIComponent(runId)}/clarify`), {
+    await this.requestJson(this.profilePath(profileSlug, `/v1/runs/${pathSegment(runId, "run id")}/clarify`), {
       method: "POST",
       body: JSON.stringify({ answer }),
     });
   }
 
   async steerRun(profileSlug: string, runId: string, message: string): Promise<void> {
-    await this.requestJson(this.profilePath(profileSlug, `/v1/runs/${encodeURIComponent(runId)}/steer`), {
+    await this.requestJson(this.profilePath(profileSlug, `/v1/runs/${pathSegment(runId, "run id")}/steer`), {
       method: "POST",
       body: JSON.stringify({ message }),
     });
   }
 
   async stopRun(profileSlug: string, runId: string): Promise<void> {
-    await this.requestJson(this.profilePath(profileSlug, `/v1/runs/${encodeURIComponent(runId)}/stop`), {
+    await this.requestJson(this.profilePath(profileSlug, `/v1/runs/${pathSegment(runId, "run id")}/stop`), {
       method: "POST",
       body: JSON.stringify({}),
     });
@@ -481,7 +505,7 @@ export class HermesGatewayClient {
   }
 
   async controlJob(profileSlug: string, jobId: string, action: "pause" | "resume" | "run"): Promise<void> {
-    await this.requestJson(this.profilePath(profileSlug, `/api/jobs/${encodeURIComponent(jobId)}/${action}`), {
+    await this.requestJson(this.profilePath(profileSlug, `/api/jobs/${pathSegment(jobId, "job id")}/${action}`), {
       method: "POST",
       body: JSON.stringify({}),
     });
@@ -508,7 +532,7 @@ export class HermesGatewayClient {
 
   async getSession(profileSlug: string, sessionId: string): Promise<Record<string, unknown>> {
     return this.requestJson<Record<string, unknown>>(
-      this.profilePath(profileSlug, `/api/sessions/${encodeURIComponent(sessionId)}`),
+      this.profilePath(profileSlug, `/api/sessions/${pathSegment(sessionId, "session id")}`),
     );
   }
 
@@ -518,13 +542,13 @@ export class HermesGatewayClient {
     patch: { title?: string },
   ): Promise<Record<string, unknown>> {
     return this.requestJson<Record<string, unknown>>(
-      this.profilePath(profileSlug, `/api/sessions/${encodeURIComponent(sessionId)}`),
+      this.profilePath(profileSlug, `/api/sessions/${pathSegment(sessionId, "session id")}`),
       { method: "PATCH", body: JSON.stringify(patch) },
     );
   }
 
   async deleteSession(profileSlug: string, sessionId: string): Promise<void> {
-    await this.requestJson(this.profilePath(profileSlug, `/api/sessions/${encodeURIComponent(sessionId)}`), {
+    await this.requestJson(this.profilePath(profileSlug, `/api/sessions/${pathSegment(sessionId, "session id")}`), {
       method: "DELETE",
     });
   }
@@ -542,7 +566,7 @@ export class HermesGatewayClient {
   /** Single-job read (wired via GET /api/v1/jobs/:jobId for edit prefill). */
   async getJob(profileSlug: string, jobId: string): Promise<Record<string, unknown>> {
     return this.requestJson<Record<string, unknown>>(
-      this.profilePath(profileSlug, `/api/jobs/${encodeURIComponent(jobId)}`),
+      this.profilePath(profileSlug, `/api/jobs/${pathSegment(jobId, "job id")}`),
     );
   }
 
@@ -553,13 +577,13 @@ export class HermesGatewayClient {
     patch: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     return this.requestJson<Record<string, unknown>>(
-      this.profilePath(profileSlug, `/api/jobs/${encodeURIComponent(jobId)}`),
+      this.profilePath(profileSlug, `/api/jobs/${pathSegment(jobId, "job id")}`),
       { method: "PATCH", body: JSON.stringify(patch) },
     );
   }
 
   async deleteJob(profileSlug: string, jobId: string): Promise<void> {
-    await this.requestJson(this.profilePath(profileSlug, `/api/jobs/${encodeURIComponent(jobId)}`), {
+    await this.requestJson(this.profilePath(profileSlug, `/api/jobs/${pathSegment(jobId, "job id")}`), {
       method: "DELETE",
     });
   }
@@ -591,7 +615,7 @@ export class HermesGatewayClient {
     executionGeneration: number,
   ): Promise<Record<string, unknown>> {
     return this.requestJson<Record<string, unknown>>(
-      this.profilePath(profileSlug, `/v1/runs/${encodeURIComponent(runId)}/resolve-unknown`),
+      this.profilePath(profileSlug, `/v1/runs/${pathSegment(runId, "run id")}/resolve-unknown`),
       {
         method: "POST",
         body: JSON.stringify({ admission_id: admissionId, execution_generation: executionGeneration }),
@@ -615,7 +639,7 @@ export class HermesGatewayClient {
 
   async getSessionMessages(profileSlug: string, sessionId: string): Promise<Array<Record<string, unknown>>> {
     const raw = await this.requestJson<Record<string, unknown> | Array<Record<string, unknown>>>(
-      this.profilePath(profileSlug, `/api/sessions/${encodeURIComponent(sessionId)}/messages`),
+      this.profilePath(profileSlug, `/api/sessions/${pathSegment(sessionId, "session id")}/messages`),
     );
     const list = Array.isArray(raw)
       ? raw
@@ -632,16 +656,19 @@ export class HermesGatewayClient {
 
   async forkSession(profileSlug: string, sessionId: string): Promise<Record<string, unknown>> {
     return this.requestJson<Record<string, unknown>>(
-      this.profilePath(profileSlug, `/api/sessions/${encodeURIComponent(sessionId)}/fork`),
+      this.profilePath(profileSlug, `/api/sessions/${pathSegment(sessionId, "session id")}/fork`),
       { method: "POST", body: JSON.stringify({}) },
     );
   }
 
   async lockSessionModel(profileSlug: string, sessionId: string, model: string): Promise<void> {
-    await this.requestJson(this.profilePath(profileSlug, `/api/sessions/${encodeURIComponent(sessionId)}/model`), {
-      method: "POST",
-      body: JSON.stringify({ model }),
-    });
+    await this.requestJson(
+      this.profilePath(profileSlug, `/api/sessions/${pathSegment(sessionId, "session id")}/model`),
+      {
+        method: "POST",
+        body: JSON.stringify({ model }),
+      },
+    );
   }
 
   /** Reserved adapter surface: room-members capabilities probe (see inviteRoomMember). No current caller while roomGrants is false. */

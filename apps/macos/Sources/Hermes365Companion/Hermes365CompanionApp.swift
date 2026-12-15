@@ -42,7 +42,9 @@ struct Hermes365CompanionApp: App {
                 )
                 statusRow(
                     label: "Agents",
-                    value: "\(state.diagnostics?.discoveredAgentsCount.value ?? state.hermesDetection.profileCount)"
+                    value: state.hasLoadedSuccessfully
+                        ? (state.diagnostics?.discoveredAgentsCount.value.map { "\($0)" } ?? "—")
+                        : "—"
                 )
                 statusRow(
                     label: "Active Runs",
@@ -89,6 +91,11 @@ struct Hermes365CompanionApp: App {
                                 approvalConfirmRow(item: item, decision: approvalConfirm?.decision ?? "approved")
                             }
                         }
+                    }
+                    if state.pendingApprovals.count > 3 {
+                        Text("Showing 3 of \(state.pendingApprovals.count) pending approvals — open Workspace for the rest")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -189,7 +196,7 @@ struct Hermes365CompanionApp: App {
                 }
 
                 Button("Start at Login") {
-                    try? SMAppService.mainApp.register()
+                    state.registerStartAtLogin()
                 }
 
                 Button("Setup & Keychain...") {

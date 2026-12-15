@@ -32,7 +32,7 @@ import {
 } from "@fluentui/react-icons";
 import type { AgentProfile, RunEvent } from "@hermes365/contracts";
 import { AgentIdentityChip, MarkdownContent, SERIF_ACCENT_FONT } from "@hermes365/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import type { Hermes365ApiClient, SkillDto } from "../api/client.js";
 
 interface ChatTurn {
@@ -702,6 +702,18 @@ export function ConversationView({
   // Only follow the stream when the reader is already at (near) the bottom;
   // scrolling up to read earlier turns must not be yanked back on each delta.
   const stickToBottomRef = useRef(true);
+  const handleTranscriptScroll = (e: UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+  };
+  // Spread onto the transcript region so its opening tag (with tabIndex for
+  // keyboard scrolling) fits one line and the biome suppression above it
+  // applies to the diagnostic line.
+  const transcriptRegionProps = {
+    role: "log",
+    "aria-label": "Conversation transcript",
+    onScroll: handleTranscriptScroll,
+  } as const;
   // biome-ignore lint/correctness/useExhaustiveDependencies: trigger-only dependency, reset window when the agent changes; slug not read in body
   useEffect(() => {
     setVisibleTurnCount(50);
@@ -1197,6 +1209,20 @@ export function ConversationView({
           setTurns((prev) =>
             prev.map((t) => (t.id === agentTurnId ? { ...t, error: evt.error, streaming: false } : t)),
           );
+        } else if (evt.type === "stream_expired") {
+          // Server-side stream lifetime bound (audit REL-1): the run
+          // continues upstream; say so instead of freezing on partial text.
+          setTurns((prev) =>
+            prev.map((t) =>
+              t.id === agentTurnId
+                ? {
+                    ...t,
+                    error: evt.error || "Live stream ended (time limit). The run continues in Hermes.",
+                    streaming: false,
+                  }
+                : t,
+            ),
+          );
         }
       }
 
@@ -1634,14 +1660,7 @@ export function ConversationView({
             The visible name in the empty state below is plain text, not a heading. */}
         <h1 className={styles.srOnly}>{agent.displayName} conversation</h1>
         {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable transcript region must be keyboard-focusable to scroll earlier turns */}
-        <div ref={transcriptScrollRef} tabIndex={0} className={styles.transcriptScroll}
-          role="log"
-          aria-label="Conversation transcript"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
-          }}
-        >
+        <div ref={transcriptScrollRef} tabIndex={0} className={styles.transcriptScroll} {...transcriptRegionProps}>
           <div className={styles.transcriptInner}>
             {turns.length === 0 ? (
               <>
@@ -1812,8 +1831,8 @@ export function ConversationView({
                             )}
                             {retryDroppedAttachmentsByTurnId.has(turn.id) && (
                               <Caption1 style={{ color: tokens.colorPaletteRedForeground1 }}>
-                                Attachments from the original message won’t be re-sent — attach them again if you
-                                still need them.
+                                Attachments from the original message won’t be re-sent — attach them again if you still
+                                need them.
                               </Caption1>
                             )}
                           </div>

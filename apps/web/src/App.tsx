@@ -691,7 +691,9 @@ function WorkspaceShell() {
   useEffect(() => {
     const rootEl = document.getElementById("root");
     if (!rootEl) return;
+    let suppressInertUntil = 0;
     const sync = () => {
+      if (Date.now() < suppressInertUntil) return;
       rootEl.inert = document.querySelectorAll('[role="dialog"]').length > 0;
     };
     sync();
@@ -701,7 +703,12 @@ function WorkspaceShell() {
     // restores focus synchronously on close, which inert would swallow.
     // The observer re-syncs on the next DOM mutation.
     const clearOnCloseGesture = (ev: Event) => {
-      if (document.querySelector('[role="dialog"]')) rootEl.inert = false;
+      if (document.querySelector('[role="dialog"]')) {
+        // Suppress re-adding inert for 1s: Fluent exit-animation mutations
+        // would otherwise re-block the synchronous focus restore.
+        suppressInertUntil = Date.now() + 1000;
+        rootEl.inert = false;
+      }
       void ev;
     };
     const onKeyDown = (ev: KeyboardEvent) => {

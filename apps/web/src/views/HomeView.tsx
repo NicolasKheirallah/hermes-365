@@ -841,10 +841,7 @@ export function HomeView({
           )}
         </section>
 
-        <section
-          className={mergeClasses(styles.section, styles.mountIn, styles.mountIn80)}
-          aria-label="Waiting for your word"
-        >
+        <section className={mergeClasses(styles.section, styles.mountIn, styles.mountIn80)}>
           <div className={styles.sectionHeader}>
             <Subtitle2 as="h2" className={styles.sectionTitle}>
               Waiting for your word ({approvals.length})
@@ -871,7 +868,6 @@ export function HomeView({
                     key={item.id}
                     type="button"
                     className={styles.clickableRow}
-                    aria-label={`${item.summary}, ${item.profileSlug}, ${item.resourceTarget}, ${item.riskLevel} risk`}
                     onClick={() => onNavigate("approvals")}
                   >
                     <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
@@ -900,10 +896,7 @@ export function HomeView({
           )}
         </section>
 
-        <section
-          className={mergeClasses(styles.section, styles.mountIn, styles.mountIn120)}
-          aria-label="Active projects"
-        >
+        <section className={mergeClasses(styles.section, styles.mountIn, styles.mountIn120)}>
           <div className={styles.sectionHeader}>
             <Subtitle2 as="h2" className={styles.sectionTitle}>
               Active projects ({projects.length})
@@ -953,13 +946,7 @@ export function HomeView({
           ) : (
             <div className={styles.list}>
               {projects.slice(0, 6).map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={styles.clickableRow}
-                  aria-label={`${p.name}, ${p.status}`}
-                  onClick={() => onNavigate("projects")}
-                >
+                <button key={p.id} type="button" className={styles.clickableRow} onClick={() => onNavigate("projects")}>
                   <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
                     <FolderRegular style={{ color: tokens.colorNeutralForeground2, flexShrink: 0 }} />
                     <div style={{ minWidth: 0 }}>

@@ -174,11 +174,54 @@ Every page and main function, captured from the standalone web app against fixtu
 |---|---|
 | ![Keyboard shortcuts](docs/assets/shortcuts-dialog.png)<br><br>**Keyboard shortcuts** — the `?` dialog listing every shell shortcut. | ![Approval center in the dark theme](docs/assets/approvals-dark.png)<br><br>**Approvals, dark theme** — every page ships light, dark, and high-contrast themes synced to Teams. |
 
+### Dark theme
+
+| Home (dark) | Chief of Staff (dark) |
+|---|---|
+| ![Home in the dark theme](docs/assets/home-dark.png)<br><br>**Home, dark theme** — Teams dark theme synced throughout. | ![Chief of Staff in the dark theme](docs/assets/chief-dark.png)<br><br>**Chief of Staff, dark theme** — streaming conversation in dark. |
+
+| Kanban (dark) | Agents (dark) |
+|---|---|
+| ![Kanban in the dark theme](docs/assets/kanban-dark.png)<br><br>**Kanban, dark theme** — board, drawer, and approvals piggyback stay legible. | ![Agents in the dark theme](docs/assets/agents-dark.png)<br><br>**Agents, dark theme** — directory grouped by section. |
+
+| Projects (dark) | Settings & Diagnostics (dark) |
+|---|---|
+| ![Projects in the dark theme](docs/assets/projects-dark.png)<br><br>**Projects, dark theme** — portfolio with worktrees and discussions. | ![Settings and Diagnostics in the dark theme](docs/assets/diagnostics-dark.png)<br><br>**Settings & Diagnostics, dark theme** — appearance, principals, backups, metrics. |
+
+| ![Automations in the dark theme](docs/assets/automations-dark.png)<br><br>**Automations, dark theme** | ![Capabilities in the dark theme](docs/assets/capabilities-dark.png)<br><br>**Capabilities, dark theme** |
+| ![Channel configuration in the dark theme](docs/assets/channel-config-dark.png)<br><br>**Channel configuration, dark theme** | ![Agent conversation in the dark theme](docs/assets/conversation-dark.png)<br><br>**Agent conversation, dark theme** |
+| ![Knowledge in the dark theme](docs/assets/knowledge-dark.png)<br><br>**Knowledge, dark theme** | ![Notifications in the dark theme](docs/assets/notifications-dark.png)<br><br>**Notifications, dark theme** |
+| ![Run details in the dark theme](docs/assets/runs-dark.png)<br><br>**Run details, dark theme** |  |
+
 ### Mobile Teams pane
 
-| Home (mobile) | Diagnostics (mobile) |
+| Home (mobile) | Chief of Staff (mobile) |
 |---|---|
-| ![Home in the mobile pane](docs/assets/home-mobile.png)<br><br>**Home, mobile pane** — the 375px Teams pane layout. | ![Diagnostics in the mobile pane](docs/assets/diagnostics-mobile.png)<br><br>**Diagnostics, mobile pane** — every page above has a `-mobile.png` capture alongside it in [docs/assets](docs/assets/). |
+| ![Home in the mobile pane](docs/assets/home-mobile.png)<br><br>**Home, mobile pane** — the 375px Teams pane layout. | ![Chief of Staff in the mobile pane](docs/assets/chief-mobile.png)<br><br>**Chief of Staff, mobile pane** — conversation-first at pane width. |
+
+| Agent conversation (mobile) | Projects (mobile) |
+|---|---|
+| ![Agent conversation in the mobile pane](docs/assets/conversation-mobile.png)<br><br>**Agent conversation, mobile pane** — 1:1 chat with sessions. | ![Projects in the mobile pane](docs/assets/projects-mobile.png)<br><br>**Projects, mobile pane** — portfolio list stacks cleanly. |
+
+| Kanban (mobile) | Agents (mobile) |
+|---|---|
+| ![Kanban in the mobile pane](docs/assets/kanban-mobile.png)<br><br>**Kanban, mobile pane** — columns scroll horizontally inside the pane. | ![Agents in the mobile pane](docs/assets/agents-mobile.png)<br><br>**Agents, mobile pane** — filter/sort stack full-width. |
+
+| Approvals (mobile) | Knowledge (mobile) |
+|---|---|
+| ![Approvals in the mobile pane](docs/assets/approvals-mobile.png)<br><br>**Approvals, mobile pane** — queue-first single column. | ![Knowledge in the mobile pane](docs/assets/knowledge-mobile.png)<br><br>**Knowledge, mobile pane** — decision log and SharePoint browser. |
+
+| Capabilities (mobile) | Automations (mobile) |
+|---|---|
+| ![Capabilities in the mobile pane](docs/assets/capabilities-mobile.png)<br><br>**Capabilities, mobile pane** — skills browser stacks. | ![Automations in the mobile pane](docs/assets/automations-mobile.png)<br><br>**Automations, mobile pane** — job editor stacks full-width. |
+
+| Notifications (mobile) | Diagnostics (mobile) |
+|---|---|
+| ![Notifications in the mobile pane](docs/assets/notifications-mobile.png)<br><br>**Notifications, mobile pane** — audit feed rows. | ![Diagnostics in the mobile pane](docs/assets/diagnostics-mobile.png)<br><br>**Diagnostics, mobile pane** — every page above has a `-mobile.png` capture alongside it in [docs/assets](docs/assets/). |
+
+| Run details (mobile) | Channel configuration (mobile) |
+|---|---|
+| ![Run details in the mobile pane](docs/assets/runs-mobile.png)<br><br>**Run details, mobile pane** — deep-link landing stacks cleanly. | ![Channel configuration in the mobile pane](docs/assets/channel-config-mobile.png)<br><br>**Channel configuration, mobile pane** — project binding cards stack full-width. |
 
 ## Required permissions
 

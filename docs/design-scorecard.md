@@ -180,3 +180,14 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   fixes (tree clean, origin in sync). Mean ≈8.8 (R24 reviewer 8.82).
   Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
   perf + Segoe/comfortable mandates unchanged frontier.
+- Round 27 (2026-12-15): High-Contrast sweep (theme + forced-colors).
+  Found: Fluent HC hover token (colorNeutralBackground1Hover = #1aebff cyan)
+  pairs with white foreground at ~1.4:1 — any hovered row failed axe
+  contrast in HC (Agents row measured serious x4). No foreground token pairs
+  with that fill across all three themes (verified from theme values), so
+  all 11 hover-fill sites + 2 skillOptionActive fills now use an inset
+  brand-accent bar instead of a fill (zero Background1Hover remain;
+  screenshot + axe-clean recheck). Forced-colors mode passes (Fluent
+  primary opt-out noted, legible). Mean ≈8.8 (R24 reviewer 8.82).
+  Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
+  perf + Segoe/comfortable mandates unchanged frontier.

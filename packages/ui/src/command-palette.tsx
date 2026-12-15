@@ -70,7 +70,7 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground1,
     fontFamily: tokens.fontFamilyBase,
     ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
     },
     ":focus-visible": {
       outlineStyle: "solid",

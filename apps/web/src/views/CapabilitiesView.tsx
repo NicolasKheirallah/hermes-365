@@ -82,7 +82,7 @@ const useStyles = makeStyles({
     transitionDuration: "150ms",
     transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
     ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
     },
     "@media (prefers-reduced-motion: reduce)": {
       transitionDuration: "0ms",

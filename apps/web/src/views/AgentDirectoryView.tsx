@@ -82,7 +82,7 @@ const useStyles = makeStyles({
     transitionDuration: "150ms",
     transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
     ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
     },
     // Pane widths 821-1100px: let the identity track shrink below its
     // 220px floor instead of squeezing the meta column into ellipsis.

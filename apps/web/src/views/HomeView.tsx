@@ -156,7 +156,7 @@ const useStyles = makeStyles({
     },
   },
   skillOptionActive: {
-    backgroundColor: tokens.colorNeutralBackground1Hover,
+    boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
   },
   quickBlock: {
     display: "flex",
@@ -201,7 +201,7 @@ const useStyles = makeStyles({
       },
     },
     ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
       color: tokens.colorNeutralForeground1,
       ...shorthands.borderColor(tokens.colorNeutralStroke1Hover),
       transform: "translateY(-1px)",
@@ -345,7 +345,7 @@ const useStyles = makeStyles({
       ":hover": { transform: "none" },
     },
     ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
       transform: "translateY(-1px)",
     },
     ":focus-visible": {
@@ -380,7 +380,7 @@ const useStyles = makeStyles({
       },
     },
     ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
       transform: "translateY(-1px)",
     },
     ":focus-visible": {

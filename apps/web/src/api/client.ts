@@ -975,7 +975,7 @@ export class Hermes365ApiClient {
   async postWorktreeVerdict(
     projectId: string,
     payload: { branchName: string; verdict: "approved" | "changes_requested"; summary?: string },
-  ): Promise<{ ok: boolean; verdict: string }> {
+  ): Promise<{ ok: boolean; verdict: string; kanbanTransitioned?: boolean }> {
     return this.request(`/api/v1/projects/${encodeURIComponent(projectId)}/worktrees/verdict`, {
       method: "POST",
       body: JSON.stringify(payload),

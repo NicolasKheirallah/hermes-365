@@ -392,11 +392,33 @@ export function registerProjectsRoutes(app: Express, ctx: ApiContext): void {
           card,
         });
         auditMutation(req, "worktree.verdict", parsed.data.branchName, project.id);
+        // Couple "changes requested" to the kanban task bound to this branch
+        // (when resolvable) via the same request-changes transition the
+        // drawer uses — best-effort: the card already posted, so failures
+        // are reported in the response, never thrown after delivery.
+        let kanbanTransitioned = false;
+        if (parsed.data.verdict === "changes_requested" && project.hermesKanbanBoard) {
+          try {
+            const tasks = await cliBridge.listKanbanTasks(project.hermesKanbanBoard);
+            const task = tasks.find((t) => t.branchName === parsed.data.branchName);
+            if (task) {
+              await cliBridge.requestChanges(
+                project.hermesKanbanBoard,
+                task.id,
+                parsed.data.summary ?? `Changes requested on ${parsed.data.branchName} (Deliverables verdict).`,
+              );
+              kanbanTransitioned = true;
+              auditMutation(req, "worktree.verdict_transition", task.id, project.id);
+            }
+          } catch {
+            kanbanTransitioned = false;
+          }
+        }
         broadcastEvent({
           type: "worktree.updated",
           payload: { projectId: project.id, branchName: parsed.data.branchName },
         });
-        res.json({ ok: true, verdict: parsed.data.verdict });
+        res.json({ ok: true, verdict: parsed.data.verdict, kanbanTransitioned });
       } catch (err) {
         handleError(err, res, req.correlationId);
       }

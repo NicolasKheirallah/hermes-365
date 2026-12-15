@@ -497,5 +497,19 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
       body,
     });
     expect(unknownProject.status).toBe(404);
+
+    // changes_requested coupling: unbound board (or no task on that branch)
+    // reports kanbanTransitioned=false without failing the verdict post.
+    const changesRequested = await fetch(`${integrationUrl}/api/v1/projects/proj-verdict/worktrees/verdict`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ branchName: "feat/verdict-test", verdict: "changes_requested" }),
+    });
+    expect(changesRequested.status).toBe(200);
+    expect(await changesRequested.json()).toMatchObject({
+      ok: true,
+      verdict: "changes_requested",
+      kanbanTransitioned: false,
+    });
   });
 });

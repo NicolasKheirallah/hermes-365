@@ -1202,6 +1202,7 @@ export function ConversationView({
                 size="small"
                 appearance="transparent"
                 className={styles.target44}
+                style={{ minWidth: "36px" }}
                 icon={<DismissRegular />}
                 aria-label="Close sessions"
                 onClick={() => setSessionsOpen(false)}
@@ -2026,6 +2027,22 @@ export function ConversationView({
                             ? evt.error
                             : evt.runId}
                   </div>
+                  {"usage" in evt && evt.usage && (
+                    <Caption1 className={`${styles.subtle} ${styles.tabular}`}>
+                      {[
+                        ["input", evt.usage.inputTokens],
+                        ["output", evt.usage.outputTokens],
+                        ["total", evt.usage.totalTokens],
+                        ["cache-read", evt.usage.cacheReadTokens],
+                        ["cache-write", evt.usage.cacheWriteTokens],
+                        ["reasoning", evt.usage.reasoningTokens],
+                      ]
+                        .filter(([, v]) => typeof v === "number")
+                        .map(([label, v]) => `${(v as number).toLocaleString()} ${label}`)
+                        .join(" · ")}{" "}
+                      tokens
+                    </Caption1>
+                  )}
                 </div>
               ))
             )}

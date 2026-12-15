@@ -362,3 +362,14 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   (parallel session's in-flight files left uncommitted). Mean ≈8.8.
   Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
   perf frontier unchanged.
+- Round 42 (2026-12-15): fresh re-score 8.80 (converged, Δ0). Delta
+  verification of parallel features: RunView cache/reasoning token parts
+  render correctly; cron visibility panels render + degrade gracefully on
+  500; sessions ledger rollup sums correctly. Gap found + fixed:
+  Conversation never surfaced completed-run usage — Inspector rows now show
+  the full token breakdown (probe-verified verbatim); Close-sessions button
+  24px -> 36px wide. Remaining reviewer items (Chief void anchoring,
+  Kanban-375 chrome, Agents-2560 row void, Running peek fade) are accepted
+  tradeoffs documented R33-R40. Committed selective paths (parallel
+  in-flight files untouched). Mean ≈8.8. Goal remains ACTIVE: AT
+  walkthrough, live Teams host, real-network perf frontier unchanged.

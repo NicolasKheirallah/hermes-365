@@ -53,6 +53,7 @@ function buildFire(
     graphStatusFor?: (url: string) => number | undefined;
     enabled?: boolean;
     recipients?: string[];
+    recipientResolver?: () => string[];
   },
 ) {
   const logs: Array<{ level: string; event: string }> = [];
@@ -60,7 +61,7 @@ function buildFire(
     botAppId: opts?.enabled === false ? "" : "22222222-2222-2222-2222-222222222222",
     botAppPassword: opts?.enabled === false ? "" : "secret",
     botTenantId: "11111111-1111-1111-1111-111111111111",
-    recipientOids: opts?.recipients ?? [ownerOid],
+    recipientOids: opts?.recipientResolver ?? opts?.recipients ?? [ownerOid],
     publicBaseUrl: "https://mac.tailnet.ts.net/",
     fetchImpl: fakeFetch(calls, opts),
     log: (level, event) => logs.push({ level, event }),
@@ -99,6 +100,28 @@ describe("ActivityFire (server-side approval ping)", () => {
     await fire.fireApprovalCreated("appr-2");
     expect(calls.filter((c) => c.url.includes("login.microsoftonline.com"))).toHaveLength(1);
     expect(calls.filter((c) => c.url.includes("sendActivityNotification"))).toHaveLength(2);
+  });
+
+  it("evaluates a recipient resolver per fire (store-backed owners join without restart)", async () => {
+    const calls: CapturedCall[] = [];
+    const secondOid = "55555555-5555-5555-5555-555555555555";
+    let current = [ownerOid];
+    const { fire } = buildFire(calls, { recipientResolver: () => current });
+
+    await fire.fireApprovalCreated("appr-resolver-1");
+    const graphCalls = () => calls.filter((c) => c.url.includes("sendActivityNotification"));
+    expect(graphCalls()).toHaveLength(1);
+    expect(graphCalls()[0]?.url).toContain(`/users/${ownerOid}/`);
+
+    current = [ownerOid, secondOid]; // owner provisioned after first fire
+    await fire.fireApprovalCreated("appr-resolver-2");
+    expect(graphCalls()).toHaveLength(3);
+    expect(graphCalls().some((c) => c.url.includes(`/users/${secondOid}/`))).toBe(true);
+
+    current = []; // resolver empties: fire is a no-op, zero network
+    const before = calls.length;
+    await fire.fireApprovalCreated("appr-resolver-3");
+    expect(calls).toHaveLength(before);
   });
 
   it("is a no-op without bot credentials or an approval id (zero network)", async () => {

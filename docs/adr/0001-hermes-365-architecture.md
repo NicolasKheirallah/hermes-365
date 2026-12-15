@@ -24,6 +24,8 @@ Hermes 365 connects a local-first macOS installation of **Hermes Agent (`v0.23.1
 
 **Decision:** Use GA Teams Manifest `v1.19`. Add `supportsChannelFeatures: "tier1"` and `webApplicationInfo`. Live Teams Admin Center validation rejected preview-only `nestedAppAuthInfo`. The team therefore amended the choice from `v1.31` / `nestedAppAuthInfo`. Use Nested App Authentication (NAA) with `@azure/msal-browser`. Use a free Azure Bot F0 registration (`$0/mo`). Use a single-tenant Entra ID app registration in the owner's M365 tenant.
 
+*(Superseded in part — the amendments below carry the current truth: shipped package is manifest v1.22; the v1.19 choice above is the historical record.)*
+
 > **Amendment (2026-12):** The shipped Teams package is now manifest **v1.22**, generated from `apps/teams/manifest.template.json`; live Admin Center acceptance of that package is still pending. Treat [docs/SETUP.md](../SETUP.md) as the accurate pointer for current versions, consents, and upload steps — this ADR records the original decision and its rationale, not the current package version.
 
 **Alternatives Rejected:** Microsoft Agent 365 / Copilot Studio (requires `$15–$99/user/mo` licensing); legacy BotBuilder v4 / deprecated TeamsFx.

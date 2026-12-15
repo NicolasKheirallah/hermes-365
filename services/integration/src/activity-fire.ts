@@ -10,8 +10,13 @@ export interface ActivityFireDeps {
   botAppId: string;
   botAppPassword: string;
   botTenantId: string;
-  /** Recipient user OIDs (env-allowlisted owners; single-owner deployment model). */
-  recipientOids: string[];
+  /**
+   * Recipient user OIDs: a static list, or a resolver evaluated once per
+   * fire (production wires env ∪ store owner principals so owners added via
+   * the Principals UI are pinged without a restart; retries reuse the failed
+   * subset of the set resolved at fire time).
+   */
+  recipientOids: string[] | (() => string[]);
   publicBaseUrl: string;
   fetchImpl?: typeof fetch;
   log?: ActivityFireLog;
@@ -31,7 +36,8 @@ export class ActivityFire {
   private readonly fetchImpl: typeof fetch;
   private cachedToken: { token: string; expiresAtMs: number } | null = null;
   private readonly firedIds = new Set<string>();
-  private readonly recipients: string[];
+  private readonly resolveRecipients: () => string[];
+  private readonly staticRecipientCount: number;
   /** Pending delayed retries for approvals whose fire delivered to nobody yet. */
   private readonly retryTimers = new Map<
     string,
@@ -40,7 +46,16 @@ export class ActivityFire {
 
   constructor(private readonly deps: ActivityFireDeps) {
     this.fetchImpl = deps.fetchImpl ?? fetch;
-    this.recipients = [...new Set(deps.recipientOids.map((o) => o.trim()).filter(Boolean))];
+    const dedupe = (list: string[]) => [...new Set(list.map((o) => o.trim()).filter(Boolean))];
+    const recipientSource = deps.recipientOids;
+    if (typeof recipientSource === "function") {
+      this.resolveRecipients = () => dedupe(recipientSource());
+      this.staticRecipientCount = -1; // resolver: emptiness decided per fire
+    } else {
+      const fixed = dedupe(recipientSource);
+      this.resolveRecipients = () => [...fixed];
+      this.staticRecipientCount = fixed.length;
+    }
     if (!this.enabled) {
       // One-line diagnosis instead of silent no-op pings: name the missing
       // pieces (never their values).
@@ -48,7 +63,7 @@ export class ActivityFire {
         !deps.botAppId.trim() && "botAppId",
         !deps.botAppPassword.trim() && "botAppPassword",
         !deps.botTenantId.trim() && "botTenantId",
-        this.recipients.length === 0 && "recipientOids",
+        this.staticRecipientCount === 0 && "recipientOids",
       ].filter(Boolean);
       deps.log?.("warn", "teams.activity_fire_disabled", { missing });
     }
@@ -59,7 +74,7 @@ export class ActivityFire {
       Boolean(this.deps.botAppId.trim()) &&
       Boolean(this.deps.botAppPassword.trim()) &&
       Boolean(this.deps.botTenantId.trim()) &&
-      this.recipients.length > 0
+      this.staticRecipientCount !== 0
     );
   }
 
@@ -214,10 +229,12 @@ export class ActivityFire {
     // A duplicate broadcast while a retry is pending coalesces into the
     // scheduled retry instead of firing a second immediate attempt.
     if (this.retryTimers.has(id)) return;
+    const recipients = this.resolveRecipients();
+    if (recipients.length === 0) return;
     // Mark fired only AFTER a successful send (markFired below): marking
     // up-front permanently dropped the ping on token-endpoint blips.
     try {
-      const { sent, failedIds, firstError } = await this.attemptFire(this.recipients);
+      const { sent, failedIds, firstError } = await this.attemptFire(recipients);
       if (sent > 0) {
         this.markFired(id);
         this.deps.log?.("info", "teams.activity_fire_sent", {
@@ -240,7 +257,7 @@ export class ActivityFire {
         approvalId: id,
         error: err instanceof Error ? err.message : String(err),
       });
-      this.scheduleRetry(id, profileSlug, this.recipients);
+      this.scheduleRetry(id, profileSlug, recipients);
     }
   }
 }

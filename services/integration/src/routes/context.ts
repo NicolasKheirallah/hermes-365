@@ -149,7 +149,15 @@ export function createApiContext(deps: IntegrationAppDeps): ApiContext {
     botAppId: deps.config.botAppId,
     botAppPassword: deps.config.botAppPassword,
     botTenantId: deps.config.botTenantId,
-    recipientOids: deps.config.allowedUserOids,
+    // Per-fire union: env allowlist ∪ store principals holding owner role, so
+    // owners provisioned via the Principals UI ping without a restart.
+    recipientOids: () => [
+      ...deps.config.allowedUserOids,
+      ...deps.store
+        .listPrincipals()
+        .filter((p) => p.role === "owner")
+        .map((p) => p.entraOid),
+    ],
     publicBaseUrl: deps.config.publicBaseUrl,
     log: logEvent,
   });

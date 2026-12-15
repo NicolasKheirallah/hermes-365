@@ -325,7 +325,7 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
                 ))}
               </Dropdown>
             )}
-            {tab === "skills" && (
+            {tab === "skills" && loaded && skills.length > 0 && (
               <Input
                 className={styles.search}
                 contentBefore={<SearchRegular />}
@@ -380,18 +380,20 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
             <Button size="small" appearance="outline" className={styles.actionBtn} onClick={() => setInstallOpen(true)}>
               Install Skill…
             </Button>
-            {(["all", "profile", "global"] as const).map((scope) => (
-              <Button
-                key={scope}
-                size="small"
-                className={styles.actionBtn}
-                aria-pressed={scopeFilter === scope}
-                appearance={scopeFilter === scope ? "primary" : "outline"}
-                onClick={() => setScopeFilter(scope)}
-              >
-                {scope === "all" ? "All" : scope === "profile" ? "Profile" : "Global"}
-              </Button>
-            ))}
+            {loaded &&
+              skills.length > 0 &&
+              (["all", "profile", "global"] as const).map((scope) => (
+                <Button
+                  key={scope}
+                  size="small"
+                  className={styles.actionBtn}
+                  aria-pressed={scopeFilter === scope}
+                  appearance={scopeFilter === scope ? "primary" : "outline"}
+                  onClick={() => setScopeFilter(scope)}
+                >
+                  {scope === "all" ? "All" : scope === "profile" ? "Profile" : "Global"}
+                </Button>
+              ))}
           </div>
         )}
       </div>

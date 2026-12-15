@@ -103,12 +103,12 @@ export function AgentIdentityChip({ agent, activeRunCount, compact = false, clas
       />
       <div className={styles.meta}>
         <div className={styles.nameRow}>
-          <Text weight="semibold" size={300} className={styles.truncate}>
+          <Text weight="semibold" size={300} className={styles.truncate} title={agent.displayName}>
             {agent.displayName}
           </Text>
           <span className={styles.srOnly}>{statusText}</span>
           {agent.isChiefOfStaff && (
-            <Badge appearance="tint" color="brand" size="small">
+            <Badge appearance="tint" color="brand" size="small" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
               Chief of Staff
             </Badge>
           )}

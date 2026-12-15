@@ -1047,8 +1047,8 @@ export function KanbanView({
                   : `${tasks.length} task${tasks.length === 1 ? "" : "s"} on this board`}
               </Caption1>
               <Input
-                style={{ flex: "1 1 200px", minWidth: 0, minHeight: "44px" }}
-                placeholder="Search tasks by title, assignee, or ID…"
+                style={{ flex: "1 1 260px", minWidth: 0, minHeight: "44px" }}
+                placeholder="Search tasks…"
                 aria-label="Search Kanban tasks"
                 value={taskSearch}
                 onChange={(_ev, d) => setTaskSearch(d.value)}

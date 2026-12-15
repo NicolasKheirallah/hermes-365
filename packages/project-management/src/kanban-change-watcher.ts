@@ -37,6 +37,8 @@ export interface KanbanWatcherState {
   aliveWatches: number;
   /** Boards at ≥3 consecutive fetch failures (the onError streak threshold). */
   failingBoards: string[];
+  /** Boards beyond the native-watch cap: stats-polled but with no watch child. */
+  watchCappedBoards: string[];
 }
 
 function stableStringify(value: unknown): string {
@@ -71,7 +73,11 @@ export class KanbanChangeWatcher {
   private readonly onError?: (boardSlug: string, consecutiveFailures: number) => void;
   private readonly intervalMs: number;
   private readonly maxConcurrentFetches: number;
+  private readonly maxWatchBoards: number;
+  private readonly onWatchSkipped?: (boardSlug: string, cap: number) => void;
   private readonly watchBoard?: KanbanBoardWatcher;
+  /** Boards already cap-notified; pruned when they leave the board set or get a watch. */
+  private readonly capNotified = new Set<string>();
   private readonly lastFingerprint = new Map<string, string>();
   private readonly consecutiveFailures = new Map<string, number>();
   private readonly watches = new Map<string, WatchEntry>();
@@ -94,6 +100,14 @@ export class KanbanChangeWatcher {
     maxConcurrentFetches?: number;
     /** Optional native watch spawner; hints trigger single-board polls. */
     watchBoard?: KanbanBoardWatcher;
+    /**
+     * Cap on persistent native watch children (default 32; 0 disables native
+     * watches). Boards beyond the cap stay covered by the scheduled poll.
+     * Board order decides priority — production lists "default" first.
+     */
+    maxWatchBoards?: number;
+    /** Called once per board when it first exceeds the watch cap. */
+    onWatchSkipped?: (boardSlug: string, cap: number) => void;
   }) {
     this.boards = options.boards;
     this.fetchStats = options.fetchStats;
@@ -101,6 +115,8 @@ export class KanbanChangeWatcher {
     this.onError = options.onError;
     this.intervalMs = options.intervalMs ?? 30_000;
     this.maxConcurrentFetches = Math.max(1, options.maxConcurrentFetches ?? 4);
+    this.maxWatchBoards = Math.max(0, Math.floor(options.maxWatchBoards ?? 32));
+    this.onWatchSkipped = options.onWatchSkipped;
     this.watchBoard = options.watchBoard;
   }
 
@@ -215,7 +231,8 @@ export class KanbanChangeWatcher {
 
   private syncWatches(boards: string[]): void {
     if (!this.watchBoard || this.stopping) return;
-    const wanted = new Set(boards);
+    const capped = boards.slice(0, this.maxWatchBoards);
+    const wanted = new Set(capped);
     for (const [slug, entry] of [...this.watches]) {
       if (!wanted.has(slug)) {
         entry.stop();
@@ -224,7 +241,24 @@ export class KanbanChangeWatcher {
       }
     }
     for (const slug of wanted) {
+      this.capNotified.delete(slug);
       if (!this.watches.has(slug)) this.spawnWatch(slug, 1_000);
+    }
+    // Boards beyond the cap: notify once per continuous capped episode;
+    // the scheduled poll still covers them (slower detection latency only).
+    const boardSet = new Set(boards);
+    for (const slug of boards.slice(this.maxWatchBoards)) {
+      if (!this.capNotified.has(slug)) {
+        this.capNotified.add(slug);
+        try {
+          this.onWatchSkipped?.(slug, this.maxWatchBoards);
+        } catch {
+          // Listener errors must not break the polling loop.
+        }
+      }
+    }
+    for (const slug of [...this.capNotified]) {
+      if (!boardSet.has(slug)) this.capNotified.delete(slug);
     }
   }
 
@@ -326,6 +360,7 @@ export class KanbanChangeWatcher {
       // respawn backoff have a dead (or never-started) child.
       aliveWatches: [...this.watches.values()].filter((e) => e.alive).length,
       failingBoards: [...this.consecutiveFailures.entries()].filter(([, n]) => n >= 3).map(([slug]) => slug),
+      watchCappedBoards: this.watchBoard ? [...new Set(this.boards())].slice(this.maxWatchBoards) : [],
     };
   }
 

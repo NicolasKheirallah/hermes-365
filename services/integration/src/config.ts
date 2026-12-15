@@ -21,6 +21,8 @@ const ConfigSchema = z.object({
   botTenantId: z.string().default(""),
   tunnelProvider: z.enum(["tailscale", "cloudflare", "devtunnel", "none"]).default("tailscale"),
   maxConcurrentRuns: z.coerce.number().int().min(1).max(32).default(3),
+  /** Cap on persistent `hermes kanban watch` child processes (stats polling still covers every board). */
+  kanbanWatchMaxBoards: z.coerce.number().int().min(0).max(512).default(32),
   approvalTtlSeconds: z.coerce.number().int().min(60).max(604_800).default(86_400),
   localDiagToken: z.string().min(16).optional(),
   trustProxy: z.boolean().default(false),
@@ -54,6 +56,7 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Integra
     botTenantId: env.BOT_TENANT_ID ?? env.ENTRA_TENANT_ID ?? "",
     tunnelProvider: env.TUNNEL_PROVIDER,
     maxConcurrentRuns: env.HERMES365_MAX_CONCURRENT_RUNS,
+    kanbanWatchMaxBoards: env.HERMES365_KANBAN_WATCH_MAX_BOARDS,
     approvalTtlSeconds: env.HERMES365_APPROVAL_TTL_SECONDS,
     localDiagToken: env.HERMES365_LOCAL_DIAG_TOKEN || undefined,
     trustProxy: env.HERMES365_TRUST_PROXY === "true",

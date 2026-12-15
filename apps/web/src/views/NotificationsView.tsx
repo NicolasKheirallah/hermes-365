@@ -186,7 +186,13 @@ export function NotificationsView({ events, api, loading = false }: Notification
         subtitle="Chronological log of agent dispatches, approval decisions, and security events."
         actions={
           api ? (
-            <Button size="small" appearance="outline" className={styles.actionBtn} onClick={exportCsv}>
+            <Button
+              size="small"
+              appearance="outline"
+              className={styles.actionBtn}
+              disabled={events.length === 0}
+              onClick={exportCsv}
+            >
               Export Audit CSV
             </Button>
           ) : undefined

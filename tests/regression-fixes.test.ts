@@ -43,7 +43,7 @@ async function buildHarness(
     localDiagToken?: string;
     dbPath?: string;
     failApprovalForward?: boolean;
-    kanbanWatcherState?: () => { aliveWatches: number; failingBoards: string[] } | null;
+    kanbanWatcherState?: () => { aliveWatches: number; failingBoards: string[]; watchCappedBoards: string[] } | null;
     cliBridge?: HermesCliBridge;
   } = {},
 ) {
@@ -142,6 +142,7 @@ async function buildHarness(
       botTenantId: "",
       tunnelProvider: "none",
       maxConcurrentRuns: 3,
+      kanbanWatchMaxBoards: 32,
       approvalTtlSeconds: 3600,
       trustProxy: false,
       logLevel: "info",
@@ -1580,7 +1581,7 @@ describe("system metrics endpoint", () => {
   it("surfaces kanban watcher health + alert when the hook reports failing boards", async () => {
     const h = await buildHarness({
       verifyBot: true,
-      kanbanWatcherState: () => ({ aliveWatches: 2, failingBoards: ["default"] }),
+      kanbanWatcherState: () => ({ aliveWatches: 2, failingBoards: ["default"], watchCappedBoards: [] }),
     });
     const res = await fetch(`${h.base}/api/v1/system/metrics`, {
       headers: { Authorization: `Bearer ${h.ownerToken}` },

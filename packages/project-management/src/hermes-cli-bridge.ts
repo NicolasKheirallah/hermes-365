@@ -17,6 +17,26 @@ function needsWindowsShell(bin: string): boolean {
   return process.platform === "win32" && /\.(bat|cmd)$/i.test(bin);
 }
 
+/**
+ * Quoting for the win32 shell path: `shell: true` joins argv with spaces and
+ * no escaping, so any argument containing a space would split, and cmd
+ * metacharacters (& | < > ( ) ^ %), quotes, or newlines would be parsed by
+ * cmd.exe instead of reaching the CLI as data. Fail closed on those (an
+ * authenticated collaborator's free-text title/body must never become shell
+ * syntax); wrap everything else in double quotes. Internal literals and
+ * slug/id args never trip the rejection.
+ */
+export function quoteWindowsShellArgs(args: string[]): string[] {
+  return args.map((arg) => {
+    if (/[&|<>()^%"\r\n]/.test(arg)) {
+      throw new Error(
+        'Refusing to spawn the Hermes CLI through a Windows shell shim: an argument contains characters that cannot be quoted safely (& | < > ( ) ^ % " or newline). Use a native hermes.exe install or remove those characters.',
+      );
+    }
+    return `"${arg}"`;
+  });
+}
+
 export type CommandRunner = (
   bin: string,
   args: string[],
@@ -90,10 +110,11 @@ export class HermesCliBridge {
     this.runner =
       options?.runner ??
       (async (bin, args, opts) => {
-        const { stdout, stderr } = await execFileAsync(bin, args, {
+        const useShell = needsWindowsShell(bin);
+        const { stdout, stderr } = await execFileAsync(bin, useShell ? quoteWindowsShellArgs(args) : args, {
           timeout: opts?.timeoutMs ?? 15_000,
           maxBuffer: 2 * 1024 * 1024,
-          shell: needsWindowsShell(bin),
+          shell: useShell,
         });
         return { stdout, stderr };
       });
@@ -463,9 +484,11 @@ export class HermesCliBridge {
     handlers: { onActivity: () => void; onExit: (error?: Error) => void },
   ): () => void {
     assertSafeSlug(boardSlug);
-    const child = spawn(this.binPath, ["kanban", "--board", boardSlug, "watch", "--interval", "1"], {
+    const watchArgs = ["kanban", "--board", boardSlug, "watch", "--interval", "1"];
+    const useShell = needsWindowsShell(this.binPath);
+    const child = spawn(this.binPath, useShell ? quoteWindowsShellArgs(watchArgs) : watchArgs, {
       stdio: ["ignore", "pipe", "pipe"],
-      shell: needsWindowsShell(this.binPath),
+      shell: useShell,
     });
     let buffer = "";
     let sawBanner = false;

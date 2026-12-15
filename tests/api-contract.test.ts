@@ -119,6 +119,7 @@ async function buildContractHarness() {
       botTenantId: "",
       tunnelProvider: "none",
       maxConcurrentRuns: 3,
+      kanbanWatchMaxBoards: 32,
       approvalTtlSeconds: 3600,
       trustProxy: false,
       logLevel: "info",

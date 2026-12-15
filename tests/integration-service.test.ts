@@ -48,6 +48,20 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
         res.end(JSON.stringify({ run_id: "run-mock-1", status: "running", session_id: "sess-1" }));
         return;
       }
+      if (req.method === "GET" && req.url === "/p/chief-of-staff/v1/runs/run-hang/events") {
+        // Pinned stream: one ping event (flushes headers through the service),
+        // then never ends on its own (stream-cap test).
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(`event: delta\ndata: ${JSON.stringify({ type: "delta", text: "stream held open" })}\n\n`);
+        req.on("close", () => {
+          try {
+            res.end();
+          } catch {
+            /* already closed */
+          }
+        });
+        return;
+      }
       if (req.method === "GET" && req.url === "/p/chief-of-staff/v1/runs/run-mock-1/events") {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(
@@ -142,6 +156,7 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
         botTenantId: "",
         tunnelProvider: "tailscale",
         maxConcurrentRuns: 3,
+        kanbanWatchMaxBoards: 32,
         approvalTtlSeconds: 3600,
         trustProxy: false,
         logLevel: "info",
@@ -265,5 +280,32 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
     });
     expect(dupRes.status).toBe(200);
     expect((await dupRes.json()).status).toBe("duplicate_ignored");
+  });
+
+  it("caps pinned run-event streams at 3 per user with 429 beyond, and frees slots on close", async () => {
+    const headers = { Authorization: `Bearer ${validToken}` };
+    const url = `${integrationUrl}/api/v1/runs/run-hang/events?profile=chief-of-staff`;
+    const controllers: AbortController[] = [];
+    try {
+      for (let i = 0; i < 3; i++) {
+        const c = new AbortController();
+        controllers.push(c);
+        const res = await fetch(url, { headers, signal: c.signal });
+        expect(res.status).toBe(200);
+      }
+      const fourth = await fetch(url, { headers });
+      expect(fourth.status).toBe(429);
+      expect(await fourth.json()).toEqual({ error: "Too many run event streams for this user" });
+
+      // Releasing one pinned stream admits a new one on the same user.
+      controllers[0]?.abort();
+      await new Promise((r) => setTimeout(r, 200));
+      const c = new AbortController();
+      controllers.push(c);
+      const again = await fetch(url, { headers, signal: c.signal });
+      expect(again.status).toBe(200);
+    } finally {
+      for (const c of controllers) c.abort();
+    }
   });
 });

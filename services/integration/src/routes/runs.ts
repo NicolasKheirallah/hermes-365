@@ -88,6 +88,11 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
     }
   });
 
+  // Per-user cap on pinned run-event streams: each stream holds an upstream
+  // Hermes SSE connection, so mirror the /events bus cap (3 per OID).
+  const runStreamsByOid = new Map<string, Set<Response>>();
+  const MAX_RUN_STREAMS_PER_OID = 3;
+
   app.get("/api/v1/runs/:runId/events", requireEntraAuth, async (req: AuthenticatedRequest, res: Response) => {
     const profile = typeof req.query.profile === "string" ? req.query.profile : "";
     if (!profile || !/^[a-zA-Z0-9._-]+$/.test(profile)) {
@@ -95,12 +100,28 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
       return;
     }
 
+    const oid = oidOf(req);
+    const mine = runStreamsByOid.get(oid) ?? new Set<Response>();
+    if (mine.size >= MAX_RUN_STREAMS_PER_OID) {
+      res.status(429).json({ error: "Too many run event streams for this user" });
+      return;
+    }
+    mine.add(res);
+    runStreamsByOid.set(oid, mine);
+    const releaseRunStream = () => {
+      mine.delete(res);
+      if (mine.size === 0) runStreamsByOid.delete(oid);
+    };
+
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
     res.setHeader("Connection", "keep-alive");
 
     const controller = new AbortController();
-    req.on("close", () => controller.abort());
+    req.on("close", () => {
+      controller.abort();
+      releaseRunStream();
+    });
 
     try {
       for await (const evt of deps.hermesClient.streamRunEvents(profile, String(req.params.runId), controller.signal)) {
@@ -141,6 +162,8 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
         );
         res.end();
       }
+    } finally {
+      releaseRunStream();
     }
   });
 

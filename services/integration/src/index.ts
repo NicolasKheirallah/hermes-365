@@ -400,6 +400,10 @@ async function main(): Promise<void> {
     onError: (boardSlug, consecutiveFailures) => {
       logEvent("warn", "kanban.watcher_fetch_failed", { boardSlug, consecutiveFailures });
     },
+    maxWatchBoards: config.kanbanWatchMaxBoards,
+    onWatchSkipped: (boardSlug, cap) => {
+      logEvent("warn", "kanban.watcher_cap_skip", { boardSlug, cap });
+    },
     onChange: (event) => {
       broadcastEvent({ type: "kanban.updated", payload: { boardSlug: event.boardSlug, external: true } });
       logEvent("info", "kanban.external_change_detected", { boardSlug: event.boardSlug });

@@ -134,6 +134,40 @@ describe("KanbanChangeWatcher", () => {
     }
   });
 
+  it("caps native watches at maxWatchBoards while polling covers every board", async () => {
+    const spawned: string[] = [];
+    const skipped: Array<[string, number]> = [];
+    const fetched: string[] = [];
+    const watcher = new KanbanChangeWatcher({
+      boards: () => ["default", "b1", "b2"],
+      fetchStats: async (slug) => {
+        fetched.push(slug);
+        return stats(1, 0);
+      },
+      onChange: () => undefined,
+      watchBoard: (slug) => {
+        spawned.push(slug);
+        return () => undefined;
+      },
+      maxWatchBoards: 1,
+      onWatchSkipped: (slug, cap) => skipped.push([slug, cap]),
+    });
+    await watcher.pollOnce();
+    expect(spawned).toEqual(["default"]);
+    expect(skipped).toEqual([
+      ["b1", 1],
+      ["b2", 1],
+    ]);
+    // Scheduled polling still covers capped boards (slower latency only).
+    expect([...fetched].sort()).toEqual(["b1", "b2", "default"]);
+    expect(watcher.snapshot().watchCappedBoards).toEqual(["b1", "b2"]);
+
+    await watcher.pollOnce(); // no duplicate skip notifications per episode
+    expect(skipped).toHaveLength(2);
+    expect(spawned).toEqual(["default"]);
+    watcher.stop();
+  });
+
   it("hint poll force-emits a refresh even when counts are unchanged (content edits)", async () => {
     vi.useFakeTimers();
     try {
@@ -235,10 +269,10 @@ describe("KanbanChangeWatcher", () => {
       watchBoard: () => () => undefined,
     });
     await watcher.pollOnce();
-    expect(watcher.snapshot()).toEqual({ aliveWatches: 2, failingBoards: [] });
+    expect(watcher.snapshot()).toEqual({ aliveWatches: 2, failingBoards: [], watchCappedBoards: [] });
     await watcher.pollOnce();
     await watcher.pollOnce();
-    expect(watcher.snapshot()).toEqual({ aliveWatches: 2, failingBoards: ["default"] });
+    expect(watcher.snapshot()).toEqual({ aliveWatches: 2, failingBoards: ["default"], watchCappedBoards: [] });
     watcher.stop();
     expect(watcher.snapshot().aliveWatches).toBe(0);
   });

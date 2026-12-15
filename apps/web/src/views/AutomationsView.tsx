@@ -9,6 +9,7 @@ import {
   Text,
   tokens,
 } from "@fluentui/react-components";
+import { TimerRegular } from "@fluentui/react-icons";
 import { PageHeader } from "@hermes365/ui";
 import { useCallback, useEffect, useState } from "react";
 import type { Hermes365ApiClient } from "../api/client.js";
@@ -59,6 +60,7 @@ const useStyles = makeStyles({
   },
   actionBtn: {
     minHeight: "44px",
+    ":disabled": { color: tokens.colorNeutralForeground3 },
   },
   banner: {
     padding: "10px 12px",
@@ -364,10 +366,23 @@ export function AutomationsView({ api }: AutomationsViewProps) {
           <Caption1 className={styles.subtle}>Loading scheduled jobs…</Caption1>
         </div>
       ) : jobs.length === 0 ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: "4px", padding: "12px 10px" }}>
-          <Caption1 className={styles.subtle}>No scheduled Hermes jobs configured for this profile.</Caption1>
-          <Caption1 className={styles.subtle}>
-            Fill in a name, schedule, and prompt above, then choose Create Job to schedule the first one.
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: "8px",
+            padding: "40px 16px",
+            textAlign: "center",
+          }}
+        >
+          <TimerRegular style={{ fontSize: "28px", color: tokens.colorNeutralForeground3 }} aria-hidden="true" />
+          <Text weight="semibold" size={300}>
+            No scheduled jobs yet
+          </Text>
+          <Caption1 className={styles.subtle} style={{ maxWidth: "420px" }}>
+            No scheduled Hermes jobs configured for this profile. Fill in a name, schedule, and prompt above, then
+            choose Create Job to schedule the first one.
           </Caption1>
         </div>
       ) : (

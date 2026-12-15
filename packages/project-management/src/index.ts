@@ -1,5 +1,6 @@
 export {
   HermesCliBridge,
+  quoteWindowsShellArgs,
   parseHermesProjectList,
   parseHermesKanbanBoards,
   parseHermesKanbanBoardsJson,

@@ -221,8 +221,10 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
     let preRestoreSnapshotCount = 0;
     let newestScheduledBackupMs = 0;
     try {
-      const backupsDir = resolve(deps.config.dbPath, "../backups");
-      if (existsSync(backupsDir)) {
+      // An in-memory DB has no on-disk backups dir; resolving ../backups from
+      // ":memory:" would leak the process CWD's backups/ into metrics.
+      const backupsDir = deps.config.dbPath === ":memory:" ? "" : resolve(deps.config.dbPath, "../backups");
+      if (backupsDir && existsSync(backupsDir)) {
         const files = readdirSync(backupsDir).filter((f) => f.startsWith("hermes365-") && f.endsWith(".db"));
         backupCount = files.length;
         preRestoreSnapshotCount = files.filter((f) => f.startsWith("hermes365-pre-restore-")).length;

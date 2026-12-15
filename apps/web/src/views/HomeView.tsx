@@ -292,6 +292,7 @@ const useStyles = makeStyles({
     justifyContent: "space-between",
     gap: "8px",
     "& button": { whiteSpace: "nowrap", flexShrink: 0 },
+    "@media (max-width: 560px)": { flexWrap: "wrap" },
   },
   sectionTitle: {
     fontFamily: tokens.fontFamilyBase,
@@ -302,6 +303,7 @@ const useStyles = makeStyles({
     textTransform: "uppercase",
     color: tokens.colorNeutralForeground2,
     whiteSpace: "nowrap",
+    "@media (max-width: 560px)": { whiteSpace: "normal" },
   },
   sectionSub: {
     color: tokens.colorNeutralForeground3,
@@ -593,7 +595,7 @@ export function HomeView({
               <input
                 type="text"
                 className={styles.promptInput}
-                placeholder={`Ask ${chief?.displayName ?? "Chief of Staff"}…${noAgentsDiscovered ? " (no agent)" : ""}`}
+                placeholder={`Ask ${chief?.displayName ?? "Chief of Staff"}…`}
                 aria-label="Ask Chief of Staff"
                 aria-describedby={noAgentsDiscovered ? "home-no-agents-hint" : undefined}
                 role="combobox"

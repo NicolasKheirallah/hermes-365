@@ -835,7 +835,8 @@ export function ConversationView({
   }, [api, agent.slug, loadSessions]);
 
   // "Active now" strip for the empty hero: fetched on mount/agent change
-  // only (no polling). Failure silently renders nothing and never blocks chat.
+  // only (no polling). Failure silently leaves the list empty (the hero
+  // then renders its honest empty line) and never blocks chat.
   useEffect(() => {
     let cancelled = false;
     setActiveRunsForAgent([]);
@@ -1426,69 +1427,82 @@ export function ConversationView({
         <div className={styles.transcriptScroll} role="log" aria-label="Conversation transcript">
           <div className={styles.transcriptInner}>
             {turns.length === 0 ? (
-              <div className={styles.emptyHero}>
-                <Caption1 className={styles.eyebrow}>Conversation</Caption1>
-                <Subtitle2 as="p" className={styles.agentNameDisplay}>
-                  {agent.displayName}
-                </Subtitle2>
-                <Body1 className={styles.subtle}>
-                  {agent.description || "Runs locally on your Hermes Agent runtime. Type / to invoke installed skills."}
-                </Body1>
-                <Caption1 className={styles.subtle}>
-                  Tool calls and approvals appear in the Inspector while a run is active.
-                </Caption1>
-                <div className={styles.starterGrid}>
-                  {starterPrompts.map((s) => (
-                    <Button
-                      key={s}
-                      size="small"
-                      appearance="outline"
-                      icon={<SendRegular />}
-                      className={styles.starterButton}
-                      onClick={() => {
-                        if (s.startsWith("/")) {
-                          setPrompt(s);
-                        } else {
-                          void handleSend(s);
-                        }
-                      }}
-                    >
-                      {s.startsWith("/") ? `Use the ${s.trim().replace(/^\//, "").trim()} skill` : s.trim()}
-                    </Button>
-                  ))}
-                </div>
-                {sessions.length > 0 && (
-                  <div style={{ width: "100%", marginTop: "8px" }}>
-                    <Caption1 className={styles.eyebrow}>Recent conversations</Caption1>
-                    <div className={styles.starterGrid} style={{ marginTop: "8px" }}>
-                      {sessions.slice(0, 3).map((s) => (
-                        <Button
-                          key={s.id}
-                          size="small"
-                          appearance="subtle"
-                          className={styles.starterButton}
-                          onClick={() => void openSession(s.id)}
-                        >
-                          <span
-                            style={{ display: "flex", justifyContent: "space-between", width: "100%", gap: "12px" }}
-                          >
-                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {s.title}
-                            </span>
-                            {s.updatedAt && (
-                              <Caption1 className={`${styles.subtle} ${styles.tabular}`}>
-                                {new Date(s.updatedAt).toLocaleDateString()}
-                              </Caption1>
-                            )}
-                          </span>
-                        </Button>
-                      ))}
-                    </div>
+              <>
+                <div className={styles.emptyHero}>
+                  <Caption1 className={styles.eyebrow}>Conversation</Caption1>
+                  <Subtitle2 as="p" className={styles.agentNameDisplay}>
+                    {agent.displayName}
+                  </Subtitle2>
+                  <Body1 className={styles.subtle}>
+                    {agent.description ||
+                      "Runs locally on your Hermes Agent runtime. Type / to invoke installed skills."}
+                  </Body1>
+                  <Caption1 className={styles.subtle}>
+                    Tool calls and approvals appear in the Inspector while a run is active.
+                  </Caption1>
+                  <div className={styles.starterGrid}>
+                    {starterPrompts.map((s) => (
+                      <Button
+                        key={s}
+                        size="small"
+                        appearance="outline"
+                        icon={<SendRegular />}
+                        className={styles.starterButton}
+                        onClick={() => {
+                          if (s.startsWith("/")) {
+                            setPrompt(s);
+                          } else {
+                            void handleSend(s);
+                          }
+                        }}
+                      >
+                        {s.startsWith("/") ? `Use the ${s.trim().replace(/^\//, "").trim()} skill` : s.trim()}
+                      </Button>
+                    ))}
                   </div>
-                )}
-                {activeRunsForAgent.length > 0 && (
-                  <div style={{ width: "100%", marginTop: "8px" }}>
-                    <Caption1 className={styles.eyebrow}>Active now</Caption1>
+                  {sessions.length > 0 && (
+                    <div style={{ width: "100%", marginTop: "8px" }}>
+                      <Caption1 className={styles.eyebrow}>Recent conversations</Caption1>
+                      <div className={styles.starterGrid} style={{ marginTop: "8px" }}>
+                        {sessions.slice(0, 3).map((s) => (
+                          <Button
+                            key={s.id}
+                            size="small"
+                            appearance="subtle"
+                            className={styles.starterButton}
+                            onClick={() => void openSession(s.id)}
+                          >
+                            <span
+                              style={{ display: "flex", justifyContent: "space-between", width: "100%", gap: "12px" }}
+                            >
+                              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {s.title}
+                              </span>
+                              {s.updatedAt && (
+                                <Caption1 className={`${styles.subtle} ${styles.tabular}`}>
+                                  {new Date(s.updatedAt).toLocaleDateString()}
+                                </Caption1>
+                              )}
+                            </span>
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div
+                  style={{
+                    marginTop: "auto",
+                    width: "100%",
+                    maxWidth: "620px",
+                    marginLeft: "auto",
+                    marginRight: "auto",
+                    boxSizing: "border-box",
+                    padding: "0 16px 32px",
+                  }}
+                >
+                  <Caption1 className={styles.eyebrow}>Active now</Caption1>
+                  {activeRunsForAgent.length > 0 ? (
                     <div className={styles.starterGrid} style={{ marginTop: "8px" }}>
                       {activeRunsForAgent.slice(0, 3).map((run) => (
                         <Button
@@ -1507,9 +1521,15 @@ export function ConversationView({
                         </Button>
                       ))}
                     </div>
-                  </div>
-                )}
-              </div>
+                  ) : (
+                    <div style={{ marginTop: "8px" }}>
+                      <Caption1 className={styles.subtle}>
+                        Nothing running right now — runs you start will appear here.
+                      </Caption1>
+                    </div>
+                  )}
+                </div>
+              </>
             ) : (
               turns.map((turn) =>
                 turn.role === "user" ? (

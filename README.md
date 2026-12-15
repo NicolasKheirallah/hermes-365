@@ -42,7 +42,7 @@ The solution ships a personal tab, a configurable channel tab, a single conversa
 
 - Microsoft Teams on desktop, web, and mobile: personal tab, configurable channel tab, conversational bot. It also covers Adaptive Cards v1.5 and message extensions.
 - Microsoft Entra ID: single-tenant app registration, Teams SSO, MSAL.js Nested App Authentication.
-- Microsoft Graph: SharePoint Online `Sites.Selected`, Planner one-way push, Outlook and Calendar read plus draft-only.
+- Microsoft Graph: SharePoint Online `Sites.Selected` for bound sites (`Sites.Read.All` only for the site-picker search), Planner one-way push, Outlook and Calendar read plus draft-only.
 - Hermes Agent `v0.23.1` or later, running locally on macOS 14+ or Windows 11 (native or WSL2).
 
 ## Prerequisites
@@ -63,6 +63,11 @@ The solution ships a personal tab, a configurable channel tab, a single conversa
 | Version | Date | Comments |
 |---|---|---|
 | 0.1.0 | December 2026 | Initial release: Teams personal and channel tabs, bot, Adaptive Card approvals, message extensions, Chief of Staff selection, session history, skills, memory and artifacts browser, Kanban task drawer, M365 panels, macOS companion, Windows tray script |
+| 0.1.0-dev | 2026-12-15 | Knowledge & Microsoft 365 deep dive: SharePoint folder browsing with breadcrumbs, decision deletion (two-step confirm), calendar native-shape normalization and 30-day `calendarView` window with truncation surfacing, Outlook draft web links, owner-gated M365 writes in UI, and live fixes for Graph token audience (`aud` GUID form) binding, per-route `scp` scope enforcement, and 429 GET retries |
+| 0.1.0-dev | 2026-12-15 | Kanban completion: structured `--json` task list/detail (body, priority, parents/children, comments, runs, events), rich creation (parents, triage, workspace, goal mode), Move-to transitions, batch complete/archive, attachments with secret-file denylist, worker log/context viewers, notify subscriptions, board diagnostics/dispatch/repair, board create/bind/rename/archive, assignee filter, per-column render caps; fixes for icon-prefixed task IDs corrupting every per-task action and a route-ordering shadowing bug that broke all specific task actions |
+| 0.1.0-dev | 2026-12-15 | Hardening & telemetry wave: provider→model dropdowns everywhere (no free-text model entry, delisted-current preservation), server-side session content search across all sessions, per-run token-usage ledger (migration v13) with per-project attribution in health/metrics, atomic backups, unhandled-rejection counter + alert, keyed TTL discovery caches, `/privacy` and `/terms` documents for the Teams manifest, ActivityFire per-recipient retries, Docker corepack pinning, CycloneDX SBOM generation in CI, god-file splits (Hermes CLI bridge, Kanban routes), macOS poll backoff and deferred Keychain reads |
+| 0.2.0 | 2026-12-15 | Design system rounds 1-22 (scorecard ≈8.8/10, independently reviewer-converged): Fluent UI v9 editorial system in Microsoft-default Segoe UI throughout, single-column Home with waiting queue and compact agent presence, Teams tab mode, ultrawide-responsive pages at every width, collapsible Kanban cards, Comfortable/Compact density toggle, command-palette recents, live-region announcements with measured focus management, Graph people-picker for RBAC grants, Brotli compression with async boot pre-warm, TeamsJS framed-context gate; macOS companion safety pass (two-step confirms for approvals/service/secrets, recoverable service start, honest loading/unknown states, accessibility labels, pending-count badge) |
+| 0.3.0 | 2026-12-15 | Teams three-tab release: Workspace, Chief of Staff, and Approvals deep-link tabs (manifest v0.3.0, sideload package in releases/hermes365-teams-app.zip); Kanban board admin completion (diagnostics, dispatch, repair, GC, rename/archive/export/import, default workdir, task reassign with reclaim); full API wiring (109/109 client methods, OpenAPI parity at 111 paths); SharePoint folder browsing e2e coverage |
 
 ## Minimal path to awesome
 
@@ -85,6 +90,7 @@ Prefer doing everything by hand? The [Installation guide](docs/INSTALLATION.md) 
 ### Teams surfaces
 
 - Personal tab with Home, Chief of Staff, Projects, Kanban, Agents, Capabilities, Approvals, Knowledge, Automations, Notifications, Diagnostics, and a deep-linkable Runs view.
+- Three-tab Teams package (manifest v0.3.0): Workspace (full app with in-app navigation), Chief of Staff, and Approvals deep-link tabs that open focused surfaces; the in-app rail hides inside those tabs so the Teams strip is the single navigation there (latest sideload build in `releases/hermes365-teams-app.zip`).
 - Channel tab that resolves the Teams channel to a Hermes project.
 - One bot for the whole organization, with `@agent` routing and the commands `/status`, `/approvals`, `/projects`, `/skills`, `/pause`, `/resume`, `/help`, `/agent <slug> <prompt>`, and `/<skill-slug> <prompt>`.
 - Adaptive Cards for approvals, clarification questions, proposals, and pull request reviews, updated in place after a decision.
@@ -94,24 +100,24 @@ Prefer doing everything by hand? The [Installation guide](docs/INSTALLATION.md) 
 
 - Profile discovery from `~/.hermes/profiles/` without reading `.env`, `auth.json`, or `vault/`.
 - Live streaming runs with steering, stop, clarification, and a collapsible Execution Inspector.
-- It includes session history with search (title filter + message content in the first 10 sessions per agent), rename, fork, model lock, and delete. Multi-turn context stays isolated per session.
-- Per-agent model switching limited to providers you have registered.
+- It includes session history with search (title filter + server-side message-content search across all sessions for the agent, bounded with honest truncation), rename, fork, model lock, and delete. Multi-turn context stays isolated per session.
+- Per-agent model switching via cascading provider → model dropdowns, limited to providers you have registered (no free-text model entry anywhere).
 - Skills and toolsets browser with `SKILL.md` preview and `/` autocomplete in chat.
 - Read and edit `MEMORY.md` and `USER.md`, and browse artifacts, with path containment checks.
 - Chief of Staff selection stored in SQLite, never in Hermes configuration.
-- Existing Hermes projects fetched automatically, native Kanban boards with a full task drawer (edit, assign/reassign, comment, decompose, link/unlink dependencies, schedule/block/unblock, promote, claim/reclaim, specify, set-model override, archive, attachments, worker log/context, and notify subscriptions), board diagnostics and dispatch, batch complete/archive, worktrees with diff inspector, and bounded multi-agent discussions.
+- Existing Hermes projects fetched automatically, native Kanban boards with rich creation (body, assignee, priority, parents, triage, workspace, goal mode), a full task drawer (edit, assign/reassign, comment, decompose, link/unlink dependencies, move-to transitions, schedule/block/unblock, promote, claim/reclaim, specify, provider/model override dropdowns, archive, attachments, worker log/context, and notify subscriptions), board diagnostics, dry-run-capable dispatch, repair, batch complete/archive, board create/bind/rename/archive, assignee filtering, and a Deliverables tab summarizing worktree changes — plus worktrees with diff inspector and bounded multi-agent discussions.
 
 ### Microsoft 365
 
-- SharePoint document listing and Markdown publishing for bound project sites.
+- SharePoint folder browsing (navigate, read untrusted-framed documents, truncated listings disclosed) and Markdown publishing for bound project sites, with a site picker for binding.
 - Planner one-way push of Kanban tasks.
-- Calendar read and Outlook draft creation (drafts are never sent automatically).
+- Calendar read (30-day `calendarView` window, start–end times, truncation disclosed) and Outlook draft creation with a direct link back to the draft (drafts are never sent automatically).
 
 ### Security and operations
 
 - Fail-closed Entra JWT and Bot Framework JWT validation, tenant and user allowlists, replay protection.
 - Single-use approval nonces bound to a payload hash.
-- Audit log, SQLite WAL storage with atomic hot backups on a schedule (with pruning, integrity surfaced on health), staged restore with rollback, RBAC principal management, `/system/metrics` with threshold alerts, an external-change watcher for Hermes-side edits, and persisted suspended-delivery retries with dead-lettering.
+- Audit log, SQLite WAL storage with atomic hot backups on a schedule (with pruning incl. orphan-temp sweep, integrity surfaced on health), staged restore with rollback, RBAC principal management, `/system/metrics` with threshold alerts (incl. unhandled-rejection counting), per-run token-usage ledger with per-profile and per-project attribution, an external-change watcher for Hermes-side edits, and persisted suspended-delivery retries with dead-lettering.
 - The macOS menu bar companion provides Keychain, `launchd`, inline approvals, and logs. Windows also gets a tray script and scheduled task.
 
 ### Out of scope
@@ -144,7 +150,7 @@ Every page and main function, captured from the standalone web app against fixtu
 
 | Knowledge & Microsoft 365 | Automations |
 |---|---|
-| ![Knowledge and Microsoft 365](docs/assets/knowledge.png)<br><br>**Knowledge** — decision log, SharePoint publishing, and Outlook executive briefings. | ![Automations](docs/assets/automations.png)<br><br>**Automations** — scheduled Hermes jobs: edit, pause, run, delete. |
+| ![Knowledge and Microsoft 365](docs/assets/knowledge.png)<br><br>**Knowledge** — decision log (record/delete), SharePoint folder browsing and publishing, calendar, and Outlook executive briefings. | ![Automations](docs/assets/automations.png)<br><br>**Automations** — scheduled Hermes jobs: edit, pause, run, delete. |
 
 | Notifications | Settings & Diagnostics |
 |---|---|
@@ -158,7 +164,7 @@ Every page and main function, captured from the standalone web app against fixtu
 
 | Command palette | Model picker |
 |---|---|
-| ![Command palette](docs/assets/command-palette.png)<br><br>**Command palette** — `⌘K` fuzzy-jump to views, agents, and actions. | ![Model picker](docs/assets/model-picker.png)<br><br>**Model picker** — switch an agent's model among its registered Hermes providers. |
+| ![Command palette](docs/assets/command-palette.png)<br><br>**Command palette** — `⌘K` fuzzy-jump to views, agents, and actions. | ![Model picker](docs/assets/model-picker.png)<br><br>**Model picker** — cascading provider → model dropdowns over registered Hermes providers (no free-text entry). |
 
 | Kanban task drawer | SharePoint browser |
 |---|---|
@@ -181,9 +187,11 @@ Every page and main function, captured from the standalone web app against fixtu
 | `api://<domain>/<appId>/access_as_user` | Delegated (custom API) | Teams SSO access to `/api/v1/*` |
 | `User.Read` | Delegated (Graph) | Signed-in owner identity |
 | `Sites.Selected` | Delegated (Graph) | Read and link explicitly bound SharePoint sites |
+| `Sites.Read.All` | Delegated (Graph) | Site-picker search only (bound-site operations stay `Sites.Selected`) |
 | `Tasks.ReadWrite` | Delegated (Graph) | Push Kanban tasks to Planner |
 | `Calendars.Read` | Delegated (Graph) | Upcoming events for briefings |
 | `Mail.ReadWrite` | Delegated (Graph) | Create Outlook drafts only |
+| `TeamsActivity.Send` | Delegated/app (Graph) | Approval activity-feed pings (owner-configured) |
 
 ## Architecture at a glance
 
@@ -216,7 +224,9 @@ The raw Hermes gateway, the SQLite database, and the loopback diagnostics port (
 
 | Command | What it proves |
 |---|---|
-| `pnpm test` | Mocked unit and contract tests (Vitest). These do not validate a real Microsoft 365 tenant. |
+| `pnpm test` | Mocked unit and contract tests (Vitest), incl. real-HTTP client↔service contract tests. These do not validate a real Microsoft 365 tenant. |
+| `pnpm exec vitest run --coverage` | Coverage ratchet against per-package floors |
+| `pnpm test:e2e` | Playwright browser tests against fixture-mocked APIs (accessibility axe checks included) |
 | `pnpm test:live` | Smoke checks against your running service and real local Hermes gateway |
 | `cd apps/macos && swift test` | macOS companion unit tests |
 

@@ -93,6 +93,8 @@ const useStyles = makeStyles({
     flexDirection: "column",
     gap: "4px",
     minWidth: 0,
+    // Cap the description column so ultrawide rows keep text near identity.
+    maxWidth: "560px",
   },
   skillRow: {
     display: "flex",

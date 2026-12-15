@@ -129,3 +129,19 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   Notifications, Diagnostics, ChannelConfig, Run page: ≥1600px maxWidth
   none; Home 920px single-column and chat 820px measure kept by design).
   Screenshot-verified at 2560px (Projects/Approvals edge-to-edge).
+- Round 22 (2026-12-15): fresh re-score 8.74 post-Segoe (Segoe switch cost
+  #15 specificity -0.6 and #16 delight -0.5 per reviewer — user-directed
+  Microsoft-default-font tradeoff, recorded honestly; cover-the-logo now
+  passes as a system, fail-leaning per-surface on utility pages). Post-commit
+  verification caught 1 deterministic unit failure: metrics backup scan
+  resolved CWD/backups for :memory: DBs (live-service backups suppressed the
+  no_scheduled_backup alert) — production guard added, 56/56 regression +
+  227/227 suite green on rerun. Remaining reviewer defects fixed: Home 375
+  section-header clip (wrap ≤560px, title unwraps), zero placeholder suffix
+  dropped (hint carries the reason), ultrawide inner measures capped
+  (Agents description ≤560px, Approvals will-act-on ≤960px), Kanban
+  board-tools default-collapsed <1600px, "Dispatch…" renamed "Dispatch
+  workers". Screenshot-verified at 375. Mean ≈8.8 (scorecard) / 8.74
+  (reviewer). Goal remains ACTIVE: AT walkthrough, live Teams host,
+  real-network perf + Segoe-mandate ceilings on #15/#16 unchanged frontier.
+  Post-commit fixes (system.ts guard + 4 view tweaks) uncommitted at round end.

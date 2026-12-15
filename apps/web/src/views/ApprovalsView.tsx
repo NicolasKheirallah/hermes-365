@@ -61,6 +61,7 @@ const useStyles = makeStyles({
     flexWrap: "wrap",
   },
   targetBox: {
+    maxWidth: "960px",
     marginTop: "8px",
     padding: "8px 10px",
     borderRadius: tokens.borderRadiusMedium,

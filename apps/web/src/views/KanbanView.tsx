@@ -295,7 +295,7 @@ export function KanbanView({
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [boardBusy, setBoardBusy] = useState(false);
   const [boardToolsOpen, setBoardToolsOpen] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 960 : true,
+    typeof window !== "undefined" ? window.innerWidth >= 1600 : true,
   );
   const [dispatchOpen, setDispatchOpen] = useState(false);
   const [dispatchDryRun, setDispatchDryRun] = useState(true);
@@ -1098,7 +1098,7 @@ export function KanbanView({
                     setDispatchOpen(true);
                   }}
                 >
-                  Dispatch…
+                  Dispatch workers
                 </Button>
                 {canManageBoard && (
                   <>

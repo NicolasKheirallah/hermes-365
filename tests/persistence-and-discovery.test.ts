@@ -81,6 +81,39 @@ describe("@hermes365/persistence & profile discovery", () => {
     }
   });
 
+  it("persists the project Planner plan binding (migration v14) across upserts", () => {
+    const store = new Hermes365Store(":memory:");
+    try {
+      const now = new Date().toISOString();
+      const base = {
+        id: "proj-plan",
+        slug: "planner-proj",
+        name: "Planner Proj",
+        description: "",
+        status: "active" as const,
+        priority: "medium" as const,
+        hermesProjectSlug: null,
+        hermesKanbanBoard: null,
+        teamsChannelId: null,
+        teamsTeamId: null,
+        localWorkspacePath: null,
+        gitRepoPath: null,
+        sharepointSiteId: null,
+        approvalPolicy: "standard" as const,
+        chiefAgentSlug: "chief-of-staff",
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.upsertProject({ ...base, plannerPlanId: "bound-plan-1" });
+      expect(store.listProjects().find((p) => p.id === "proj-plan")?.plannerPlanId).toBe("bound-plan-1");
+      // Re-upsert without a binding clears it (full-replace semantics).
+      store.upsertProject({ ...base, plannerPlanId: null, updatedAt: new Date().toISOString() });
+      expect(store.listProjects().find((p) => p.id === "proj-plan")?.plannerPlanId).toBeNull();
+    } finally {
+      store.close();
+    }
+  });
+
   it("deletes decisions scoped to their project only", () => {
     const store = new Hermes365Store(":memory:");
     try {
@@ -103,6 +136,7 @@ describe("@hermes365/persistence & profile discovery", () => {
           localWorkspacePath: null,
           gitRepoPath: null,
           sharepointSiteId: null,
+          plannerPlanId: null,
           approvalPolicy: "standard",
           chiefAgentSlug: "chief-of-staff",
           createdAt: now,

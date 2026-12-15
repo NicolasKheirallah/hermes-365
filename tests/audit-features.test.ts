@@ -90,6 +90,7 @@ describe("Evidence-based audit features (Memory, Artifacts, Settings, Persistent
         localWorkspacePath: null,
         gitRepoPath: null,
         sharepointSiteId: null,
+        plannerPlanId: null,
         approvalPolicy: "standard",
         chiefAgentSlug: "chief-of-staff",
         createdAt: now,

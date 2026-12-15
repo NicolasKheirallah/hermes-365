@@ -253,6 +253,7 @@ export async function handleProposalDecision(
           localWorkspacePath: null,
           gitRepoPath: null,
           sharepointSiteId: null,
+          plannerPlanId: null,
           approvalPolicy: "standard",
           chiefAgentSlug,
           createdAt: now,

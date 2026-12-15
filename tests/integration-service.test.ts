@@ -331,4 +331,49 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
     const unauth = await fetch(`${integrationUrl}/api/v1/system/token-usage`);
     expect(unauth.status).toBe(401);
   });
+
+  it("rejects Planner pushes that mismatch the project's bound plan (409) before any Graph call", async () => {
+    const now = new Date().toISOString();
+    store.upsertProject({
+      id: "proj-planner",
+      slug: "planner-proj",
+      name: "Planner Proj",
+      description: "",
+      status: "active",
+      priority: "medium",
+      hermesProjectSlug: null,
+      hermesKanbanBoard: null,
+      teamsChannelId: null,
+      teamsTeamId: null,
+      localWorkspacePath: null,
+      gitRepoPath: null,
+      sharepointSiteId: null,
+      plannerPlanId: "bound-plan",
+      approvalPolicy: "standard",
+      chiefAgentSlug: "chief-of-staff",
+      createdAt: now,
+      updatedAt: now,
+    });
+    const headers = { Authorization: `Bearer ${validToken}`, "Content-Type": "application/json" };
+    const pushBody = (planId: string) =>
+      JSON.stringify({ planId, bucketId: "bucket-1", title: "T", kanbanTaskId: "task-1" });
+
+    const mismatch = await fetch(`${integrationUrl}/api/v1/projects/proj-planner/planner/push`, {
+      method: "POST",
+      headers,
+      body: pushBody("other-plan"),
+    });
+    expect(mismatch.status).toBe(409);
+    expect(await mismatch.json()).toMatchObject({ code: "PLANNER_PLAN_MISMATCH" });
+
+    // Matching plan passes the binding gate (then fails later at the absent
+    // Graph token provider in this harness — anything but the mismatch 409).
+    const matched = await fetch(`${integrationUrl}/api/v1/projects/proj-planner/planner/push`, {
+      method: "POST",
+      headers,
+      body: pushBody("bound-plan"),
+    });
+    const matchedBody = (await matched.json().catch(() => ({}))) as { code?: string };
+    expect(matchedBody.code).not.toBe("PLANNER_PLAN_MISMATCH");
+  });
 });

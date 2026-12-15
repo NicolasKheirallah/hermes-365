@@ -832,6 +832,7 @@ export class Hermes365ApiClient {
       gitRepoPath: string | null;
       localWorkspacePath: string | null;
       sharepointSiteId: string | null;
+      plannerPlanId: string | null;
       approvalPolicy: "strict" | "standard" | "high_autonomy";
       chiefAgentSlug: string;
       hermesKanbanBoard: string | null;

@@ -63,6 +63,7 @@ describe("Phase 6: Security, Resilience & Backup Hardening", () => {
         localWorkspacePath: null,
         gitRepoPath: null,
         sharepointSiteId: null,
+        plannerPlanId: null,
         approvalPolicy: "standard",
         chiefAgentSlug: "chief-of-staff",
         createdAt: now,

@@ -702,6 +702,7 @@ export function ProjectsView({
                       description: wizardDescription.trim(),
                       gitRepoPath: wizardRepo.trim() || null,
                       sharepointSiteId: wizardSharePoint.trim() || null,
+                      plannerPlanId: null,
                       chiefAgentSlug: wizardChief.trim() || "chief-of-staff",
                     })
                     .then((created) => {

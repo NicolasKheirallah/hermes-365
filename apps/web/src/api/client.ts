@@ -730,13 +730,19 @@ export class Hermes365ApiClient {
   async searchSessionContent(
     profileSlug: string,
     q: string,
+    offset = 0,
   ): Promise<{
     hits: Array<{ sessionId: string; snippet: string }>;
     scanned: number;
     failures: number;
     truncated: boolean;
+    total: number;
+    nextOffset: number | null;
   }> {
-    return this.request(`/api/v1/agents/${encodeURIComponent(profileSlug)}/sessions/search?q=${encodeURIComponent(q)}`);
+    const offsetQuery = offset > 0 ? `&offset=${offset}` : "";
+    return this.request(
+      `/api/v1/agents/${encodeURIComponent(profileSlug)}/sessions/search?q=${encodeURIComponent(q)}${offsetQuery}`,
+    );
   }
 
   async getSessionMessages(

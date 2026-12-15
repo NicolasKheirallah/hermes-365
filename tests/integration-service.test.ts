@@ -48,6 +48,26 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
         res.end(JSON.stringify({ run_id: "run-mock-1", status: "running", session_id: "sess-1" }));
         return;
       }
+      if (req.method === "GET" && req.url === "/p/chief-of-staff/api/sessions") {
+        // 150 sessions: exercises search pagination (page size 100).
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            sessions: Array.from({ length: 150 }, (_, i) => ({ id: `s${i + 1}`, title: `Session ${i + 1}` })),
+          }),
+        );
+        return;
+      }
+      const sessMsgs =
+        req.method === "GET" ? (req.url ?? "").match(/^\/p\/chief-of-staff\/api\/sessions\/([^/]+)\/messages$/) : null;
+      if (sessMsgs) {
+        const sid = sessMsgs[1];
+        const text =
+          sid === "s5" ? "first page has a needle here" : sid === "s120" ? "second page needle here" : "benign chatter";
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ messages: [{ role: "assistant", content: text }] }));
+        return;
+      }
       if (req.method === "GET" && req.url === "/p/chief-of-staff/v1/runs/run-hang/events") {
         // Pinned stream: one ping event (flushes headers through the service),
         // then never ends on its own (stream-cap test).
@@ -375,5 +395,41 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
     });
     const matchedBody = (await matched.json().catch(() => ({}))) as { code?: string };
     expect(matchedBody.code).not.toBe("PLANNER_PLAN_MISMATCH");
+  });
+
+  it("paginates cross-session content search (offset windows, nextOffset/total, honest truncation)", async () => {
+    const headers = { Authorization: `Bearer ${validToken}` };
+    const search = async (qs: string) => {
+      const res = await fetch(`${integrationUrl}/api/v1/agents/chief-of-staff/sessions/search?${qs}`, { headers });
+      expect(res.status).toBe(200);
+      return (await res.json()) as {
+        hits: Array<{ sessionId: string }>;
+        scanned: number;
+        failures: number;
+        truncated: boolean;
+        total: number;
+        nextOffset: number | null;
+      };
+    };
+
+    const page1 = await search("q=needle");
+    expect(page1.scanned).toBe(100);
+    expect(page1.total).toBe(150);
+    expect(page1.nextOffset).toBe(100);
+    expect(page1.truncated).toBe(true);
+    expect(page1.hits.map((h) => h.sessionId)).toEqual(["s5"]);
+
+    const page2 = await search("q=needle&offset=100");
+    expect(page2.scanned).toBe(50);
+    expect(page2.nextOffset).toBeNull();
+    expect(page2.truncated).toBe(false);
+    expect(page2.hits.map((h) => h.sessionId)).toEqual(["s120"]);
+
+    const negative = await search("q=needle&offset=-5");
+    expect(negative.scanned).toBe(100);
+    expect(negative.nextOffset).toBe(100);
+
+    const short = await search("q=x");
+    expect(short).toEqual({ hits: [], scanned: 0, failures: 0, truncated: false, total: 0, nextOffset: null });
   });
 });

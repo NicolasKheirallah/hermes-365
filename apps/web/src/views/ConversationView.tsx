@@ -705,8 +705,9 @@ export function ConversationView({
   const [contentScanned, setContentScanned] = useState(0);
   const [contentTruncated, setContentTruncated] = useState(false);
 
-  // Cross-session content search: server-side scan over ALL sessions for the
-  // profile (bounded-concurrency, capped server-side with honest truncation).
+  // Cross-session content search: server-side paged scan (100 sessions/page,
+  // bounded concurrency server-side). The client walks up to 10 pages
+  // (1000 sessions); truncated stays honest if that bound is hit.
   useEffect(() => {
     const q = sessionFilter.trim();
     if (!q || sessions.length === 0) {
@@ -721,16 +722,32 @@ export function ConversationView({
     setSearchingContent(true);
     // Debounce keystrokes so intermediate prefixes don't start a scan.
     const debounce = setTimeout(() => {
-      void api
-        .searchSessionContent(agent.slug, q)
-        .then((res) => {
+      void (async () => {
+        try {
+          const hits: Array<{ sessionId: string; snippet: string }> = [];
+          let failures = 0;
+          let scanned = 0;
+          let truncated = false;
+          let offset = 0;
+          for (let page = 0; page < 10; page++) {
+            const res = await api.searchSessionContent(agent.slug, q, offset);
+            if (cancelled) return;
+            hits.push(...res.hits);
+            failures += res.failures;
+            scanned += res.scanned;
+            if (res.nextOffset == null) {
+              truncated = false;
+              break;
+            }
+            truncated = true;
+            offset = res.nextOffset;
+          }
           if (cancelled) return;
-          setContentHits(res.hits);
-          setContentSearchFailures(res.failures);
-          setContentScanned(res.scanned);
-          setContentTruncated(res.truncated);
-        })
-        .catch(() => {
+          setContentHits(hits);
+          setContentSearchFailures(failures);
+          setContentScanned(scanned);
+          setContentTruncated(truncated);
+        } catch {
           if (cancelled) return;
           // Search itself failed: surface as an all-failed scan rather than
           // silently conflating it with "no matches".
@@ -738,10 +755,10 @@ export function ConversationView({
           setContentSearchFailures(1);
           setContentScanned(0);
           setContentTruncated(false);
-        })
-        .finally(() => {
+        } finally {
           if (!cancelled) setSearchingContent(false);
-        });
+        }
+      })();
     }, 250);
     return () => {
       cancelled = true;

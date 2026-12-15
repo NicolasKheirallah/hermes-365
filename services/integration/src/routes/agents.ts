@@ -121,6 +121,8 @@ export function registerAgentsRoutes(app: Express, ctx: ApiContext): void {
   // Server-side cross-session content search (replaces the client's
   // first-10-sessions scan): lists ALL sessions for the profile, fetches
   // messages with bounded concurrency, returns first-hit snippets.
+  // Paginated: ?offset=&q= scans one PAGE_SIZE window; nextOffset/total let
+  // the client walk every session (truncated=true iff unscanned remain).
   // Registered before /sessions/:sessionId so "search" isn't captured as an id.
   app.get(
     "/api/v1/agents/:slug/sessions/search",
@@ -128,15 +130,18 @@ export function registerAgentsRoutes(app: Express, ctx: ApiContext): void {
     async (req: AuthenticatedRequest, res: Response) => {
       const q = (typeof req.query.q === "string" ? req.query.q : "").trim().toLowerCase();
       if (q.length < 2) {
-        res.json({ hits: [], scanned: 0, failures: 0, truncated: false });
+        res.json({ hits: [], scanned: 0, failures: 0, truncated: false, total: 0, nextOffset: null });
         return;
       }
       try {
         const slug = String(req.params.slug);
         const sessions = await deps.hermesClient.listSessions(slug);
         const ids = sessions.map((s) => String(s.id ?? s.session_id ?? s.sessionId ?? "")).filter(Boolean);
-        const MAX_SCAN = 100;
-        const toScan = ids.slice(0, MAX_SCAN);
+        const PAGE_SIZE = 100;
+        const offsetRaw = Number(req.query.offset ?? 0);
+        const offset = Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.trunc(offsetRaw) : 0;
+        const toScan = ids.slice(offset, offset + PAGE_SIZE);
+        const nextOffset = offset + PAGE_SIZE < ids.length ? offset + PAGE_SIZE : null;
         const indexed: Array<{ index: number; sessionId: string; snippet: string }> = [];
         let failures = 0;
         let cursor = 0;
@@ -169,7 +174,9 @@ export function registerAgentsRoutes(app: Express, ctx: ApiContext): void {
           hits: indexed.map(({ sessionId, snippet }) => ({ sessionId, snippet })),
           scanned: toScan.length,
           failures,
-          truncated: ids.length > MAX_SCAN,
+          truncated: nextOffset !== null,
+          total: ids.length,
+          nextOffset,
         });
       } catch (err) {
         handleError(err, res, req.correlationId);

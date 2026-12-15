@@ -320,3 +320,15 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   (was zero-result only). Committed and pushed. Mean ≈8.8 (211.8 reviewer).
   Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
   perf + Segoe/comfortable/quiet mandates unchanged frontier.
+- Round 38 (2026-12-15): MSAL boot gate eliminated. Root cause (auditor
+  trace): account-present + token-miss fell into MSAL silent-iframe renewal
+  (10s hash timeout, CSP-dead in prod — no frame-src), gating ALL first
+  data behind one deduped boot attempt; real-server signed-out path could
+  repeat it via 401 retry (~20s to banner). Fix: cacheLookupPolicy
+  AccessTokenAndRefreshToken on the silent leg (iframe leg deleted;
+  cache + refresh-token redemption retained, popup fallback untouched,
+  Teams SSO/NAA unaffected) + empty-accounts fast return. Measured:
+  seeded-cache first data 10,107ms -> 1,126ms, cold 174ms, zero frame
+  errors. Fail-closed server untouched. Committed and pushed.
+  Mean ≈8.8. Goal remains ACTIVE: AT walkthrough, live Teams host,
+  real-network perf frontier unchanged.

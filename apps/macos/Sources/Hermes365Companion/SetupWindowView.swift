@@ -104,7 +104,7 @@ struct SetupWindowView: View {
 
             Section("Diagnostics (read-only)") {
                 LabeledContent("Loopback diag endpoint") {
-                    Text(state.serviceReachable ? "Reachable (127.0.0.1:3979)" : "Not reachable")
+                    Text(state.serviceReachable ? "Reachable (127.0.0.1:\(ServicePorts.diagPort))" : "Not reachable")
                 }
                 LabeledContent("Diag token file") {
                     Text(diagTokenFilePresent ? "Present (~/.hermes365/local-diag-token)" : "Absent")

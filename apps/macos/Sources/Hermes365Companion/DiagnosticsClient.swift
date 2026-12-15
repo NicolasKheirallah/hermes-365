@@ -2,6 +2,24 @@ import AppKit
 import Foundation
 import UserNotifications
 
+/// Loopback ports for the integration service, overridable via UserDefaults
+/// (`defaults write <bundle-id> diagPort 3981`, `workspacePort` likewise) so a
+/// service started with HERMES365_PORT / HERMES365_LOCAL_DIAG_PORT does not
+/// present as permanently offline. Out-of-range values fall back to defaults.
+enum ServicePorts {
+    private static func port(_ key: String, fallback: Int) -> Int {
+        guard let value = UserDefaults.standard.object(forKey: key) as? Int,
+              (1...65535).contains(value)
+        else { return fallback }
+        return value
+    }
+
+    static var diagPort: Int { port("diagPort", fallback: 3979) }
+    static var workspacePort: Int { port("workspacePort", fallback: 3978) }
+    static var diagURL: URL { URL(string: "http://127.0.0.1:\(diagPort)/local/diagnostics")! }
+    static var workspaceURL: URL { URL(string: "http://127.0.0.1:\(workspacePort)/app/")! }
+}
+
 struct TelemetryMetric: Decodable, Sendable {
     let value: Int?
     let provenance: String
@@ -114,15 +132,27 @@ enum LaunchdServiceController {
     }
 
     static func readRecentLogs(maxLines: Int = 80) -> String {
-        // Canonical launchd log location first (matches the plist template),
-        // then the legacy SwiftPM-era path.
+        // Newest-mtime first: a stale stderr file must not shadow fresher
+        // stdout (the previous fixed priority hid stdout whenever stderr was
+        // merely non-empty). Candidates: canonical launchd stderr/stdout
+        // (matches the plist template), then the legacy SwiftPM-era path.
         let home = FileManager.default.homeDirectoryForCurrentUser
         let candidates = [
             home.appendingPathComponent(".hermes365/logs/integration.stderr.log"),
             home.appendingPathComponent(".hermes365/logs/integration.stdout.log"),
             home.appendingPathComponent("Library/Logs/Hermes365/integration.log"),
         ]
-        for logUrl in candidates {
+        let ordered = candidates
+            .compactMap { url -> (URL, Date)? in
+                guard
+                    let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                    let modified = attrs[.modificationDate] as? Date
+                else { return nil }
+                return (url, modified)
+            }
+            .sorted { $0.1 > $1.1 }
+            .map(\.0)
+        for logUrl in ordered {
             guard let handle = try? FileHandle(forReadingFrom: logUrl) else { continue }
             defer { try? handle.close() }
             let size = (try? handle.seekToEnd()) ?? 0
@@ -241,8 +271,8 @@ final class CompanionState: NSObject, ObservableObject {
     private var pollTask: Task<Void, Never>?
 
     override init() {
-        self.diagPort = 3979
-        self.diagUrl = URL(string: "http://127.0.0.1:3979/local/diagnostics")!
+        self.diagPort = ServicePorts.diagPort
+        self.diagUrl = ServicePorts.diagURL
         self.hermesDetection = LaunchdServiceController.detectHermesInstallation()
         super.init()
         registerNotificationHandling()
@@ -349,7 +379,7 @@ final class CompanionState: NSObject, ObservableObject {
             self.knownApprovalIds = []
         } catch {
             self.serviceReachable = false
-            self.lastError = "Integration service offline on 127.0.0.1:3979. No connection. Start it from the popover or via launchd."
+            self.lastError = "Integration service offline on 127.0.0.1:\(diagPort). No connection. Start it from the popover or via launchd."
             self.diagnostics = nil
             self.pendingApprovals = []
             self.knownApprovalIds = []

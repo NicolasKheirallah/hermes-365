@@ -7,7 +7,7 @@ async function loadTeamsJs(): Promise<typeof import("@microsoft/teams-js")> {
   }
   return teamsJsModule;
 }
-import type { IPublicClientApplication } from "@azure/msal-browser";
+import type { CacheLookupPolicy, IPublicClientApplication } from "@azure/msal-browser";
 
 let msalModule: typeof import("@azure/msal-browser") | null = null;
 
@@ -84,6 +84,7 @@ export class HermesAuthClient {
   /** Last token-acquisition failure (user-presentable), cleared on success. */
   authError: string | null = null;
   private initPromise: Promise<void> | null = null;
+  private silentCachePolicy: CacheLookupPolicy | undefined;
 
   constructor() {
     this.clientId = (import.meta.env.VITE_ENTRA_CLIENT_ID as string | undefined) ?? "";
@@ -159,6 +160,12 @@ export class HermesAuthClient {
 
     try {
       const msal = await loadMsal();
+      // Skip MSAL's silent-iframe renewal leg: prod CSP has no frame-src
+      // for login.microsoftonline.com, so that leg can only burn its full
+      // 10s hash timeout before failing (measured R37/R38). Cache +
+      // refresh-token redemption still renew silently; popup is the
+      // interactive fallback. Teams NAA bridge honors this policy too.
+      this.silentCachePolicy = msal.CacheLookupPolicy.AccessTokenAndRefreshToken;
       if (this.inTeams) {
         this.msalApp = await msal.createNestablePublicClientApplication(config);
       } else {
@@ -245,10 +252,16 @@ export class HermesAuthClient {
       return null;
     }
     const accounts = this.msalApp.getAllAccounts();
+    if (!interactive && accounts.length === 0) {
+      this.authError =
+        "Session expired or permission not granted (no account). Sign in / Connect Microsoft 365 to reconnect.";
+      return null;
+    }
     try {
       const result = await this.msalApp.acquireTokenSilent({
         scopes,
         account: accounts[0],
+        cacheLookupPolicy: this.silentCachePolicy,
       });
       this.authError = null;
       return result.accessToken;

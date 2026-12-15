@@ -102,9 +102,7 @@ struct Hermes365CompanionApp: App {
                 Divider()
 
                 Button("Open Workspace") {
-                    if let url = URL(string: "http://127.0.0.1:3978/app/") {
-                        NSWorkspace.shared.open(url)
-                    }
+                    NSWorkspace.shared.open(ServicePorts.workspaceURL)
                 }
 
                 Button {

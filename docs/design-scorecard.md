@@ -405,3 +405,13 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   parser refactor (uncommitted) left for their own commit. No lead code
   changes this round. Mean ≈8.8 (R45 reviewer 8.82). Goal remains ACTIVE:
   AT walkthrough, live Teams host, real-network perf frontier unchanged.
+- Round 47 (2026-12-15): fresh re-score 8.84 (top of band; Knowledge
+  tab-scroll fix credited +0.2 on #11/#22). Fixes: zero-state composer
+  disabled at zero agents (matches Brief/Skills; screenshot-verified);
+  Knowledge tabs mask removed so the next tab itself is the scroll cue —
+  measured residue: Fluent TabList centers its box (208px at x=138 in a
+  261px wrap) and descendant width/margin overrides do not take effect
+  (same limitation class as R33 tab min-width), so no peek shows at 375
+  despite scrollable overflow; accepted. Unit gate 269/269 at HEAD.
+  Committed and pushed. Goal remains ACTIVE: AT walkthrough, live Teams
+  host, real-network perf frontier unchanged.

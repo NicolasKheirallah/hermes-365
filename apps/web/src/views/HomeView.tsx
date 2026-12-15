@@ -596,6 +596,7 @@ export function HomeView({
               <ChatRegular style={{ color: tokens.colorBrandForeground1, flexShrink: 0 }} aria-hidden="true" />
               <input
                 type="text"
+                disabled={noAgentsDiscovered}
                 className={styles.promptInput}
                 placeholder={`Ask ${chief?.displayName ?? "Chief of Staff"}…`}
                 aria-label="Ask Chief of Staff"

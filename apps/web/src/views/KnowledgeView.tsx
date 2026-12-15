@@ -38,14 +38,17 @@ const useStyles = makeStyles({
     margin: "0 auto",
   },
   tabsWrap: {
+    width: "100%",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     overflowX: "auto",
     maxWidth: "100%",
     "& [role='tab']": { minHeight: "36px" },
     // Narrow panes: wrap tabs instead of clipping the last tab mid-word.
     "@media (max-width: 560px)": {
-      overflowX: "visible",
-      "& [role='tablist']": { flexWrap: "wrap", gap: "2px" },
+      // Scrollable single row: the partially-visible next tab is itself
+      // the scroll cue (a fade mask here hid it entirely — measured R47).
+      overflowX: "auto",
+      "& [role='tablist']": { flexWrap: "nowrap", gap: "2px", width: "100%", marginInline: 0 },
       "& [role='tab']": { flex: "0 0 auto", minWidth: 0, fontSize: "11px", padding: "0 4px" },
       "& [data-tab-count]": { display: "none" },
       "& [role='tab'] svg": { display: "none" },

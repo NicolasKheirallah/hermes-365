@@ -115,11 +115,13 @@ export interface TokenModelAggregate {
 export function estimateTokenCostUsd(
   prices: TokenPrices | undefined,
   rows: TokenModelAggregate[],
-): { estimatedCostUsd: number | null; unpricedRuns: number } {
-  if (!prices || Object.keys(prices).length === 0) return { estimatedCostUsd: null, unpricedRuns: 0 };
+): { estimatedCostUsd: number | null; unpricedRuns: number; unpricedCacheRuns: number } {
+  if (!prices || Object.keys(prices).length === 0)
+    return { estimatedCostUsd: null, unpricedRuns: 0, unpricedCacheRuns: 0 };
   let total = 0;
   let pricedRuns = 0;
   let unpricedRuns = 0;
+  let unpricedCacheRuns = 0;
   for (const row of rows) {
     const price = row.model ? prices[row.model] : undefined;
     if (!price) {
@@ -127,6 +129,14 @@ export function estimateTokenCostUsd(
       continue;
     }
     pricedRuns += row.runs;
+    // Cache components without an operator price silently price at $0 —
+    // count those runs so the estimate's coverage is honestly disclosed.
+    if (
+      (row.cacheReadTokens > 0 && price.cacheRead === undefined) ||
+      (row.cacheWriteTokens > 0 && price.cacheWrite === undefined)
+    ) {
+      unpricedCacheRuns += row.runs;
+    }
     total +=
       (row.inputTokens / 1000) * price.input +
       (row.outputTokens / 1000) * price.output +
@@ -136,6 +146,7 @@ export function estimateTokenCostUsd(
   return {
     estimatedCostUsd: pricedRuns > 0 ? Math.round(total * 10000) / 10000 : null,
     unpricedRuns,
+    unpricedCacheRuns,
   };
 }
 
@@ -265,11 +276,15 @@ export function createHealthReport(deps: {
         // (or models without a configured price) are excluded and counted
         // as unpriced, never silently zero-priced. Provenance is "estimated"
         // (AGENTS.md honesty rule); token counts above stay "measured".
-        const estimatedCost = ((): { estimatedCostUsd: number | null; unpricedRuns: number } => {
+        const estimatedCost = ((): {
+          estimatedCostUsd: number | null;
+          unpricedRuns: number;
+          unpricedCacheRuns: number;
+        } => {
           try {
             return estimateTokenCostUsd(deps.tokenPrices, deps.store.tokenUsageByModel());
           } catch {
-            return { estimatedCostUsd: null, unpricedRuns: 0 };
+            return { estimatedCostUsd: null, unpricedRuns: 0, unpricedCacheRuns: 0 };
           }
         })();
         const costFields = {
@@ -278,6 +293,7 @@ export function createHealthReport(deps: {
             | "estimated"
             | "unavailable",
           unpricedRuns: estimatedCost.unpricedRuns,
+          unpricedCacheRuns: estimatedCost.unpricedCacheRuns,
         };
         if (totals) {
           return {

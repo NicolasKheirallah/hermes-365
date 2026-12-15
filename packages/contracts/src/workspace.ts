@@ -78,6 +78,8 @@ export const HealthDetailedSchema = z.object({
       costProvenance: z.enum(["estimated", "unavailable"]).optional(),
       /** Ledger runs excluded from the estimate (no model captured or no price configured). */
       unpricedRuns: z.coerce.number().int().min(0).optional(),
+      /** Priced-model runs whose cache tokens priced at $0 (no cache price configured). */
+      unpricedCacheRuns: z.coerce.number().int().min(0).optional(),
       observedAt: z.string().datetime(),
       note: z.string().optional(),
       byProfile: z

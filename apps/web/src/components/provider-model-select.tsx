@@ -15,6 +15,8 @@ const useStyles = makeStyles({
   dropdown: {
     width: "100%",
     minHeight: "44px",
+    // House 36px floor for dropdown options (Fluent default renders 32px).
+    "& [role='option']": { minHeight: "36px" },
   },
 });
 

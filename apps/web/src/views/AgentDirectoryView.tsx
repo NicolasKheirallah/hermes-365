@@ -96,6 +96,11 @@ const useStyles = makeStyles({
     minWidth: 0,
     // Cap the description column so ultrawide rows keep text near identity.
     maxWidth: "560px",
+    // 821–1100px panes: wrap the description instead of ellipsizing
+    // mid-token (measured R24); ≥1100px keeps the cap + truncate.
+    "@media (max-width: 1100px)": {
+      "& span": { whiteSpace: "normal", overflow: "visible", textOverflow: "clip" },
+    },
   },
   skillRow: {
     display: "flex",

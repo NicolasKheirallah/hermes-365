@@ -95,6 +95,12 @@ export interface ChannelConfigViewProps {
 export function ChannelConfigView({ projects, channelId, teamId, api, onSaved }: ChannelConfigViewProps) {
   const styles = useStyles();
   const [selectedId, setSelectedId] = useState<string>(projects[0]?.id ?? "");
+  // Projects arrive asynchronously after mount: default-select the first
+  // project once loaded (initial useState above runs before the fetch).
+  useEffect(() => {
+    const first = projects[0];
+    if (!selectedId && first) setSelectedId(first.id);
+  }, [projects, selectedId]);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
   useEffect(() => {

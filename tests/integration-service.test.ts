@@ -308,4 +308,27 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
       for (const c of controllers) c.abort();
     }
   });
+
+  it("serves the filtered token-usage ledger query to owners and validates since", async () => {
+    store.recordTokenUsageRun({ runId: "tu-1", profileSlug: "chief-of-staff", projectId: "proj-x", inputTokens: 11 });
+    store.recordTokenUsageRun({ runId: "tu-2", profileSlug: "builder", projectId: "proj-y", inputTokens: 22 });
+    const headers = { Authorization: `Bearer ${validToken}` };
+
+    const all = await fetch(`${integrationUrl}/api/v1/system/token-usage`, { headers });
+    expect(all.status).toBe(200);
+    const allBody = (await all.json()) as { runs: Array<{ runId: string }>; count: number };
+    expect(allBody.count).toBe(allBody.runs.length);
+    expect(allBody.runs.map((r) => r.runId)).toContain("tu-1");
+
+    const filtered = await fetch(`${integrationUrl}/api/v1/system/token-usage?projectId=proj-x`, { headers });
+    expect(filtered.status).toBe(200);
+    const filteredBody = (await filtered.json()) as { runs: Array<{ runId: string }> };
+    expect(filteredBody.runs.map((r) => r.runId)).toEqual(["tu-1"]);
+
+    const bad = await fetch(`${integrationUrl}/api/v1/system/token-usage?since=not-a-date`, { headers });
+    expect(bad.status).toBe(400);
+
+    const unauth = await fetch(`${integrationUrl}/api/v1/system/token-usage`);
+    expect(unauth.status).toBe(401);
+  });
 });

@@ -11,6 +11,7 @@ import {
 import { handleError, readPersistedTokenUsage, type ApiContext, type AuthenticatedRequest } from "./context.js";
 
 import { pruneBackups } from "../backup-prune.js";
+import { computeSystemAlerts, readBackupStats } from "../system-alerts.js";
 
 export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
   const {
@@ -216,43 +217,20 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
     const tokenUsage: Record<string, unknown> = persistedUsage
       ? { ...persistedUsage, provenance: "measured" }
       : { runsObserved: 0, provenance: "unavailable" };
-    let backupCount = 0;
-    let scheduledBackupCount = 0;
-    let preRestoreSnapshotCount = 0;
-    let newestScheduledBackupMs = 0;
-    try {
-      // An in-memory DB has no on-disk backups dir; resolving ../backups from
-      // ":memory:" would leak the process CWD's backups/ into metrics.
-      const backupsDir = deps.config.dbPath === ":memory:" ? "" : resolve(deps.config.dbPath, "../backups");
-      if (backupsDir && existsSync(backupsDir)) {
-        const files = readdirSync(backupsDir).filter((f) => f.startsWith("hermes365-") && f.endsWith(".db"));
-        backupCount = files.length;
-        preRestoreSnapshotCount = files.filter((f) => f.startsWith("hermes365-pre-restore-")).length;
-        scheduledBackupCount = backupCount - preRestoreSnapshotCount;
-        for (const f of files) {
-          if (f.startsWith("hermes365-pre-restore-")) continue;
-          try {
-            newestScheduledBackupMs = Math.max(newestScheduledBackupMs, statSync(resolve(backupsDir, f)).mtimeMs);
-          } catch {
-            // Best-effort recency tracking; ignore vanished files.
-          }
-        }
-      }
-    } catch {
-      backupCount = 0;
-      scheduledBackupCount = 0;
-      preRestoreSnapshotCount = 0;
-    }
+    const { backupCount, scheduledBackupCount, preRestoreSnapshotCount, newestScheduledBackupMs } = readBackupStats(
+      deps.config.dbPath,
+    );
     const deadLetteredApprovals = deps.store.countDeadLetteredApprovals();
     const unhandledRejections = deps.getUnhandledRejectionCount?.() ?? 0;
     const watcherState = deps.getKanbanWatcherState?.() ?? null;
-    const alerts: string[] = [];
-    if (!ctx.health.dbIntegrity.ok) alerts.push("db_integrity_failed");
-    if (scheduledBackupCount === 0) alerts.push("no_scheduled_backup");
-    else if (Date.now() - newestScheduledBackupMs > 48 * 60 * 60 * 1000) alerts.push("stale_scheduled_backup");
-    if (deadLetteredApprovals > 0) alerts.push("dead_lettered_approvals");
-    if (watcherState && watcherState.failingBoards.length > 0) alerts.push("kanban_watcher_failing");
-    if (unhandledRejections >= 10) alerts.push("unhandled_rejections");
+    const alerts = computeSystemAlerts({
+      dbIntegrityOk: ctx.health.dbIntegrity.ok,
+      scheduledBackupCount,
+      newestScheduledBackupMs,
+      deadLetteredApprovals,
+      watcherFailingBoards: watcherState?.failingBoards ?? null,
+      unhandledRejections,
+    });
     res.json({
       checkedAt: new Date().toISOString(),
       uptimeMs: Math.round(process.uptime() * 1000),
@@ -271,6 +249,32 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
       kanbanWatchesAlive: watcherState?.aliveWatches ?? null,
       kanbanWatcherFailingBoards: watcherState?.failingBoards ?? [],
     });
+  });
+
+  // Filtered per-run token-usage ledger query (owner). Same rows behind the
+  // recorder aggregates; this endpoint never feeds them.
+  app.get("/api/v1/system/token-usage", requireEntraAuth, requireOwner, (req: AuthenticatedRequest, res: Response) => {
+    const projectId = typeof req.query.projectId === "string" && req.query.projectId ? req.query.projectId : undefined;
+    const profileSlug =
+      typeof req.query.profileSlug === "string" && req.query.profileSlug ? req.query.profileSlug : undefined;
+    const sinceRaw = typeof req.query.since === "string" && req.query.since ? req.query.since : undefined;
+    let sinceIso: string | undefined;
+    if (sinceRaw) {
+      const parsed = new Date(sinceRaw);
+      if (Number.isNaN(parsed.getTime())) {
+        res.status(400).json({ error: "Invalid since; expected an ISO-8601 timestamp" });
+        return;
+      }
+      sinceIso = parsed.toISOString();
+    }
+    const limit = Number(req.query.limit ?? 100);
+    const runs = deps.store.queryTokenUsageRuns({
+      projectId,
+      profileSlug,
+      sinceIso,
+      limit: Number.isFinite(limit) ? limit : 100,
+    });
+    res.json({ runs, count: runs.length });
   });
 
   app.post(

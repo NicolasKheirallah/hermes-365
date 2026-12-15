@@ -134,6 +134,9 @@ export function buildOpenApiDocument(serverUrl = "http://127.0.0.1:3978"): Recor
       },
       "/api/v1/system/backups": { get: { summary: "List SQLite backups available for restore (owner)" } },
       "/api/v1/system/metrics": { get: { summary: "Process/store metrics snapshot (owner)" } },
+      "/api/v1/system/token-usage": {
+        get: { summary: "Filtered per-run token usage ledger query (owner)" },
+      },
       "/api/v1/principals": { get: { summary: "List RBAC principals" }, post: { summary: "Add/update principal" } },
       "/api/v1/m365/calendar/upcoming": { get: { summary: "Read upcoming Outlook calendar events" } },
       "/api/v1/m365/sharepoint/sites": { get: { summary: "Search SharePoint sites" } },

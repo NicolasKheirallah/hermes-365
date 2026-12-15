@@ -401,6 +401,34 @@ const MIGRATIONS: Migration[] = [
   },
 ];
 
+export interface TokenUsageRunRow {
+  runId: string;
+  profileSlug: string;
+  projectId: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  reasoningTokens: number;
+  recordedAt: string;
+}
+
+function mapTokenUsageRunRow(r: Record<string, unknown>): TokenUsageRunRow {
+  return {
+    runId: String(r.run_id),
+    profileSlug: String(r.profile_slug),
+    projectId: r.project_id ? String(r.project_id) : null,
+    inputTokens: Number(r.input_tokens ?? 0),
+    outputTokens: Number(r.output_tokens ?? 0),
+    totalTokens: Number(r.total_tokens ?? 0),
+    cacheReadTokens: Number(r.cache_read_tokens ?? 0),
+    cacheWriteTokens: Number(r.cache_write_tokens ?? 0),
+    reasoningTokens: Number(r.reasoning_tokens ?? 0),
+    recordedAt: String(r.recorded_at),
+  };
+}
+
 function hashProposalNonce(nonce: string): string {
   return createHash("sha256").update(nonce, "utf8").digest("hex");
 }
@@ -1219,18 +1247,7 @@ export class Hermes365Store {
   }
 
   /** Most recent per-run ledger rows for owner metrics surfacing. */
-  recentTokenUsageRuns(limit = 20): Array<{
-    runId: string;
-    profileSlug: string;
-    projectId: string | null;
-    inputTokens: number;
-    outputTokens: number;
-    totalTokens: number;
-    cacheReadTokens: number;
-    cacheWriteTokens: number;
-    reasoningTokens: number;
-    recordedAt: string;
-  }> {
+  recentTokenUsageRuns(limit = 20): TokenUsageRunRow[] {
     const safeLimit = Math.max(1, Math.min(Math.trunc(limit) || 20, 100));
     const rows = this.db
       .prepare(
@@ -1239,18 +1256,45 @@ export class Hermes365Store {
          FROM token_usage_runs ORDER BY recorded_at DESC, rowid DESC LIMIT ?`,
       )
       .all(safeLimit) as Array<Record<string, unknown>>;
-    return rows.map((r) => ({
-      runId: String(r.run_id),
-      profileSlug: String(r.profile_slug),
-      projectId: r.project_id ? String(r.project_id) : null,
-      inputTokens: Number(r.input_tokens ?? 0),
-      outputTokens: Number(r.output_tokens ?? 0),
-      totalTokens: Number(r.total_tokens ?? 0),
-      cacheReadTokens: Number(r.cache_read_tokens ?? 0),
-      cacheWriteTokens: Number(r.cache_write_tokens ?? 0),
-      reasoningTokens: Number(r.reasoning_tokens ?? 0),
-      recordedAt: String(r.recorded_at),
-    }));
+    return rows.map(mapTokenUsageRunRow);
+  }
+
+  /**
+   * Filtered ledger query for owner tooling: any combination of project /
+   * profile / since (ISO-8601, inclusive) filters, newest first. Limit is
+   * clamped to [1, 500]. This is the query surface over the same rows the
+   * recorder aggregates are derived from; it never feeds those aggregates.
+   */
+  queryTokenUsageRuns(opts: {
+    projectId?: string;
+    profileSlug?: string;
+    sinceIso?: string;
+    limit?: number;
+  }): TokenUsageRunRow[] {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+    if (opts.projectId) {
+      clauses.push("project_id = ?");
+      params.push(opts.projectId);
+    }
+    if (opts.profileSlug) {
+      clauses.push("profile_slug = ?");
+      params.push(opts.profileSlug);
+    }
+    if (opts.sinceIso) {
+      clauses.push("recorded_at >= ?");
+      params.push(opts.sinceIso);
+    }
+    const safeLimit = Math.max(1, Math.min(Math.trunc(opts.limit ?? 100) || 100, 500));
+    const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT run_id, profile_slug, project_id, input_tokens, output_tokens, total_tokens,
+                cache_read_tokens, cache_write_tokens, reasoning_tokens, recorded_at
+         FROM token_usage_runs${where} ORDER BY recorded_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(...params, safeLimit) as Array<Record<string, unknown>>;
+    return rows.map(mapTokenUsageRunRow);
   }
 
   /**

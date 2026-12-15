@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { AllowlistPolicy, EntraJwtVerifier } from "@hermes365/auth";
@@ -19,6 +19,7 @@ import { reconcileSuspendedDeliveries } from "./reconciler.js";
 import { applyPendingRestore } from "./restore-apply.js";
 import { getUnhandledRejectionCount, incrementUnhandledRejections } from "./rejection-counter.js";
 import { createShutdownHandler } from "./shutdown.js";
+import { computeSystemAlerts, createSystemAlertEvaluator, readBackupStats } from "./system-alerts.js";
 import { ConfiguredTunnelProvider } from "./tunnel.js";
 
 class LocalFallbackProactiveSender implements ProactiveSender {
@@ -280,7 +281,7 @@ async function main(): Promise<void> {
   logEvent("info", "diagnostics.token_ready", { source: diagToken.source });
 
   let kanbanWatcherRef: KanbanChangeWatcher | undefined;
-  const { app, diagApp, botHandler, broadcastEvent } = createIntegrationApp({
+  const { app, diagApp, botHandler, broadcastEvent, health } = createIntegrationApp({
     config,
     store,
     hermesClient,
@@ -413,6 +414,49 @@ async function main(): Promise<void> {
   kanbanWatcherRef = kanbanWatcher;
   kanbanWatcher.start();
 
+  // Push-based alerting: recompute the /system/metrics alert set every 60s
+  // (same shared computation) and broadcast + audit transitions only, so
+  // dead letters / stale backups / watcher failures surface without polling.
+  const alertEvaluator = createSystemAlertEvaluator({
+    computeAlerts: () => {
+      health.refreshDbIntegrityIfStale();
+      const backups = readBackupStats(config.dbPath);
+      return computeSystemAlerts({
+        dbIntegrityOk: health.dbIntegrity.ok,
+        scheduledBackupCount: backups.scheduledBackupCount,
+        newestScheduledBackupMs: backups.newestScheduledBackupMs,
+        deadLetteredApprovals: store.countDeadLetteredApprovals(),
+        watcherFailingBoards: kanbanWatcherRef?.snapshot().failingBoards ?? null,
+        unhandledRejections: getUnhandledRejectionCount(),
+      });
+    },
+    broadcast: (event) => broadcastEvent(event),
+    audit: (action, alert, activeAlerts) => {
+      store.appendAuditEvent({
+        correlationId: randomUUID(),
+        actorOid: "system",
+        tenantId: config.allowedTenantId,
+        action,
+        target: alert,
+        outcome: "allowed",
+        metadata: { activeAlerts },
+      });
+    },
+    onTransition: (alert, transition, activeAlerts) => {
+      logEvent(transition === "raised" ? "warn" : "info", "system.alert_transition", {
+        alert,
+        transition,
+        activeAlerts,
+      });
+    },
+    onError: (err) => {
+      logEvent("warn", "system.alert_evaluation_failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    },
+  });
+  alertEvaluator.start();
+
   const server = app.listen(config.port, config.host, () => {
     logEvent("info", "server.started", {
       host: config.host,
@@ -432,7 +476,10 @@ async function main(): Promise<void> {
 
   const shutdown = createShutdownHandler({
     servers: [server, diagServer],
-    stopWatcher: () => kanbanWatcher.stop(),
+    stopWatcher: () => {
+      alertEvaluator.stop();
+      kanbanWatcher.stop();
+    },
     closeStore: () => store.close(),
     exit: (code) => process.exit(code),
     log: logEvent,

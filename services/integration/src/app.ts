@@ -7,7 +7,13 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { buildOpenApiDocument } from "@hermes365/contracts";
 import { TeamsBotHandler, type TeamsActivity } from "@hermes365/teams-adapter";
 import { logEvent } from "./logger.js";
-import { createApiContext, handleError, type AuthenticatedRequest, type IntegrationAppDeps } from "./routes/context.js";
+import {
+  createApiContext,
+  handleError,
+  type ApiHealthContext,
+  type AuthenticatedRequest,
+  type IntegrationAppDeps,
+} from "./routes/context.js";
 import { registerAgentsRoutes } from "./routes/agents.js";
 import { buildDiagApp } from "./routes/diag.js";
 import { registerDiscussionsRoutes } from "./routes/discussions.js";
@@ -27,6 +33,8 @@ export function createIntegrationApp(deps: IntegrationAppDeps): {
   /** Exposed for the startup/periodic reconciler's suspended-delivery pass. */
   botHandler: TeamsBotHandler;
   broadcastEvent: (event: { type: string; payload: Record<string, unknown> }) => void;
+  /** Live health context (dbIntegrity mutated in place on refresh); consumed by the alert evaluator in index.ts. */
+  health: ApiHealthContext;
 } {
   const ctx = createApiContext(deps);
   const {
@@ -627,5 +635,5 @@ ${bodyHtml}
   registerSystemRoutes(app, ctx);
 
   const { diagApp, localDiagToken } = buildDiagApp(ctx);
-  return { app, diagApp, localDiagToken, botHandler, broadcastEvent };
+  return { app, diagApp, localDiagToken, botHandler, broadcastEvent, health: ctx.health };
 }

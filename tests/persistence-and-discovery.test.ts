@@ -187,6 +187,48 @@ describe("@hermes365/persistence & profile discovery", () => {
     }
   });
 
+  it("queries the token ledger by project, profile, since, and limit", () => {
+    const store = new Hermes365Store(":memory:");
+    try {
+      store.recordTokenUsageRun({ runId: "q-1", profileSlug: "builder", projectId: "proj-a", inputTokens: 10 });
+      store.recordTokenUsageRun({ runId: "q-2", profileSlug: "chief", projectId: "proj-a", inputTokens: 20 });
+      store.recordTokenUsageRun({ runId: "q-3", profileSlug: "builder", projectId: "proj-b", inputTokens: 30 });
+      store.recordTokenUsageRun({ runId: "q-4", profileSlug: "builder", inputTokens: 40 });
+
+      expect(
+        store
+          .queryTokenUsageRuns({})
+          .map((r) => r.runId)
+          .sort(),
+      ).toEqual(["q-1", "q-2", "q-3", "q-4"]);
+      expect(
+        store
+          .queryTokenUsageRuns({ projectId: "proj-a" })
+          .map((r) => r.runId)
+          .sort(),
+      ).toEqual(["q-1", "q-2"]);
+      expect(
+        store
+          .queryTokenUsageRuns({ profileSlug: "builder" })
+          .map((r) => r.runId)
+          .sort(),
+      ).toEqual(["q-1", "q-3", "q-4"]);
+      expect(store.queryTokenUsageRuns({ projectId: "proj-a", profileSlug: "builder" }).map((r) => r.runId)).toEqual([
+        "q-1",
+      ]);
+      expect(store.queryTokenUsageRuns({ sinceIso: "2020-01-01T00:00:00.000Z" })).toHaveLength(4);
+      expect(store.queryTokenUsageRuns({ sinceIso: "2999-01-01T00:00:00.000Z" })).toEqual([]);
+      expect(store.queryTokenUsageRuns({ limit: 2 })).toHaveLength(2);
+      expect(store.queryTokenUsageRuns({ limit: 999_999 })).toHaveLength(4); // clamped, not an error
+      expect(store.queryTokenUsageRuns({ projectId: "proj-a" })[0]).toMatchObject({
+        profileSlug: expect.any(String),
+        totalTokens: expect.any(Number),
+      });
+    } finally {
+      store.close();
+    }
+  });
+
   it("discovers Hermes profiles without ever reading .env or auth.json", () => {
     const fakeHermesHome = mkdtempSync(join(tmpdir(), "hermes-home-"));
     tempDirs.push(fakeHermesHome);

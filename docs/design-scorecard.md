@@ -273,3 +273,10 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   offenders raised to 41px layout (≥36px rendered). Committed and pushed.
   Mean ≈8.8. Goal remains ACTIVE: AT walkthrough, live Teams host,
   real-network perf frontier unchanged.
+- Round 34 correction (2026-12-15): Home row/section aria-labels added in
+  R34 were reverted same-day — axe label-content-name-mismatch (visible
+  text must be contained verbatim in the accessible name; comma-joined
+  labels fail). Inert background toggling gained a 1s suppression window
+  after close gestures (exit-animation mutations re-added inert and
+  swallowed palette focus restore — flake 1/3 runs pre-fix, 3/3 green
+  post-fix). Net R34 HomeView diff vs R33: none (labels fully reverted).

@@ -60,6 +60,7 @@ const useStyles = makeStyles({
   },
   actionBtn: {
     minHeight: "44px",
+    ":disabled": { color: tokens.colorNeutralForeground3 },
   },
   banner: {
     padding: "10px 12px",

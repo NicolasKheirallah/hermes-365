@@ -232,3 +232,16 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   skills, Home zero-projects CTA secondary weight. Committed and pushed.
   Mean ≈8.8 (R28 reviewer 8.83). Goal remains ACTIVE: AT walkthrough,
   live Teams host, real-network perf frontier unchanged.
+- Round 32 (2026-12-15): fresh re-score 8.80 (exact convergence, no metric
+  disputed ≥0.5). Remaining measurable defects closed: palette dialog
+  accessible name (axe serious); disabled-label legibility unified
+  (Automations Create Job + Diagnostics Search via actionBtn :disabled
+  foreground; Conversation Send + Home Brief/Skills done R30); Kanban 375
+  search stacks full-width with shorter placeholder; Knowledge empty
+  decisions block moved above the record form (visible without scrolling
+  at 375). Accepted residues: Knowledge tabs stack 1-per-row at 375
+  (Fluent tab sizing wins over descendant overrides — functional and
+  accessible), Agents-2560 row void (inherent full-width layout), Chief
+  mid-void (anchored-strip tradeoff), Kanban Running peek fade (scroll cue).
+  Committed and pushed. Goal remains ACTIVE: AT walkthrough, live Teams
+  host, real-network perf + Segoe/comfortable mandates unchanged frontier.

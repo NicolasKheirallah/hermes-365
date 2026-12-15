@@ -95,6 +95,7 @@ const useStyles = makeStyles({
   },
   actionBtn: {
     minHeight: "44px",
+    ":disabled": { color: tokens.colorNeutralForeground3 },
   },
   subtle: {
     color: tokens.colorNeutralForeground3,

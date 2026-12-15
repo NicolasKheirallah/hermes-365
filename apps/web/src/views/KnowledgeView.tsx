@@ -45,7 +45,8 @@ const useStyles = makeStyles({
     // Narrow panes: wrap tabs instead of clipping the last tab mid-word.
     "@media (max-width: 560px)": {
       overflowX: "visible",
-      "& [role='tablist']": { flexWrap: "wrap" },
+      "& [role='tablist']": { flexWrap: "wrap", gap: "4px" },
+      "& [role='tab']": { flex: "0 0 auto", fontSize: "12px", padding: "0 6px" },
     },
   },
   list: {
@@ -635,6 +636,13 @@ export function KnowledgeView({
 
       {tab === "decisions" && (
         <>
+          {activeProjectId && decisionsLoaded && decisions.length === 0 && (
+            <EmptyState
+              icon={<BookOpenRegular />}
+              title="No decisions recorded yet"
+              description="Decisions you record below appear here with their rationale, so the team and future agents can see why things were decided."
+            />
+          )}
           {activeProjectId ? (
             <div className={styles.form}>
               <Text weight="semibold" size={300}>
@@ -683,15 +691,7 @@ export function KnowledgeView({
 
           {activeProjectId && !decisionsLoaded ? (
             loadingBlock("Loading decisions")
-          ) : decisions.length === 0 ? (
-            activeProjectId ? (
-              <EmptyState
-                icon={<BookOpenRegular />}
-                title="No decisions recorded yet"
-                description="Decisions you record above appear here with their rationale, so the team and future agents can see why things were decided."
-              />
-            ) : null
-          ) : (
+          ) : decisions.length === 0 ? null : (
             <div className={styles.list}>
               {decisions.map((dec, index) => (
                 <div key={dec.id} className={`${styles.row} ${styles.mountIn} ${mountStagger[index % 4]}`}>

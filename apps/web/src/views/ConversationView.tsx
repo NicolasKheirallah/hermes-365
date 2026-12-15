@@ -821,6 +821,7 @@ export function ConversationView({
   const openSessionGenRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Abort any in-flight run stream on unmount so navigation never leaks
   // fetches or writes state for an unmounted conversation.
@@ -1136,6 +1137,11 @@ export function ConversationView({
         setStreaming(false);
         setActiveRunId(null);
         abortRef.current = null;
+        // Stream end can drop focus to <body> when the focused control
+        // unmounts; land back on the composer when focus was lost.
+        if (document.activeElement === document.body) {
+          requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
+        }
       }
     }
   };
@@ -1834,6 +1840,7 @@ export function ConversationView({
                     aria-controls="conv-skill-listbox"
                   >
                     <textarea
+                      ref={composerRef}
                       className={styles.composerInput}
                       placeholder={`Message ${agent.displayName}...`}
                       aria-label={`Message ${agent.displayName}`}

@@ -297,6 +297,7 @@ export interface SystemMetricsDto {
     estimatedCostUsd?: number | null;
     costProvenance?: "estimated" | "unavailable";
     unpricedRuns?: number;
+    unpricedCacheRuns?: number;
     observedAt?: string;
     byProfile?: Record<
       string,

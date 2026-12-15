@@ -387,3 +387,14 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   Full regression gate at HEAD green: build, vitest 269/269, e2e 32/32,
   swift. Committed and pushed. Mean ≈8.8. Goal remains ACTIVE: AT
   walkthrough, live Teams host, real-network perf frontier unchanged.
+- Round 45 continued (2026-12-15): delta verification of parallel features
+  (search pagination walks deep matches correctly; deliverables per-file
+  diffs render/expand; cron panels degrade gracefully). Two gaps fixed:
+  Diagnostics cost estimate now discloses unpriced runs + unpriced-cache
+  runs (web DTO gained unpricedCacheRuns; probe-verified verbatim —
+  "~$12.34 est. · cache unpriced in 3 run(s) · 4 run(s) unpriced"), and
+  Conversation turn completion restores focus to the composer (was BODY;
+  probe-verified TEXTAREA). Committed selective paths only (parallel
+  in-flight files untouched). Mean ≈8.8 (R45 reviewer 8.82).
+  Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
+  perf frontier unchanged.

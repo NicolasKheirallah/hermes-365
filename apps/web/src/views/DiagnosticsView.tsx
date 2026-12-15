@@ -548,7 +548,9 @@ export function DiagnosticsView({
         <section className={styles.section}>
           <Subtitle2 as="h2">Appearance</Subtitle2>
           <Caption1 className={styles.subtle}>Synced automatically when running inside Microsoft Teams.</Caption1>
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <Caption1 className={styles.subtle}>Theme</Caption1>
+          {/* biome-ignore lint/a11y/useSemanticElements: toggle-button group; fieldset/legend would be form semantics, not a toolbar group */}
+          <div role="group" aria-label="Theme" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
             {(["default", "dark", "contrast"] as TeamsThemeMode[]).map((mode) => (
               <Button
                 key={mode}
@@ -562,6 +564,7 @@ export function DiagnosticsView({
               </Button>
             ))}
           </div>
+          <Caption1 className={styles.subtle}>Density</Caption1>
           {/* biome-ignore lint/a11y/useSemanticElements: toggle-button group; fieldset/legend would be form semantics, not a toolbar group */}
           <div role="group" aria-label="Density" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <Button
@@ -859,8 +862,12 @@ export function DiagnosticsView({
                     : ""}
                   {health.tokenUsage.estimatedCostUsd != null && health.tokenUsage.costProvenance === "estimated"
                     ? ` · ~$${health.tokenUsage.estimatedCostUsd >= 0.01 ? health.tokenUsage.estimatedCostUsd.toFixed(2) : health.tokenUsage.estimatedCostUsd.toFixed(4)} est.`
-                    : ""}{" "}
-                  ({health.tokenUsage.runsObserved} run(s) observed, measured)
+                    : ""}
+                  {health.tokenUsage.unpricedCacheRuns
+                    ? ` · cache unpriced in ${health.tokenUsage.unpricedCacheRuns} run(s)`
+                    : ""}
+                  {health.tokenUsage.unpricedRuns ? ` · ${health.tokenUsage.unpricedRuns} run(s) unpriced` : ""} (
+                  {health.tokenUsage.runsObserved} run(s) observed, measured)
                 </Caption1>
               ) : health?.tokenUsage && tokenProvenance === "estimated" ? (
                 <Caption1 className={`${styles.mono} ${styles.nums}`}>

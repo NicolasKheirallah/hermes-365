@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Button,
   Caption1,
@@ -60,6 +60,28 @@ export function ModelPickerDialog({ agent, api, onClose, onSaved }: ModelPickerD
   const [error, setError] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
 
+  const triggerRef = useRef<HTMLElement | null>(null);
+
+  // Layout effect: capture before Fluent's autofocus moves focus into the dialog.
+  useLayoutEffect(() => {
+    if (agent) {
+      const active = document.activeElement;
+      triggerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    }
+  }, [agent]);
+
+  const restoreFocus = () => {
+    const el = triggerRef.current;
+    if (el && document.contains(el)) {
+      requestAnimationFrame(() => el.focus());
+    }
+  };
+
+  const handleClose = () => {
+    onClose();
+    restoreFocus();
+  };
+
   const loadModels = useCallback(async () => {
     if (!agent) return;
     setError(null);
@@ -108,7 +130,7 @@ export function ModelPickerDialog({ agent, api, onClose, onSaved }: ModelPickerD
         provider: selectedProvider || undefined,
       });
       onSaved();
-      onClose();
+      handleClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update model");
     } finally {
@@ -117,7 +139,7 @@ export function ModelPickerDialog({ agent, api, onClose, onSaved }: ModelPickerD
   };
 
   return (
-    <Dialog open={Boolean(agent)} onOpenChange={(_ev, d) => !d.open && onClose()}>
+    <Dialog open={Boolean(agent)} onOpenChange={(_ev, d) => !d.open && handleClose()}>
       <DialogSurface className={styles.surface}>
         <DialogBody>
           <DialogTitle>Change Model: {agent?.displayName}</DialogTitle>
@@ -172,7 +194,7 @@ export function ModelPickerDialog({ agent, api, onClose, onSaved }: ModelPickerD
             )}
           </DialogContent>
           <DialogActions>
-            <Button appearance="secondary" className={styles.actionBtn} onClick={onClose}>
+            <Button appearance="secondary" className={styles.actionBtn} onClick={handleClose}>
               Cancel
             </Button>
             <Button

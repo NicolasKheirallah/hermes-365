@@ -537,7 +537,9 @@ export async function mockApi(page: Page): Promise<void> {
     }
     if (path === "/api/v1/runs/active") {
       return fulfill({
-        runs: [{ runId: "run-1", profileSlug: "chief-of-staff", projectId: null, status: "running", startedAt: nowIso }],
+        runs: [
+          { runId: "run-1", profileSlug: "chief-of-staff", projectId: null, status: "running", startedAt: nowIso },
+        ],
       });
     }
     if (path === "/api/v1/audit") {

@@ -31,7 +31,11 @@ export function pruneBackups(backupsDir: string, keep: number): void {
     // older than a day; fresher ones may belong to an in-flight backup.
     const now = Date.now();
     for (const f of entries) {
-      if (f.startsWith(".hermes365-") && f.includes(".db.tmp-") && now - mtimeMs(resolve(backupsDir, f)) > 24 * 60 * 60 * 1000) {
+      if (
+        f.startsWith(".hermes365-") &&
+        f.includes(".db.tmp-") &&
+        now - mtimeMs(resolve(backupsDir, f)) > 24 * 60 * 60 * 1000
+      ) {
         rmSync(resolve(backupsDir, f), { force: true });
       }
     }

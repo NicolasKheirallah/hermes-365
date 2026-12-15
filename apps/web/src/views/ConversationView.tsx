@@ -106,6 +106,7 @@ const useStyles = makeStyles({
   },
   target44: {
     minHeight: "44px",
+    ":disabled": { color: tokens.colorNeutralForeground3 },
   },
   tabular: {
     fontVariantNumeric: "tabular-nums",
@@ -269,7 +270,7 @@ const useStyles = makeStyles({
     width: "100%",
     boxSizing: "border-box",
     ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
       color: tokens.colorNeutralForeground1,
     },
     ":focus-visible": {
@@ -571,7 +572,7 @@ const useStyles = makeStyles({
     },
   },
   skillOptionActive: {
-    backgroundColor: tokens.colorNeutralBackground1Hover,
+    boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
   },
   clarifyBar: {
     maxWidth: "820px",

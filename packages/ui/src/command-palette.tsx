@@ -70,7 +70,7 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground1,
     fontFamily: tokens.fontFamilyBase,
     ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
     },
     ":focus-visible": {
       outlineStyle: "solid",
@@ -333,7 +333,7 @@ export function CommandPalette({
         onOpenChange(data.open);
       }}
     >
-      <DialogSurface className={styles.surface} onKeyDown={handleKeyDown}>
+      <DialogSurface className={styles.surface} aria-label="Command palette" onKeyDown={handleKeyDown}>
         <DialogBody className={styles.body}>
           {/* Own wrapper div: Fluent Dialog slot cloning drops custom
               classes on Surface/Body (measured round 12), plain divs keep them. */}

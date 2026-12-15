@@ -174,9 +174,7 @@ test.describe("Hermes 365 SPA (mocked API fixtures)", () => {
     await page.getByRole("button", { name: /Back/ }).click();
     await expect(page.getByText("Quarterly plan.docx")).toBeVisible();
     await page.getByRole("button", { name: "Read document Quarterly plan.docx" }).click();
-    await expect(
-      page.getByRole("region", { name: "Document content for Quarterly plan.docx" }),
-    ).toBeVisible();
+    await expect(page.getByRole("region", { name: "Document content for Quarterly plan.docx" })).toBeVisible();
     await expect(page.getByText("Untrusted fixture body text for read-back.")).toBeVisible();
   });
 });

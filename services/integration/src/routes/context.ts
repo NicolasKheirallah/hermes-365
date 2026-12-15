@@ -126,11 +126,7 @@ export function withTtlCache<T>(produce: () => T, ttlMs: number): () => T {
 }
 
 /** Keyed variant of withTtlCache (bounded, FIFO-evicting; producer throws stay uncached). */
-export function withKeyedTtlCache<K, T>(
-  produce: (key: K) => T,
-  ttlMs: number,
-  maxEntries = 64,
-): (key: K) => T {
+export function withKeyedTtlCache<K, T>(produce: (key: K) => T, ttlMs: number, maxEntries = 64): (key: K) => T {
   const cache = new Map<K, { at: number; value: T }>();
   return (key: K) => {
     const now = Date.now();
@@ -271,9 +267,7 @@ export function createApiContext(deps: IntegrationAppDeps): ApiContext {
           // Graph remains the enforcer of record; this stops a token minted
           // for one surface (e.g. Mail.ReadWrite) being replayed at another
           // (e.g. SharePoint publish) from this service.
-          const granted = new Set(
-            typeof payload.scp === "string" ? payload.scp.split(/\s+/).filter(Boolean) : [],
-          );
+          const granted = new Set(typeof payload.scp === "string" ? payload.scp.split(/\s+/).filter(Boolean) : []);
           if (!requiredScopes.every((s) => granted.has(s))) bindingFailure = "scope";
         }
       }

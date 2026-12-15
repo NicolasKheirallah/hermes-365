@@ -977,6 +977,9 @@ export function ConversationView({
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         if (el) el.scrollTop = prevTop + (el.scrollHeight - prevHeight);
+        // Final expand unmounts the button; move focus to the transcript
+        // region instead of dropping it to <body>.
+        if (hiddenTurnCount <= 50) el?.focus({ preventScroll: true });
       });
     });
   };

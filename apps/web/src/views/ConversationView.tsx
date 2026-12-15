@@ -691,6 +691,28 @@ export function ConversationView({
   }, [agent.slug]);
   const [sessions, setSessions] = useState<Array<{ id: string; title: string; updatedAt?: string }>>([]);
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  // Profile token rollup from the durable ledger (owner endpoint; hidden on
+  // any failure — supplementary context, never blocks the pane).
+  const [profileTokenRollup, setProfileTokenRollup] = useState<{ total: number; runs: number; capped: boolean } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!sessionsOpen) return;
+    let cancelled = false;
+    api
+      .getTokenUsageLedger({ profileSlug: agent.slug, limit: 500 })
+      .then((res) => {
+        if (cancelled) return;
+        const total = res.runs.reduce((sum, r) => sum + r.totalTokens, 0);
+        setProfileTokenRollup({ total, runs: res.runs.length, capped: res.runs.length >= 500 });
+      })
+      .catch(() => {
+        if (!cancelled) setProfileTokenRollup(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionsOpen, api, agent.slug]);
   const [confirmingDeleteSessionId, setConfirmingDeleteSessionId] = useState<string | null>(null);
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editSessionTitle, setEditSessionTitle] = useState("");
@@ -1158,6 +1180,12 @@ export function ConversationView({
               </Text>
               {sessions.length > 0 && (
                 <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{sessions.length} saved</Caption1>
+              )}
+              {profileTokenRollup && (
+                <Caption1 className={`${styles.subtle} ${styles.tabular}`}>
+                  {profileTokenRollup.total.toLocaleString()} tokens · {profileTokenRollup.runs} run(s)
+                  {profileTokenRollup.capped ? " (latest 500 runs)" : ""} · ledger
+                </Caption1>
               )}
             </div>
             <div style={{ display: "flex", gap: "4px", alignItems: "center" }}>

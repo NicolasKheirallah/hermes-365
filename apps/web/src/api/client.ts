@@ -666,6 +666,29 @@ export class Hermes365ApiClient {
     return this.request(`/api/v1/jobs${q}`);
   }
 
+  /** Filtered per-run token-usage ledger rows (owner; newest first). */
+  async getTokenUsageLedger(params: { profileSlug?: string; projectId?: string; limit?: number }): Promise<{
+    runs: Array<{
+      runId: string;
+      profileSlug: string;
+      projectId: string | null;
+      inputTokens: number;
+      outputTokens: number;
+      totalTokens: number;
+      cacheReadTokens: number;
+      cacheWriteTokens: number;
+      reasoningTokens: number;
+      recordedAt: string;
+    }>;
+    count: number;
+  }> {
+    const qs = new URLSearchParams();
+    if (params.profileSlug) qs.set("profileSlug", params.profileSlug);
+    if (params.projectId) qs.set("projectId", params.projectId);
+    if (params.limit) qs.set("limit", String(params.limit));
+    return this.request(`/api/v1/system/token-usage?${qs.toString()}`);
+  }
+
   /** Cron scheduler status (CLI stdout passthrough). */
   async cronStatus(): Promise<{ stdout: string }> {
     return this.request("/api/v1/cron/status");

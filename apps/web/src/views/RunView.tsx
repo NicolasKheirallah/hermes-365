@@ -140,10 +140,16 @@ export function RunView({ api, runId, profileSlug, defaultProfileSlug }: RunView
   const usageInputTokens = usage && typeof usage.inputTokens === "number" ? usage.inputTokens : null;
   const usageOutputTokens = usage && typeof usage.outputTokens === "number" ? usage.outputTokens : null;
   const usageTotalTokens = usage && typeof usage.totalTokens === "number" ? usage.totalTokens : null;
+  const usageCacheReadTokens = usage && typeof usage.cacheReadTokens === "number" ? usage.cacheReadTokens : null;
+  const usageCacheWriteTokens = usage && typeof usage.cacheWriteTokens === "number" ? usage.cacheWriteTokens : null;
+  const usageReasoningTokens = usage && typeof usage.reasoningTokens === "number" ? usage.reasoningTokens : null;
   const usageParts = [
     ...(usageInputTokens !== null ? [{ value: usageInputTokens, label: "input" }] : []),
     ...(usageOutputTokens !== null ? [{ value: usageOutputTokens, label: "output" }] : []),
     ...(usageTotalTokens !== null ? [{ value: usageTotalTokens, label: "total" }] : []),
+    ...(usageCacheReadTokens !== null ? [{ value: usageCacheReadTokens, label: "cache-read" }] : []),
+    ...(usageCacheWriteTokens !== null ? [{ value: usageCacheWriteTokens, label: "cache-write" }] : []),
+    ...(usageReasoningTokens !== null ? [{ value: usageReasoningTokens, label: "reasoning" }] : []),
   ];
 
   return (

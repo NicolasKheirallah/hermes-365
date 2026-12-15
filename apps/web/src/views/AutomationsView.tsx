@@ -427,7 +427,18 @@ export function AutomationsView({ api }: AutomationsViewProps) {
                   <div className={`${styles.row} ${styles.mountIn} ${mountStagger[rowIndex % 4]}`}>
                     <div>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                        <Text weight="semibold" size={300}>
+                        <Text
+                          weight="semibold"
+                          size={300}
+                          title={name}
+                          style={{
+                            display: "-webkit-box",
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: "vertical",
+                            overflow: "hidden",
+                            overflowWrap: "anywhere",
+                          }}
+                        >
                           {name}
                         </Text>
                         <Badge appearance="tint" color={paused ? "warning" : "success"} size="small">

@@ -269,6 +269,11 @@ export function NotificationsView({ events, api, loading = false }: Notification
           <Caption1 role="status" className={`${styles.subtle} ${styles.nums}`}>
             {filtered.length} of {events.length} events shown
           </Caption1>
+          {(trimmedQuery || activeOutcome !== "all") && (
+            <Button appearance="subtle" size="small" className={styles.actionBtn} onClick={clearFilters}>
+              Clear filters
+            </Button>
+          )}
           {filtered.length === 0 ? (
             <EmptyState
               icon={<AlertRegular />}

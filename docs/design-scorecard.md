@@ -308,3 +308,15 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   longer masks 404s as empty in e2e either). Committed and pushed.
   Mean ≈8.8. Goal remains ACTIVE: AT walkthrough, live Teams host,
   real-network perf frontier unchanged.
+- Round 37 (2026-12-15): fresh re-score 8.83 (converged; Board-tools
+  collapsed all widths, swarm merged, Knowledge tabs 2-per-row verified in
+  stills). Dense-list verification: 120 audit events (50-row cap + Show-all
+  expands in 66ms, filters exact, axe clean) and 30 jobs render clean;
+  ~10s first-card latency measured is the headless MSAL boot gate (same
+  harness pattern as R25 SP test), not list rendering (10ms) — flagged
+  needs-live-check for cache-miss Teams users. Fixes: job names line-clamp
+  (2) + title + anywhere-wrap (were full-wrap bloating rows +45-50%);
+  Notifications Clear filters now available whenever filters are active
+  (was zero-result only). Committed and pushed. Mean ≈8.8 (211.8 reviewer).
+  Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
+  perf + Segoe/comfortable/quiet mandates unchanged frontier.

@@ -379,3 +379,11 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   No code changes this round; parallel session's traffic-soak probe left
   untracked for them. Mean ≈8.8 (R42 reviewer 8.80). Goal remains ACTIVE:
   AT walkthrough, live Teams host, real-network perf frontier unchanged.
+- Round 44 (2026-12-15): fresh re-score 8.81 (converged, Δ0 max 0.1).
+  Agents ≤560px tabs now scrollable with fade cue (full labels reachable;
+  equal-flex ellipsis and orphan wrap both superseded — screenshot-verified).
+  Kanban columns fade narrowed 48px -> 24px so the peeking Running header
+  stays solid while body copy still cues scroll (screenshot-verified).
+  Full regression gate at HEAD green: build, vitest 269/269, e2e 32/32,
+  swift. Committed and pushed. Mean ≈8.8. Goal remains ACTIVE: AT
+  walkthrough, live Teams host, real-network perf frontier unchanged.

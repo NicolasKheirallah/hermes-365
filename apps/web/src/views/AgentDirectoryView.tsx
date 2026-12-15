@@ -44,12 +44,12 @@ const useStyles = makeStyles({
     // mid-word behind a scroll fade (measured at 375px).
     "& [role='tab']": { minHeight: "41px" },
     "@media (max-width: 560px)": {
-      overflowX: "visible",
-      maskImage: "none",
-      WebkitMaskImage: "none",
-      "& [role='tablist']": { flexWrap: "wrap" },
-      "& [role='tab']": { flex: "1 1 0", minWidth: 0 },
-      "& [role='tab'] > span": { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+      // Scrollable tabs with fade cue: full labels stay reachable without
+      // equal-flex ellipsis or orphan wraps (measured R40/R44).
+      overflowX: "auto",
+      maskImage: "linear-gradient(to right, black calc(100% - 32px), transparent)",
+      WebkitMaskImage: "linear-gradient(to right, black calc(100% - 32px), transparent)",
+      "& [role='tab']": { flex: "0 0 auto" },
     },
   },
   search: {

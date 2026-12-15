@@ -299,9 +299,7 @@ export function KanbanView({
   const [diagnostics, setDiagnostics] = useState<unknown>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [boardBusy, setBoardBusy] = useState(false);
-  const [boardToolsOpen, setBoardToolsOpen] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 1600 : true,
-  );
+  const [boardToolsOpen, setBoardToolsOpen] = useState(false);
   const [dispatchOpen, setDispatchOpen] = useState(false);
   const [dispatchDryRun, setDispatchDryRun] = useState(true);
   const [dispatchOutput, setDispatchOutput] = useState<string | null>(null);
@@ -1633,12 +1631,12 @@ export function KanbanView({
                 const cappedTasks = columnExpanded ? colTasks : colTasks.slice(0, COLUMN_CAP);
                 return (
                   <div key={st} className={styles.col}>
-                    <h3 className={styles.colHeader}>
+                    <h2 className={styles.colHeader}>
                       <Text weight="semibold" size={200}>
                         {columnLabels[st] ?? st}
                       </Text>
                       <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{colTasks.length}</Caption1>
-                    </h3>
+                    </h2>
                     {colTasks.length === 0 ? (
                       <div className={styles.colEmpty}>
                         <Caption1 className={styles.subtle}>{columnEmptyCopy[st] ?? "Nothing here yet."}</Caption1>
@@ -1647,6 +1645,7 @@ export function KanbanView({
                       <>
                         {cappedTasks.map((t) => {
                           const collapsed = cardCollapseOverrides[t.id] ?? t.title.length > 60;
+                          const ariaTitle = t.title.length > 60 ? `${t.title.slice(0, 60)}…` : t.title;
                           return (
                             <div key={t.id} className={styles.taskRow}>
                               <div style={{ display: "flex", gap: "2px", alignItems: "flex-start" }}>
@@ -1656,13 +1655,13 @@ export function KanbanView({
                                   className={styles.taskActionButton}
                                   icon={collapsed ? <ChevronRightRegular /> : <ChevronDownRegular />}
                                   aria-expanded={!collapsed}
-                                  aria-label={collapsed ? `Expand task ${t.title}` : `Collapse task ${t.title}`}
+                                  aria-label={collapsed ? `Expand task ${ariaTitle}` : `Collapse task ${ariaTitle}`}
                                   onClick={() => {
                                     setCardCollapseOverrides((prev) => ({ ...prev, [t.id]: !collapsed }));
                                   }}
                                 />
                                 <Checkbox
-                                  aria-label={`Select task ${t.title} for batch actions`}
+                                  aria-label={`Select task ${ariaTitle} for batch actions`}
                                   checked={selectedTaskIds.includes(t.id)}
                                   style={{ minWidth: "44px", minHeight: "44px" }}
                                   onChange={(_ev, d) => {

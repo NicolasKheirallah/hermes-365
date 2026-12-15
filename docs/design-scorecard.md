@@ -294,3 +294,17 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   Committed and pushed. Mean ≈8.8 (eight reviewers band 8.74-8.86).
   Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
   perf + Segoe/comfortable mandates unchanged frontier.
+- Round 36 (2026-12-15): dense-board verification (85 tasks, axe clean,
+  cap/toggle + nested scrolls verified, render 183ms mocked) → board-tools
+  default-collapsed at all widths (ultrawide fold burial), SR aria-labels
+  truncated at 60ch, column headers h3→h2. Discussion/Deliverables tabs
+  verified (axe 0, overflow 0 both widths): dead preselect fixed (effect on
+  agents load, touched-guarded), Deliverables now surfaces worktreeMsg load
+  errors instead of masking as empty, tab fade mask removed (washed out
+  Settings even when fitting), tab counts hidden ≤560px (Knowledge tabs now
+  2-per-row at 375, screenshot-verified; Projects sub-tabs same pattern),
+  discussion stream errors parse server .error like request(). Fixtures
+  gained worktrees/diff/discussions+SSE/boards handlers (Deliverables no
+  longer masks 404s as empty in e2e either). Committed and pushed.
+  Mean ≈8.8. Goal remains ACTIVE: AT walkthrough, live Teams host,
+  real-network perf frontier unchanged.

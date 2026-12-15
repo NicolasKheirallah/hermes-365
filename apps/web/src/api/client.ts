@@ -577,7 +577,14 @@ export class Hermes365ApiClient {
     });
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => "");
-      throw new ApiError(res.status, `HTTP ${res.status}: ${text || res.statusText}`);
+      let message = text || res.statusText;
+      try {
+        const parsed = JSON.parse(text) as { error?: unknown };
+        if (typeof parsed.error === "string") message = parsed.error;
+      } catch {
+        // Non-JSON error body: keep the raw text.
+      }
+      throw new ApiError(res.status, message);
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();

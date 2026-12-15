@@ -159,15 +159,12 @@ const useStyles = makeStyles({
     overflowX: "auto",
     maxWidth: "100%",
     minWidth: 0,
-    maskImage: "linear-gradient(to right, black calc(100% - 48px), transparent)",
-    WebkitMaskImage: "linear-gradient(to right, black calc(100% - 48px), transparent)",
     // Narrow panes: wrap tabs to two rows instead of clipping the last tab
     // mid-word behind the fade (measured at 375px).
     "@media (max-width: 560px)": {
       overflowX: "visible",
-      maskImage: "none",
-      WebkitMaskImage: "none",
       "& [role='tablist']": { flexWrap: "wrap" },
+      "& [data-tab-count]": { display: "none" },
     },
     // 36px target floor for small TabList tabs (measured 32px in a11y audit)
     "& [role='tab']": { minHeight: "36px" },
@@ -373,6 +370,14 @@ export function ProjectsView({
   const [discussionError, setDiscussionError] = useState<string | null>(null);
   const [topic, setTopic] = useState("");
   const [selectedAgents, setSelectedAgents] = useState<string[]>(agents.slice(0, 2).map((a) => a.slug));
+  const [discussionTouched, setDiscussionTouched] = useState(false);
+  // Agents load async: preselect the first two once they arrive (only
+  // until the user makes their own selection).
+  useEffect(() => {
+    if (!discussionTouched && agents.length > 0) {
+      setSelectedAgents(agents.slice(0, 2).map((a) => a.slug));
+    }
+  }, [agents, discussionTouched]);
   const [discussing, setDiscussing] = useState(false);
   const discussionAbortRef = useRef<AbortController | null>(null);
   useEffect(() => () => discussionAbortRef.current?.abort(), []);
@@ -586,6 +591,7 @@ export function ProjectsView({
   };
 
   const toggleParticipant = (slug: string) => {
+    setDiscussionTouched(true);
     setSelectedAgents((prev) => (prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev, slug].slice(0, 6)));
   };
 
@@ -822,13 +828,13 @@ export function ProjectsView({
                 aria-label="Project sections"
               >
                 <Tab value="discussion" icon={<PeopleTeamRegular />}>
-                  Discussions ({savedDiscussions.length})
+                  Discussions <span data-tab-count>({savedDiscussions.length})</span>
                 </Tab>
                 <Tab value="worktrees" icon={<BranchRegular />}>
-                  Worktrees ({worktrees.length})
+                  Worktrees <span data-tab-count>({worktrees.length})</span>
                 </Tab>
                 <Tab value="deliverables" icon={<DocumentRegular />}>
-                  Deliverables ({worktrees.length})
+                  Deliverables <span data-tab-count>({worktrees.length})</span>
                 </Tab>
                 <Tab value="settings" icon={<SettingsRegular />}>
                   Settings
@@ -1115,6 +1121,11 @@ export function ProjectsView({
                 What each worktree changes, at a glance. Open a diff to review the exact edits before anything is pushed
                 or merged.
               </Caption1>
+              {worktreeMsg && (
+                <div className={styles.noticeBanner} role="status">
+                  <Text size={300}>{worktreeMsg}</Text>
+                </div>
+              )}
               {worktrees.length === 0 ? (
                 <EmptyState
                   eyebrow="Nothing here yet"

@@ -47,6 +47,7 @@ const useStyles = makeStyles({
       overflowX: "visible",
       "& [role='tablist']": { flexWrap: "wrap", gap: "2px" },
       "& [role='tab']": { flex: "0 0 auto", minWidth: 0, fontSize: "11px", padding: "0 4px" },
+      "& [data-tab-count]": { display: "none" },
       "& [role='tab'] svg": { display: "none" },
     },
   },
@@ -624,13 +625,13 @@ export function KnowledgeView({
           aria-label="Knowledge tabs"
         >
           <Tab value="decisions" icon={<BookOpenRegular />}>
-            Decision Log ({decisions.length})
+            Decision Log <span data-tab-count>({decisions.length})</span>
           </Tab>
           <Tab value="sharepoint" icon={<DocumentRegular />}>
-            SharePoint ({spFiles.length})
+            SharePoint <span data-tab-count>({spFiles.length})</span>
           </Tab>
           <Tab value="outlook" icon={<CalendarRegular />}>
-            Calendar & Outlook ({calendarEvents.length})
+            Calendar & Outlook <span data-tab-count>({calendarEvents.length})</span>
           </Tab>
         </TabList>
       </div>

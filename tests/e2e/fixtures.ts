@@ -544,6 +544,47 @@ export async function mockApi(page: Page): Promise<void> {
         ],
       });
     }
+    if (/^\/api\/v1\/projects\/[^/]+\/worktrees$/.test(path)) {
+      return fulfill({
+        worktrees: [{ path: "/tmp/hermes365-fixture-worktree", branch: "h365/fixture-deliverables" }],
+      });
+    }
+    if (/^\/api\/v1\/projects\/[^/]+\/worktrees\/diff/.test(path)) {
+      return fulfill({
+        tree: "/tmp/hermes365-fixture-worktree",
+        status: " M src/file.ts",
+        stat: "src/file.ts | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)",
+        diff: "diff --git a/src/file.ts b/src/file.ts\n--- a/src/file.ts\n+++ b/src/file.ts\n@@ -1 +1 @@\n-old\n+new\n",
+        truncated: false,
+      });
+    }
+    if (/^\/api\/v1\/projects\/[^/]+\/discussions$/.test(path) && route.request().method() === "GET") {
+      return fulfill({ discussions: [] });
+    }
+    if (/^\/api\/v1\/projects\/[^/]+\/discussions$/.test(path) && route.request().method() === "POST") {
+      const turn = {
+        round: 1,
+        profileSlug: "chief-of-staff",
+        text: "Fixture discussion turn from the chief of staff.",
+        runId: "run-fixture-discussion",
+        timestamp: nowIso,
+      };
+      const result = {
+        discussionId: "disc-fixture-1",
+        topic: "Fixture topic",
+        participants: ["chief-of-staff"],
+        turns: [turn],
+        synthesis: "Executive Synthesis: fixture synthesis text.",
+      };
+      const frames = [
+        `event: turn\ndata: ${JSON.stringify({ turn })}\n\n`,
+        `event: completed\ndata: ${JSON.stringify({ result })}\n\n`,
+      ].join("");
+      return route.fulfill({ status: 200, contentType: "text/event-stream", body: frames });
+    }
+    if (/^\/api\/v1\/projects\/[^/]+\/kanban\/boards$/.test(path)) {
+      return fulfill({ boards: [{ slug: "default", name: "Default board", projectId: null, current: true }] });
+    }
     if (path === "/api/v1/audit") {
       return fulfill({
         events: [

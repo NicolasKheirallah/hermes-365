@@ -213,7 +213,7 @@ const useStyles = makeStyles({
       outlineOffset: "2px",
     },
     ":disabled": {
-      opacity: 0.55,
+      opacity: 0.8,
       cursor: "not-allowed",
       transform: "none",
     },
@@ -663,7 +663,10 @@ export function HomeView({
                 icon={<AppsRegular />}
                 disabled={noAgentsDiscovered}
                 aria-describedby={noAgentsDiscovered ? "home-no-agents-hint" : undefined}
-                style={{ minHeight: "40px" }}
+                style={{
+                  minHeight: "40px",
+                  color: noAgentsDiscovered ? tokens.colorNeutralForeground3 : undefined,
+                }}
                 onClick={() => {
                   setDirective((prev) => (prev.endsWith("/") ? prev : `${prev ? `${prev} ` : ""}/`));
                   setSkillMenuDismissed(false);
@@ -686,7 +689,10 @@ export function HomeView({
                 icon={<SendRegular />}
                 disabled={noAgentsDiscovered}
                 aria-describedby={noAgentsDiscovered ? "home-no-agents-hint" : undefined}
-                style={{ minHeight: "40px" }}
+                style={{
+                  minHeight: "40px",
+                  color: noAgentsDiscovered ? tokens.colorNeutralForeground3 : undefined,
+                }}
                 onClick={submitDirective}
               >
                 Brief

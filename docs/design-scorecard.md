@@ -207,3 +207,17 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   collapsible cards, legible disabled states) and committed/pushed.
   No code changes this round. Mean ≈8.8 (R28 reviewer 8.83). Goal remains
   ACTIVE: AT walkthrough, live Teams host, real-network perf frontier.
+- Round 30 (2026-12-15): milestone re-score 8.80 (six-reviewer band
+  8.74-8.86, no metric disputed ≥0.5). Keyboard-only journey verified
+  (palette -> Approvals -> Approve at Tab stop 18 -> decision announced ->
+  H1 focus; 375 rail labels + Esc restore) with one defect fixed:
+  approve-confirm lost focus to BODY on transition (now autoFocus, mirroring
+  deny branch). Disabled-label legibility unified (Conversation Send via
+  target44 :disabled, Home Brief/Skills inline foreground, starters
+  opacity 0.8 — screenshot-verified readable). Agents ultrawide rows:
+  description track capped 480px ≥1600 with actions margin-left auto
+  (adjacent-packed, screenshot-verified). Committed and pushed.
+  Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
+  perf + Segoe/comfortable mandates unchanged frontier. After 30 rounds
+  the measurable in-repo defect set is exhausted at polish level;
+  remaining gap is evidence/mandate, honestly recorded.

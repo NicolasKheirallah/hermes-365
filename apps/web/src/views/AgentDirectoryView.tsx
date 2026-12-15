@@ -89,6 +89,9 @@ const useStyles = makeStyles({
     "@media (max-width: 1100px)": {
       gridTemplateColumns: "minmax(0, 1.2fr) minmax(0, 1.5fr) auto",
     },
+    "@media (min-width: 1600px)": {
+      gridTemplateColumns: "minmax(220px, 320px) minmax(0, 480px) auto",
+    },
     "@media (max-width: 820px)": {
       gridTemplateColumns: "1fr",
       gap: "8px",
@@ -119,6 +122,7 @@ const useStyles = makeStyles({
     alignItems: "center",
     justifyContent: "flex-end",
     flexWrap: "wrap",
+    "@media (min-width: 1600px)": { marginLeft: "auto" },
     "@media (max-width: 820px)": {
       justifyContent: "flex-start",
     },

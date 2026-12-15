@@ -106,6 +106,7 @@ const useStyles = makeStyles({
   },
   target44: {
     minHeight: "44px",
+    ":disabled": { color: tokens.colorNeutralForeground3 },
   },
   tabular: {
     fontVariantNumeric: "tabular-nums",

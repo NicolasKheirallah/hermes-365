@@ -576,6 +576,15 @@ function refreshTargetsForEvent(type: string): RefreshTarget[] {
   return ["health", "agents", "projects", "approvals", "audit"];
 }
 
+/** Malformed % escapes in a crafted deep link must not throw during render. */
+function safeDecodeURIComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 function WorkspaceShell() {
   const styles = useStyles();
   const [themeMode, setThemeMode] = useState<TeamsThemeMode>("default");
@@ -1121,7 +1130,7 @@ function WorkspaceShell() {
   const approvalLinkId = useMemo(() => {
     if (typeof window === "undefined") return null;
     const match = window.location.pathname.match(/\/approvals\/([^/?#]+)/);
-    return match?.[1] ? decodeURIComponent(match[1]) : null;
+    return match?.[1] ? safeDecodeURIComponent(match[1]) : null;
   }, []);
 
   // Teams card deep links: /app/runs/<id>?profile=<slug>
@@ -1130,7 +1139,7 @@ function WorkspaceShell() {
     const match = window.location.pathname.match(/\/runs\/([^/?#]+)/);
     const params = new URLSearchParams(window.location.search);
     return {
-      runId: match?.[1] ? decodeURIComponent(match[1]) : null,
+      runId: match?.[1] ? safeDecodeURIComponent(match[1]) : null,
       profile: params.get("profile"),
     };
   }, []);

@@ -377,8 +377,8 @@ export function AutomationsView({ api }: AutomationsViewProps) {
           <div>
             <Caption1 className={styles.subtle}>
               The prompt runs autonomously on the schedule you set. Schedule uses cron format — minute, hour,
-              day-of-month, month, day-of-week (for example, “0 9 * * 1-5” runs weekdays at 09:00). Leave a field
-              blank and Create stays disabled.
+              day-of-month, month, day-of-week (for example, “0 9 * * 1-5” runs weekdays at 09:00). Leave a field blank
+              and Create stays disabled.
             </Caption1>
           </div>
         </div>

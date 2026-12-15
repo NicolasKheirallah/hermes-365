@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -27,6 +30,15 @@ jobs:
             echo "Potential hardcoded secret detected!"
             exit 1
           fi
+          if git grep -E '"(BOT_APP_PASSWORD|API_SERVER_KEY)"\s*:\s*"[^"]{20,}"' -- ':!.env.example' ':!tests/'; then
+            echo "Potential hardcoded secret (JSON style) detected!"
+            exit 1
+          fi
+          # Rendered Teams packages are instance-specific and never committed (OPS-3).
+          if git ls-files releases/ | grep -q .; then
+            echo "releases/ must not be tracked: build packages with pnpm package:teams instead."
+            exit 1
+          fi
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm lint
@@ -35,7 +47,9 @@ jobs:
       - name: Setup wizard smoke (syntax, shellcheck, dry-run)
         run: |
           bash -n scripts/setup.sh
-          command -v shellcheck >/dev/null 2>&1 && shellcheck scripts/setup.sh || echo "shellcheck not available; skipped"
+          bash -n infrastructure/tailscale/setup-funnel.sh
+          command -v shellcheck >/dev/null 2>&1 || brew install shellcheck
+          shellcheck scripts/setup.sh infrastructure/tailscale/setup-funnel.sh
           node --check scripts/setup.mjs
           node --check scripts/deploy/lib.mjs
           node scripts/setup.mjs --dry-run >/dev/null
@@ -67,6 +81,10 @@ jobs:
       - run: pnpm audit --audit-level=low
       - name: License allowlist gate
         run: node scripts/check-licenses.mjs
+      - name: Coverage gate
+        run: pnpm exec vitest run --coverage
+      - name: Setup wizard dry-run (Windows)
+        run: pwsh -File scripts/setup.ps1 --dry-run
       - name: Parse PowerShell scripts
         shell: pwsh
         run: |
@@ -75,6 +93,20 @@ jobs:
             [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
             if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error "$($_.Extent.File): $($_.Message)" }; exit 1 }
           }
+
+  unit-ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
 
   docker-smoke:
     runs-on: ubuntu-latest

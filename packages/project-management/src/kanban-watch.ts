@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
-import { assertSafeSlug, type CommandRunner } from "./hermes-cli-bridge.js";
+import type { CommandRunner } from "./hermes-cli-bridge.js";
+import { assertSafeSlug } from "./guards.js";
 import { needsWindowsShell, quoteWindowsShellArgs } from "./shell-spawn.js";
 
 /**

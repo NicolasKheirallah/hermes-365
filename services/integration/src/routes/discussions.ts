@@ -53,7 +53,7 @@ export function registerDiscussionsRoutes(app: Express, ctx: ApiContext): void {
         req.on("close", () => abortController.abort());
         if (stream) {
           res.setHeader("Content-Type", "text/event-stream");
-          res.setHeader("Cache-Control", "no-cache");
+          res.setHeader("Cache-Control", "no-store");
           res.setHeader("Connection", "keep-alive");
           const heartbeat = setInterval(() => {
             try {

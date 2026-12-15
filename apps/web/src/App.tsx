@@ -55,7 +55,7 @@ import {
 import type { AgentProfile, ApprovalRequest, HealthDetailed, ProjectContext } from "@hermes365/contracts";
 import { ErrorBoundary, HermesThemeProvider, StatusPill, type CommandItem, type TeamsThemeMode } from "@hermes365/ui";
 import { ApiError, GRAPH_SCOPES, Hermes365ApiClient, type AuditEventDto } from "./api/client.js";
-import { HermesAuthClient, initializeTeamsHost } from "./auth/teams-auth.js";
+import { HermesAuthClient, detectStandaloneThemeMode, initializeTeamsHost } from "./auth/teams-auth.js";
 const HomeView = lazy(() => import("./views/HomeView.js").then((m) => ({ default: m.HomeView })));
 const AgentDirectoryView = lazy(() =>
   import("./views/AgentDirectoryView.js").then((m) => ({ default: m.AgentDirectoryView })),
@@ -224,6 +224,7 @@ const useStyles = makeStyles({
   rail: {
     width: "248px",
     flexShrink: 0,
+    overflowY: "auto",
     backgroundColor: tokens.colorNeutralBackground3,
     display: "flex",
     flexDirection: "column",
@@ -335,8 +336,8 @@ const useStyles = makeStyles({
     alignItems: "center",
     gap: "12px",
     width: "100%",
-    height: "40px",
-    minHeight: "40px",
+    height: "44px",
+    minHeight: "44px",
     padding: "0 12px",
     borderRadius: tokens.borderRadiusMedium,
     border: "none",
@@ -641,7 +642,10 @@ function safeDecodeURIComponent(raw: string): string {
 
 function WorkspaceShell() {
   const styles = useStyles();
-  const [themeMode, setThemeMode] = useState<TeamsThemeMode>("default");
+  // Seed synchronously from media/persisted preference (audit UI-1) so
+  // standalone dark/HC users never see a light first paint; inside Teams the
+  // host theme overrides via initializeTeamsHost once known.
+  const [themeMode, setThemeMode] = useState<TeamsThemeMode>(() => detectStandaloneThemeMode());
   // Interface density: comfortable is the default (fresh profiles and any
   // unreadable/invalid stored value land there); compact persists across
   // sessions via localStorage.
@@ -661,6 +665,23 @@ function WorkspaceShell() {
     }
   }, [density]);
   const [inTeams, setInTeams] = useState(false);
+  // Persist ONLY manual theme picks (audit UI-1 follow-up): the media-seeded
+  // initial value and Teams-host sync must not overwrite the stored choice
+  // (inTeams starts false even in Teams, so an effect keyed on themeMode
+  // alone would persist the seed on first mount).
+  const themeManuallySetRef = useRef(false);
+  const handleManualThemeChange = useCallback((mode: TeamsThemeMode) => {
+    themeManuallySetRef.current = true;
+    setThemeMode(mode);
+  }, []);
+  useEffect(() => {
+    if (inTeams || !themeManuallySetRef.current) return;
+    try {
+      window.localStorage.setItem("hermes365-theme", themeMode);
+    } catch {
+      // Storage unavailable: theme applies for this session only.
+    }
+  }, [themeMode, inTeams]);
   const [channelId, setChannelId] = useState<string | null>(null);
   const [teamId, setTeamId] = useState<string | null>(null);
   const [activeView, setActiveViewState] = useState<ActiveView>(resolveInitialView);
@@ -727,6 +748,7 @@ function WorkspaceShell() {
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEventDto[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
   const [dataError, setDataError] = useState<{ message: string; status?: number } | null>(null);
   // True once the first workspace batch has settled (success OR failure), so
   // views can distinguish "still loading" from an empty result.
@@ -886,8 +908,11 @@ function WorkspaceShell() {
         if (wanted.includes("audit"))
           jobs.push({
             target: "audit",
-            promise: api.listAuditEvents().then((au) => {
-              if (current("audit")) setAuditEvents(au);
+            promise: api.listAuditEventsPage({ limit: 100 }).then((page) => {
+              if (current("audit")) {
+                setAuditEvents(page.events);
+                setAuditTotal(page.total);
+              }
             }),
           });
         // Per-target settle: one failing target (e.g. audit 403 before the
@@ -1717,6 +1742,7 @@ function WorkspaceShell() {
                     {activeView === "notifications" && (
                       <NotificationsView
                         events={auditEvents}
+                        auditTotal={auditTotal}
                         api={api}
                         loading={!initialLoaded}
                         restricted={health?.principal?.role !== "owner"}
@@ -1738,7 +1764,7 @@ function WorkspaceShell() {
                         inTeams={inTeams}
                         themeMode={themeMode}
                         api={api}
-                        onThemeModeChange={setThemeMode}
+                        onThemeModeChange={handleManualThemeChange}
                         density={density}
                         onDensityChange={setDensity}
                         onRefresh={() => void refreshData()}

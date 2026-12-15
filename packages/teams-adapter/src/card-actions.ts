@@ -89,18 +89,36 @@ export function handlePrReviewAction(
   const { actorOid, tenantId, correlationId } = params;
   const decision = typeof params.value.decision === "string" ? params.value.decision : "acknowledged";
   const targetRef = String(params.value.prUrl ?? params.value.projectSlug ?? params.value.target ?? "card");
+  // Same collaborator gate as h365_clarify (audit SEC-3): a viewer must not be
+  // able to append "allowed" review decisions to the audit trail.
+  if (!deps.hasCollaboratorRole(actorOid)) {
+    deps.store.appendAuditEvent({
+      correlationId,
+      actorOid: actorOid,
+      tenantId: tenantId,
+      action: "h365_pr_review",
+      target: targetRef,
+      outcome: "denied",
+      metadata: { decision: String(decision).slice(0, 64), reason: "insufficient_role" },
+    });
+    return { status: 403, body: { error: "Collaborator role required to record review decisions" } };
+  }
+  const allowedDecisions = new Set(["approved", "changes_requested", "acknowledged", "pending"]);
+  if (!allowedDecisions.has(decision)) {
+    return { status: 400, body: { error: "Invalid review decision" } };
+  }
   deps.store.appendAuditEvent({
     correlationId,
     actorOid: actorOid,
     tenantId: tenantId,
-    action: String(params.value.action),
+    action: "h365_pr_review",
     target: targetRef,
     outcome: "allowed",
     metadata: { decision },
   });
   deps.onEvent?.({
-    type: String(params.value.action),
+    type: "h365_pr_review",
     payload: { target: targetRef, decision, actorOid },
   });
-  return { status: 200, body: { status: "card_action_recorded", action: params.value.action, decision } };
+  return { status: 200, body: { status: "card_action_recorded", action: "h365_pr_review", decision } };
 }

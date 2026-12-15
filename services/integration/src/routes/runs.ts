@@ -114,7 +114,7 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
     };
 
     res.setHeader("Content-Type", "text/event-stream");
-    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Cache-Control", "no-store");
     res.setHeader("Connection", "keep-alive");
 
     const controller = new AbortController();
@@ -122,6 +122,17 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
       controller.abort();
       releaseRunStream();
     });
+    // Bound the stream lifetime (audit REL-1): a wedged gateway holding the
+    // SSE open must not pin one of the 3 per-user slots forever. Mirrors the
+    // /events bus lifetime pattern; expiry ends the stream cleanly and the
+    // client reconnect/resume flows take over.
+    let lifetimeExpired = false;
+    const maxLifetimeMs = deps.config.runStreamMaxLifetimeMs ?? 30 * 60_000;
+    const lifetimeTimer = setTimeout(() => {
+      lifetimeExpired = true;
+      controller.abort();
+    }, maxLifetimeMs);
+    lifetimeTimer.unref?.();
 
     try {
       for await (const evt of deps.hermesClient.streamRunEvents(profile, String(req.params.runId), controller.signal)) {
@@ -179,7 +190,17 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
       }
       res.end();
     } catch (err) {
-      if (!res.headersSent) {
+      if (lifetimeExpired) {
+        // Lifetime bound reached: emit an explicit expiry event (audit
+        // REL-1) so clients can tell the user the run continues upstream
+        // instead of silently freezing on partial output.
+        if (!res.writableEnded) {
+          res.write(
+            `event: stream_expired\ndata: ${JSON.stringify({ type: "stream_expired", runId: req.params.runId, error: "Live stream reached its time limit; the run continues in Hermes — reopen this conversation to see the outcome.", timestamp: new Date().toISOString() })}\n\n`,
+          );
+          res.end();
+        }
+      } else if (!res.headersSent) {
         handleError(err, res, req.correlationId);
       } else {
         res.write(
@@ -188,6 +209,7 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
         res.end();
       }
     } finally {
+      clearTimeout(lifetimeTimer);
       releaseRunStream();
     }
   });
@@ -281,6 +303,54 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
     },
   );
 
+  // Owner requeue for dead-lettered approval forwards (audit REL-3): after a
+  // long gateway outage the outbox exhausts its attempts and dead-letters;
+  // this resets the budget and attempts one immediate forward. Audited.
+  app.post(
+    "/api/v1/approvals/:id/requeue",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const approvalId = String(req.params.id);
+      const existing = deps.store.getApprovalRequest(approvalId);
+      if (!existing) {
+        res.status(404).json({ error: "Approval not found" });
+        return;
+      }
+      if (existing.forwardingStatus !== "dead") {
+        res.status(409).json({
+          error: `Approval forwarding is not dead-lettered (status: ${existing.forwardingStatus})`,
+          forwardingStatus: existing.forwardingStatus,
+        });
+        return;
+      }
+      const requeued = deps.store.requeueDeadLetteredApproval(approvalId);
+      if (!requeued) {
+        res.status(409).json({ error: "Approval forwarding state changed; requeue aborted" });
+        return;
+      }
+      const decision = requeued.status === "approved" ? "approved" : "denied";
+      const forwarded = await forwardApprovalDecision(requeued, decision, requeued.decisionReason ?? undefined);
+      deps.store.appendAuditEvent({
+        correlationId: req.correlationId ?? randomUUID(),
+        actorOid: oidOf(req),
+        tenantId: tenantOf(req),
+        projectId: requeued.projectId,
+        action: "approval.forward_requeue",
+        target: requeued.resourceTarget,
+        approvalId: requeued.id,
+        outcome: forwarded ? "allowed" : "error",
+        metadata: { forwarded, attemptsBefore: existing.forwardAttempts },
+      });
+      if (forwarded) await updateApprovalCard(requeued);
+      res.json({
+        ok: true,
+        forwarded,
+        approval: deps.store.getApprovalRequest(requeued.id) ?? requeued,
+      });
+    },
+  );
+
   // Real-time cross-surface event stream for open Teams Tabs / Web SPA
   app.get("/api/v1/events", requireEntraAuth, (req: AuthenticatedRequest, res: Response) => {
     const oid = oidOf(req);
@@ -292,7 +362,7 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
     existing.add(res);
     sseByOid.set(oid, existing);
     res.setHeader("Content-Type", "text/event-stream");
-    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Cache-Control", "no-store");
     res.setHeader("Connection", "keep-alive");
     res.write(`event: connected\ndata: ${JSON.stringify({ timestamp: new Date().toISOString() })}\n\n`);
     sseClients.add(res);

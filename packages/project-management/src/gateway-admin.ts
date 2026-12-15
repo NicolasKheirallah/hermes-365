@@ -1,4 +1,5 @@
-import { assertSafeSlug, type CommandRunner } from "./hermes-cli-bridge.js";
+import type { CommandRunner } from "./hermes-cli-bridge.js";
+import { assertSafeSlug } from "./guards.js";
 
 /**
  * Gateway administration cluster extracted from HermesCliBridge: skill

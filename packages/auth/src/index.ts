@@ -276,6 +276,21 @@ const SECRET_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
 ];
 
 /**
+ * Exact-match redaction list (audit SEC-9): the deployment's own secrets
+ * (Hermes API key — a bare 64-char lowercase hex string pattern-redaction
+ * deliberately preserves, bot password) must be scrubbed verbatim wherever
+ * agent output goes. Registered once by the composition root; matched
+ * exactly, so unrelated hex digests are untouched.
+ */
+const exactSecretsForRedaction = new Set<string>();
+
+export function registerExactSecretsForRedaction(secrets: Iterable<string | null | undefined>): void {
+  for (const secret of secrets) {
+    if (secret && secret.length >= 8) exactSecretsForRedaction.add(secret);
+  }
+}
+
+/**
  * Strips internal chain-of-thought tags and redacts common secret/credential patterns
  * before any agent output is delivered to Microsoft Teams.
  */
@@ -283,6 +298,9 @@ export function sanitizeForTeams(text: string): string {
   let clean = text;
   for (const cot of COT_BLOCK_PATTERNS) {
     clean = clean.replace(cot, "");
+  }
+  for (const secret of exactSecretsForRedaction) {
+    if (clean.includes(secret)) clean = clean.split(secret).join("[REDACTED_SECRET]");
   }
   // Unterminated CoT blocks (stream truncated mid-thought) run to end of text.
   clean = clean.replace(/<(?:think|thought|internal_reasoning)(\s[^>]*)?>[\s\S]*$/gi, "");

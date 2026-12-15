@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { AuthenticationError } from "@hermes365/auth";
-import { BotFrameworkJwtVerifier, BotFrameworkProactiveSender } from "@hermes365/teams-adapter";
+import {
+  assertBotServiceUrlClaimMatches,
+  BotFrameworkJwtVerifier,
+  BotFrameworkProactiveSender,
+} from "@hermes365/teams-adapter";
 
 describe("Bot Framework JWT Verifier & Proactive Sender", () => {
   it("verifies valid RS256 Bot Framework JWTs and rejects wrong audience/issuer", async () => {
@@ -23,7 +27,9 @@ describe("Bot Framework JWT Verifier & Proactive Sender", () => {
       .setExpirationTime("5m")
       .sign(privateKey);
 
-    await expect(verifier.verifyAuthorizationHeader(`Bearer ${valid}`)).resolves.toBeUndefined();
+    await expect(verifier.verifyAuthorizationHeader(`Bearer ${valid}`)).resolves.toEqual({
+      serviceUrlClaim: null,
+    });
 
     const wrongAud = await new SignJWT({})
       .setProtectedHeader({ alg: "RS256", kid: "bf-key-1" })
@@ -34,6 +40,41 @@ describe("Bot Framework JWT Verifier & Proactive Sender", () => {
       .sign(privateKey);
 
     await expect(verifier.verifyAuthorizationHeader(`Bearer ${wrongAud}`)).rejects.toThrow(AuthenticationError);
+
+    // Wrong issuer (title claim, audit TEST-4): correctly signed, wrong iss.
+    const wrongIssuer = await new SignJWT({})
+      .setProtectedHeader({ alg: "RS256", kid: "bf-key-1" })
+      .setIssuer("https://evil.example.com")
+      .setAudience(botAppId)
+      .setIssuedAt()
+      .setExpirationTime("5m")
+      .sign(privateKey);
+
+    await expect(verifier.verifyAuthorizationHeader(`Bearer ${wrongIssuer}`)).rejects.toThrow(AuthenticationError);
+
+    // Expired token (audit TEST-4).
+    const expired = await new SignJWT({})
+      .setProtectedHeader({ alg: "RS256", kid: "bf-key-1" })
+      .setIssuer("https://api.botframework.com")
+      .setAudience(botAppId)
+      .setIssuedAt(new Date(Date.now() - 600_000))
+      .setExpirationTime(new Date(Date.now() - 300_000))
+      .sign(privateKey);
+
+    await expect(verifier.verifyAuthorizationHeader(`Bearer ${expired}`)).rejects.toThrow(AuthenticationError);
+
+    // serviceUrl claim is surfaced for activity binding (audit SEC-8).
+    const withServiceUrl = await new SignJWT({ serviceUrl: "https://smba.trafficmanager.net/emea/" })
+      .setProtectedHeader({ alg: "RS256", kid: "bf-key-1" })
+      .setIssuer("https://api.botframework.com")
+      .setAudience(botAppId)
+      .setIssuedAt()
+      .setExpirationTime("5m")
+      .sign(privateKey);
+
+    await expect(verifier.verifyAuthorizationHeader(`Bearer ${withServiceUrl}`)).resolves.toEqual({
+      serviceUrlClaim: "https://smba.trafficmanager.net/emea/",
+    });
   });
 
   it("acquires Bot OAuth token, caches it, posts Adaptive Card, and blocks untrusted serviceUrl", async () => {
@@ -82,5 +123,16 @@ describe("Bot Framework JWT Verifier & Proactive Sender", () => {
         text: "Should be rejected",
       }),
     ).rejects.toThrow(/untrusted serviceUrl/);
+  });
+
+  it("binds JWT serviceUrl claim to the activity serviceUrl (SEC-8)", () => {
+    const claim = "https://smba.trafficmanager.net/emea/";
+    expect(() => assertBotServiceUrlClaimMatches(claim, "https://smba.trafficmanager.net/emea")).not.toThrow();
+    expect(() => assertBotServiceUrlClaimMatches(claim, "https://smba.trafficmanager.net/amer")).toThrow(
+      AuthenticationError,
+    );
+    expect(() => assertBotServiceUrlClaimMatches(claim, "")).toThrow(AuthenticationError);
+    // Absent claim: accepted (documented residual; live token shapes unverified).
+    expect(() => assertBotServiceUrlClaimMatches(null, "https://smba.trafficmanager.net/emea/")).not.toThrow();
   });
 });

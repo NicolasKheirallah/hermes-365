@@ -41,7 +41,11 @@ export default defineConfig({
         // teams-adapter 69.2/53.7, ui 68.1/48.1, integration 46.3/40.8.
         // (Round-19 floors kept where they were already within 4pts:
         // persistence, contracts.)
-        // apps/web carries no floor (only incidental unit-test imports).
+        // apps/web floor from Round audit re-measure (audit TEST-3): web code
+        // is exercised mainly via Playwright fixtures, so unit coverage is
+        // incidental — the floor ratchets that incidental base instead of
+        // leaving the largest surface unfloored.
+        "apps/web/**": { statements: 18, branches: 17, functions: 9, lines: 20 },
         "packages/auth/**": { statements: 88, branches: 71, functions: 96, lines: 88 },
         "packages/contracts/**": { statements: 95, branches: 95, functions: 95, lines: 95 },
         "packages/hermes-client/**": { statements: 71, branches: 53, functions: 66, lines: 78 },
@@ -50,7 +54,9 @@ export default defineConfig({
         "packages/project-management/**": { statements: 58, branches: 50, functions: 56, lines: 61 },
         "packages/teams-adapter/**": { statements: 63, branches: 49, functions: 69, lines: 65 },
         "packages/ui/**": { statements: 62, branches: 44, functions: 62, lines: 64 },
-        "services/integration/**": { statements: 41, branches: 36, functions: 41, lines: 42 },
+        // Raised at audit re-measure (statements/branches/functions/lines
+        // 51.7/44.7/54.0/52.6 measured; floors ~4pts below).
+        "services/integration/**": { statements: 47, branches: 40, functions: 50, lines: 48 },
       },
     },
     environment: "node",

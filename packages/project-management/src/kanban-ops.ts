@@ -1,10 +1,14 @@
-import {
-  assertNoLeadingDash,
-  assertSafeSlug,
-  type CommandRunner,
-  type HermesKanbanAssignee,
-} from "./hermes-cli-bridge.js";
+import type { CommandRunner, HermesKanbanAssignee } from "./hermes-cli-bridge.js";
+import { assertNoLeadingDash, assertSafeSlug } from "./guards.js";
 import { parseHermesKanbanAssigneesJson } from "./parsers.js";
+
+/** True when a CLI failure is an argparse-style usage rejection (pre-execution). */
+function isCliUsageError(err: unknown): boolean {
+  const e = err as { code?: unknown; stdout?: unknown; stderr?: unknown; message?: unknown };
+  if (e.code === 2) return true;
+  const text = [e.stderr, e.stdout, e.message].filter((v): v is string => typeof v === "string").join("\n");
+  return /unrecognized arguments|invalid choice|unknown (flag|option|argument)|^usage:/im.test(text);
+}
 
 /**
  * Kanban operations cluster extracted from HermesCliBridge: multi-task
@@ -19,6 +23,38 @@ export class KanbanOpsBridge {
     private readonly binPath: string,
     private readonly runner: CommandRunner,
   ) {}
+
+  /**
+   * Runs a `--json` command; on runner failure (older CLI without `--json`
+   * support) falls back to the text variant. A successful run whose stdout
+   * fails to parse returns `{ raw }` WITHOUT re-running — re-running would
+   * execute mutating commands (dispatch, repair) twice on benign output
+   * drift (audit ARCH-3).
+   */
+  private async runJsonWithFallback(
+    jsonArgs: string[],
+    fallbackArgs: string[],
+    opts?: { mutating?: boolean },
+  ): Promise<unknown> {
+    let stdout: string;
+    try {
+      ({ stdout } = await this.runner(this.binPath, jsonArgs));
+    } catch (err) {
+      // Mutating commands (dispatch/repair): a runner failure AFTER side
+      // effects (workers spawned, then non-zero exit) must not re-run the
+      // command in text mode. Only fall back on usage errors (the CLI
+      // rejecting --json itself: exit 2 / argparse diagnostics), which
+      // provably happen before any work is done (reviewer ARCH-3 residual).
+      if (opts?.mutating && !isCliUsageError(err)) throw err;
+      const fallback = await this.runner(this.binPath, fallbackArgs);
+      return { raw: fallback.stdout };
+    }
+    try {
+      return JSON.parse(stdout) as unknown;
+    } catch {
+      return { raw: stdout };
+    }
+  }
 
   /** Completes one or more tasks (CLI `complete` accepts many ids at once). */
   async completeKanbanTasks(
@@ -107,13 +143,7 @@ export class KanbanOpsBridge {
       assertSafeSlug(opts.taskId);
       args.push(`--task=${opts.taskId}`);
     }
-    try {
-      const { stdout } = await this.runner(this.binPath, args);
-      return JSON.parse(stdout) as unknown;
-    } catch {
-      const { stdout } = await this.runner(this.binPath, ["kanban", "--board", boardSlug, "diagnostics"]);
-      return { raw: stdout };
-    }
+    return this.runJsonWithFallback(args, ["kanban", "--board", boardSlug, "diagnostics"]);
   }
 
   /** Attaches a server-local file to a task (path validated by the caller route). */
@@ -136,20 +166,10 @@ export class KanbanOpsBridge {
   async listKanbanAttachments(boardSlug: string, taskId: string): Promise<unknown> {
     assertSafeSlug(boardSlug);
     assertSafeSlug(taskId);
-    try {
-      const { stdout } = await this.runner(this.binPath, [
-        "kanban",
-        "--board",
-        boardSlug,
-        "attachments",
-        "--json",
-        taskId,
-      ]);
-      return JSON.parse(stdout) as unknown;
-    } catch {
-      const { stdout } = await this.runner(this.binPath, ["kanban", "--board", boardSlug, "attachments", taskId]);
-      return { raw: stdout };
-    }
+    return this.runJsonWithFallback(
+      ["kanban", "--board", boardSlug, "attachments", "--json", taskId],
+      ["kanban", "--board", boardSlug, "attachments", taskId],
+    );
   }
 
   async removeKanbanAttachment(boardSlug: string, attachmentId: string): Promise<{ stdout: string }> {
@@ -182,13 +202,10 @@ export class KanbanOpsBridge {
   async getKanbanTaskRuns(boardSlug: string, taskId: string): Promise<unknown> {
     assertSafeSlug(boardSlug);
     assertSafeSlug(taskId);
-    try {
-      const { stdout } = await this.runner(this.binPath, ["kanban", "--board", boardSlug, "runs", "--json", taskId]);
-      return JSON.parse(stdout) as unknown;
-    } catch {
-      const { stdout } = await this.runner(this.binPath, ["kanban", "--board", boardSlug, "runs", taskId]);
-      return { raw: stdout };
-    }
+    return this.runJsonWithFallback(
+      ["kanban", "--board", boardSlug, "runs", "--json", taskId],
+      ["kanban", "--board", boardSlug, "runs", taskId],
+    );
   }
 
   /** The exact context a worker sees for a task (title + body + parents + comments). */
@@ -220,13 +237,11 @@ export class KanbanOpsBridge {
     if (opts?.dryRun) args.push("--dry-run");
     if (opts?.max !== undefined) args.push(`--max=${Math.max(0, Math.trunc(opts.max))}`);
     if (opts?.failureLimit !== undefined) args.push(`--failure-limit=${Math.max(0, Math.trunc(opts.failureLimit))}`);
-    try {
-      const { stdout } = await this.runner(this.binPath, args);
-      return JSON.parse(stdout) as unknown;
-    } catch {
-      const { stdout } = await this.runner(this.binPath, args);
-      return { raw: stdout };
-    }
+    return this.runJsonWithFallback(
+      args,
+      args.filter((a) => a !== "--json"),
+      { mutating: true },
+    );
   }
 
   /** Subscribes a chat source to a task's terminal events (notify modes). */
@@ -285,16 +300,10 @@ export class KanbanOpsBridge {
       assertSafeSlug(taskId);
       args.push(taskId);
     }
-    try {
-      const { stdout } = await this.runner(this.binPath, args);
-      return JSON.parse(stdout) as unknown;
-    } catch {
-      const { stdout } = await this.runner(
-        this.binPath,
-        args.filter((a) => a !== "--json"),
-      );
-      return { raw: stdout };
-    }
+    return this.runJsonWithFallback(
+      args,
+      args.filter((a) => a !== "--json"),
+    );
   }
 
   async unsubscribeKanbanNotify(
@@ -374,13 +383,11 @@ export class KanbanOpsBridge {
   /** Integrity check + narrow index-rebuild repair (fail-closed upstream). */
   async repairKanbanBoard(boardSlug: string): Promise<unknown> {
     assertSafeSlug(boardSlug);
-    try {
-      const { stdout } = await this.runner(this.binPath, ["kanban", "--board", boardSlug, "repair", "--json"]);
-      return JSON.parse(stdout) as unknown;
-    } catch {
-      const { stdout } = await this.runner(this.binPath, ["kanban", "--board", boardSlug, "repair"]);
-      return { raw: stdout };
-    }
+    return this.runJsonWithFallback(
+      ["kanban", "--board", boardSlug, "repair", "--json"],
+      ["kanban", "--board", boardSlug, "repair"],
+      { mutating: true },
+    );
   }
 
   /** Retention sweep for terminal-task events/logs (destructive; owner-gated route). */

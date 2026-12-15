@@ -3,14 +3,19 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { mockApi, seedGraphTokenCache } from "./fixtures.js";
 
-async function expectNoSeriousAxe(page: Page): Promise<void> {
+async function expectNoBlockingAxe(page: Page): Promise<void> {
   // Let the async Teams-host theme settle (light -> dark) before sampling colours.
   await page.waitForLoadState("networkidle").catch(() => undefined);
   await page.waitForTimeout(750);
   // [data-tabster-dummy] elements are Fluent UI's focus-trap sentinels
   // (aria-hidden + tabindex by design); axe flags them as aria-hidden-focus.
   const results = await new AxeBuilder({ page }).exclude("[data-tabster-dummy]").analyze();
-  const blocking = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  // Gate on moderate+ (audit UI-2): moderate violations (landmarks,
+  // aria-valid-attr, target-size-adjacent rules) must not ship silently
+  // behind a "passes axe" claim. Minor notes remain non-blocking.
+  const blocking = results.violations.filter(
+    (v) => v.impact === "serious" || v.impact === "critical" || v.impact === "moderate",
+  );
   expect(blocking.map((v) => `${v.id}: ${v.description}`)).toEqual([]);
 }
 
@@ -21,7 +26,7 @@ test.describe("Hermes 365 SPA (mocked API fixtures)", () => {
     await expect(page.getByRole("heading", { name: "What should your agents work on?" })).toBeVisible();
     await expect(page.getByText("Gateway Online")).toBeVisible();
     await expect(page.getByRole("link", { name: "Skip to main content" })).toBeAttached();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 
   test("agents directory renders fixture agents and passes axe", async ({ page }) => {
@@ -30,7 +35,7 @@ test.describe("Hermes 365 SPA (mocked API fixtures)", () => {
     await page.getByRole("button", { name: "Agents", exact: true }).click();
     await expect(page.getByText("Documentation Writer")).toBeVisible();
     await expect(page.getByText(/Status: running/)).toBeAttached();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 
   test("synthesized briefing fills the Outlook draft from a streamed run", async ({ page }) => {
@@ -124,6 +129,7 @@ test.describe("Hermes 365 SPA (mocked API fixtures)", () => {
     await mockApi(page);
     await page.goto("/app/channel-config");
     await expect(page.getByText("Fixture Project")).toBeVisible();
+    await expectNoBlockingAxe(page);
   });
 
   test("kanban page shows the selected project's board and switches projects", async ({ page }) => {
@@ -145,6 +151,7 @@ test.describe("Hermes 365 SPA (mocked API fixtures)", () => {
     await page.goto("/app/runs/run-1?profile=chief-of-staff");
     await expect(page.getByText("Fixture run output")).toBeVisible();
     await expect(page.getByText("completed", { exact: true })).toBeVisible();
+    await expectNoBlockingAxe(page);
   });
 
   test("command palette fuzzy-searches fixture agents", async ({ page }) => {
@@ -155,6 +162,7 @@ test.describe("Hermes 365 SPA (mocked API fixtures)", () => {
     await expect(combobox).toBeVisible();
     await combobox.fill("cos");
     await expect(page.getByRole("option", { name: /Chief of Staff Personal/ })).toBeVisible();
+    await expectNoBlockingAxe(page);
   });
 
   test("sharepoint tab browses folders and reads documents", async ({ page }) => {
@@ -191,7 +199,7 @@ test.describe("narrow viewport (Teams pane)", () => {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow).toBeLessThanOrEqual(0);
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 });
 
@@ -205,7 +213,7 @@ test.describe("375px pane (Round 48 responsive proof)", () => {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(homeOverflow).toBeLessThanOrEqual(0);
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
     await page.getByRole("button", { name: "Kanban", exact: true }).click();
     // Generous timeout: first board load under full-suite CPU contention can
     // exceed the 5s default (same pattern as the SharePoint test above).
@@ -214,7 +222,7 @@ test.describe("375px pane (Round 48 responsive proof)", () => {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(kanbanOverflow).toBeLessThanOrEqual(0);
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
     // ≤640px the rail is a bottom bar carrying only primary views +
     // Approvals + More; Diagnostics lives behind the palette (the mobile
     // overflow path), so navigate via More → search → Enter.
@@ -226,7 +234,7 @@ test.describe("375px pane (Round 48 responsive proof)", () => {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(diagOverflow).toBeLessThanOrEqual(0);
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 });
 
@@ -240,7 +248,7 @@ test.describe("1920px wide", () => {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow).toBeLessThanOrEqual(0);
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 });
 
@@ -257,7 +265,7 @@ test.describe("200% zoom emulation (Round 50)", () => {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow).toBeLessThanOrEqual(0);
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 });
 
@@ -268,7 +276,7 @@ test.describe("light theme", () => {
     await page.goto("/app/");
     await expect(page.getByRole("heading", { name: "What should your agents work on?" })).toBeVisible();
     await expect(page.getByText("Gateway Online")).toBeVisible();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 });
 
@@ -279,7 +287,16 @@ test.describe("every view passes axe (dark scheme)", () => {
     await page.getByRole("button", { name: "Chief of Staff", exact: true }).click();
     // Stable h1 rendered for every transcript state (visually hidden by design).
     await expect(page.getByRole("heading", { name: "Chief of Staff conversation" })).toBeAttached();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
+  });
+
+  test("agent conversation view passes axe", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Agents", exact: true }).click();
+    await page.getByRole("button", { name: "Chat" }).first().click();
+    await expect(page.getByRole("heading", { name: "Chief of Staff conversation" })).toBeAttached();
+    await expectNoBlockingAxe(page);
   });
 
   test("Projects view passes axe", async ({ page }) => {
@@ -287,7 +304,7 @@ test.describe("every view passes axe (dark scheme)", () => {
     await page.goto("/app/");
     await page.getByRole("button", { name: "Projects", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Projects (2)" })).toBeVisible();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 
   test("Capabilities view passes axe", async ({ page }) => {
@@ -295,7 +312,7 @@ test.describe("every view passes axe (dark scheme)", () => {
     await page.goto("/app/");
     await page.getByRole("button", { name: "Capabilities", exact: true }).click();
     await expect(page.getByRole("tab", { name: /Skills \(1\)/ })).toBeVisible();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 
   test("Knowledge view passes axe", async ({ page }) => {
@@ -303,7 +320,7 @@ test.describe("every view passes axe (dark scheme)", () => {
     await page.goto("/app/");
     await page.getByRole("button", { name: "Knowledge", exact: true }).click();
     await expect(page.getByText("Ship on Fridays")).toBeVisible();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 
   test("Automations view passes axe", async ({ page }) => {
@@ -311,7 +328,7 @@ test.describe("every view passes axe (dark scheme)", () => {
     await page.goto("/app/");
     await page.getByRole("button", { name: "Automations", exact: true }).click();
     await expect(page.getByText("Nightly fixture", { exact: true })).toBeVisible();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 
   test("Notifications view passes axe", async ({ page }) => {
@@ -319,7 +336,7 @@ test.describe("every view passes axe (dark scheme)", () => {
     await page.goto("/app/");
     await page.getByRole("button", { name: "Notifications", exact: true }).click();
     await expect(page.getByText("approval.approved")).toBeVisible();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 
   test("Diagnostics view passes axe", async ({ page }) => {
@@ -327,7 +344,7 @@ test.describe("every view passes axe (dark scheme)", () => {
     await page.goto("/app/");
     await page.getByRole("button", { name: "Diagnostics", exact: true }).click();
     await expect(page.getByText("Database Integrity")).toBeVisible();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 
   test("Kanban view passes axe", async ({ page }) => {
@@ -335,7 +352,7 @@ test.describe("every view passes axe (dark scheme)", () => {
     await page.goto("/app/");
     await page.getByRole("button", { name: "Kanban", exact: true }).click();
     await expect(page.getByText("Fixture task for proj-1")).toBeVisible();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 
   test("Kanban card keyboard model: Ctrl+ArrowRight moves card and restores focus", async ({ page }) => {
@@ -350,7 +367,7 @@ test.describe("every view passes axe (dark scheme)", () => {
     // Focus returns to the moved card's title button after reload.
     await expect(page.locator(":focus")).toHaveAttribute("data-kanban-task-title", "task-proj-1");
     await title.press("ArrowDown");
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 
   test("Approvals view passes axe", async ({ page }) => {
@@ -358,7 +375,7 @@ test.describe("every view passes axe (dark scheme)", () => {
     await page.goto("/app/");
     await page.getByRole("button", { name: "Approvals", exact: true }).click();
     await expect(page.getByText("Push release tag")).toBeVisible();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 });
 
@@ -369,10 +386,10 @@ test.describe("appearance and shell toggles", () => {
     await page.getByRole("button", { name: "Diagnostics", exact: true }).click();
     await expect(page.getByText("Database Integrity")).toBeVisible();
     await page.getByRole("button", { name: "High Contrast", exact: true }).click();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await expect(page.getByRole("heading", { name: "What should your agents work on?" })).toBeVisible();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 
   test("high contrast with command palette open passes axe", async ({ page }) => {
@@ -386,7 +403,7 @@ test.describe("appearance and shell toggles", () => {
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await page.getByRole("button", { name: /Search agents, projects, or views/i }).click();
     await expect(page.getByRole("combobox", { name: /Command palette search/i })).toBeVisible();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 
   test("density compact toggle does not break shell", async ({ page }) => {
@@ -403,6 +420,7 @@ test.describe("appearance and shell toggles", () => {
     }));
     expect(widths.documentScrollWidth).toBeLessThanOrEqual(widths.innerWidth);
     expect(widths.bodyScrollWidth).toBeLessThanOrEqual(widths.innerWidth);
+    await expectNoBlockingAxe(page);
     await page.getByRole("button", { name: "Comfortable", exact: true }).click();
   });
 
@@ -411,7 +429,7 @@ test.describe("appearance and shell toggles", () => {
     await page.goto("/app/");
     await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
     await expect(page.getByText("Open the command palette")).toBeVisible();
-    await expectNoSeriousAxe(page);
+    await expectNoBlockingAxe(page);
   });
 });
 
@@ -513,5 +531,77 @@ test.describe("live region announcements and focus management", () => {
     const densityState = await readDensityState();
     expect(densityState.stored).toBe("compact");
     expect(densityState.styleAttr).toContain("zoom");
+  });
+});
+
+const NAV_VIEWPORT_VIEWS = [
+  "Chief of Staff",
+  "Projects",
+  "Kanban",
+  "Agents",
+  "Capabilities",
+  "Approvals",
+  "Knowledge",
+  "Automations",
+  "Notifications",
+  "Diagnostics",
+] as const;
+
+async function expectNoHorizontalOverflow(page: Page, label: string): Promise<void> {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow, `${label} at this viewport`).toBeLessThanOrEqual(0);
+}
+
+test.describe("responsive viewport matrix (audit UI-3)", () => {
+  test("375px Teams pane: no horizontal document overflow across views", async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 375, height: 800 });
+    await mockApi(page);
+    await page.goto("/app/");
+    await expect(page.getByRole("heading", { name: "What should your agents work on?" })).toBeVisible();
+    await expectNoHorizontalOverflow(page, "Home @375");
+    for (const label of NAV_VIEWPORT_VIEWS) {
+      // Match by anchored prefix (collapsed-rail names carry counts).
+      // At pane width the mobile bottom bar only carries primary views;
+      // the rest navigate via the command palette ("More views" entry).
+      const navButton = page.getByRole("button", { name: new RegExp(`^${label}([ ,]|$)`) }).first();
+      if (await navButton.isVisible().catch(() => false)) {
+        await navButton.click();
+        // Prove navigation actually landed on the requested view before
+        // measuring overflow (aria-current="page" on the active nav item).
+        await expect(navButton).toHaveAttribute("aria-current", "page", { timeout: 5_000 });
+      } else {
+        await page.getByRole("button", { name: /More views/i }).click();
+        const combobox = page.getByRole("combobox", { name: /Command palette search/i });
+        await combobox.fill(label);
+        await page
+          .getByRole("option", { name: new RegExp(label) })
+          .first()
+          .click();
+        await page.waitForTimeout(500);
+      }
+      await page.waitForTimeout(250);
+      await expectNoHorizontalOverflow(page, `${label} @375`);
+    }
+  });
+
+  test("1920px desktop: no horizontal document overflow across views", async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await mockApi(page);
+    await page.goto("/app/");
+    await expect(page.getByRole("heading", { name: "What should your agents work on?" })).toBeVisible();
+    await expectNoHorizontalOverflow(page, "Home @1920");
+    for (const label of NAV_VIEWPORT_VIEWS) {
+      const navButton = page.getByRole("button", { name: new RegExp(`^${label}([ ,]|$)`) }).first();
+      await navButton.click();
+      // Prove navigation actually landed on the requested view before
+      // measuring overflow (aria-current="page" on the active nav item).
+      await expect(navButton).toHaveAttribute("aria-current", "page", { timeout: 5_000 });
+      await page.waitForTimeout(250);
+      await expectNoHorizontalOverflow(page, `${label} @1920`);
+    }
   });
 });

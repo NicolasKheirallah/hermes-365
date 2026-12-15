@@ -507,6 +507,7 @@ export function HomeView({
   const [directive, setDirective] = useState("");
   const [skills, setSkills] = useState<SkillDto[]>([]);
   const [skillsLoaded, setSkillsLoaded] = useState(false);
+  const [skillsError, setSkillsError] = useState<string | null>(null);
   const [skillMenuDismissed, setSkillMenuDismissed] = useState(false);
   const [activeSkillIndex, setActiveSkillIndex] = useState(0);
 
@@ -532,8 +533,12 @@ export function HomeView({
         if (gen !== skillsGenRef.current) return;
         setSkills(loaded);
         setSkillsLoaded(true);
+        setSkillsError(null);
       })
-      .catch(() => undefined);
+      .catch((e) => {
+        if (gen !== skillsGenRef.current) return;
+        setSkillsError(e instanceof Error ? e.message : "Skills failed to load.");
+      });
   }, [api, chief?.slug]);
 
   const skillCount = useMemo(() => new Set(skills.map((s) => s.slug)).size, [skills]);
@@ -654,8 +659,9 @@ export function HomeView({
                       .then((loaded) => {
                         setSkills(loaded);
                         setSkillsLoaded(true);
+                        setSkillsError(null);
                       })
-                      .catch(() => undefined);
+                      .catch((e) => setSkillsError(e instanceof Error ? e.message : "Skills failed to load."));
                   }
                 }}
                 onKeyDown={(e) => {
@@ -712,8 +718,9 @@ export function HomeView({
                       .then((loaded) => {
                         setSkills(loaded);
                         setSkillsLoaded(true);
+                        setSkillsError(null);
                       })
-                      .catch(() => undefined);
+                      .catch((e) => setSkillsError(e instanceof Error ? e.message : "Skills failed to load."));
                   }
                 }}
               >
@@ -753,10 +760,16 @@ export function HomeView({
                   ) : null}
                 </div>
                 {matchingSkills.length === 0 ? (
-                  <Caption1 className={styles.subtle} style={{ padding: "8px" }}>
-                    {skillsLoaded
-                      ? "No matching skills. Try fewer letters, or keep typing your request."
-                      : "Loading skills… press Escape and try again in a moment."}
+                  <Caption1
+                    className={styles.subtle}
+                    style={{ padding: "8px" }}
+                    role={skillsError ? "status" : undefined}
+                  >
+                    {skillsError
+                      ? `Skills couldn't load (${skillsError}). Press Escape — global skills may still work by name.`
+                      : skillsLoaded
+                        ? "No matching skills. Try fewer letters, or keep typing your request."
+                        : "Loading skills… press Escape and try again in a moment."}
                   </Caption1>
                 ) : (
                   matchingSkills.map((skill, idx) => (

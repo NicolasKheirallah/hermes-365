@@ -1,4 +1,14 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync, backup } from "node:sqlite";
@@ -441,6 +451,72 @@ function mapTokenUsageRunRow(r: Record<string, unknown>): TokenUsageRunRow {
   };
 }
 
+/**
+ * Corrupt-row-tolerant JSON parsing for persisted blobs (audit ARCH-10): one
+ * damaged row (manual DB edit, imperfect restore) must degrade that field,
+ * not throw through the whole list query. Rows are self-written, so this is
+ * defence in depth for the staged-restore flow.
+ */
+function safeJsonParseObject(raw: unknown): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(String(raw || "{}")) as unknown;
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function safeJsonParseArray<T>(raw: unknown): T[] {
+  try {
+    const parsed = JSON.parse(String(raw || "[]")) as unknown;
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Parameterised WHERE builder for audit listing/count (fixed clause strings only). */
+function buildAuditWhereClause(filters?: { action?: string; outcome?: string; actorOid?: string; sinceIso?: string }): {
+  clause: string;
+  params: string[];
+} {
+  const clauses: string[] = [];
+  const params: string[] = [];
+  if (filters?.action) {
+    clauses.push("action = ?");
+    params.push(filters.action);
+  }
+  if (filters?.outcome) {
+    clauses.push("outcome = ?");
+    params.push(filters.outcome);
+  }
+  if (filters?.actorOid) {
+    clauses.push("actor_oid = ?");
+    params.push(filters.actorOid);
+  }
+  if (filters?.sinceIso) {
+    clauses.push("created_at >= ?");
+    params.push(filters.sinceIso);
+  }
+  return { clause: clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "", params };
+}
+
+/** Best-effort fsync (see backupTo): never fail an operation over durability on platforms that refuse it. */
+function fsyncBestEffort(path: string): void {
+  try {
+    const fd = openSync(path, "r");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    /* best effort */
+  }
+}
+
 function hashProposalNonce(nonce: string): string {
   return createHash("sha256").update(nonce, "utf8").digest("hex");
 }
@@ -841,6 +917,23 @@ export class Hermes365Store {
     return this.getApprovalRequest(id);
   }
 
+  /**
+   * Requeues a dead-lettered approval for forwarding (audit REL-3): resets
+   * the attempt budget and makes the row immediately due. Only valid from
+   * forwarding_status='dead'; returns null otherwise.
+   */
+  requeueDeadLetteredApproval(id: string): ApprovalRequest | null {
+    const res = this.db
+      .prepare(
+        `UPDATE approval_requests
+         SET forwarding_status = 'pending', forward_attempts = 0, next_forward_at = NULL, forwarded_at = NULL
+         WHERE id = ? AND forwarding_status = 'dead'`,
+      )
+      .run(id);
+    if (Number(res.changes) !== 1) return null;
+    return this.getApprovalRequest(id);
+  }
+
   /** Count of decided approvals whose forwarding dead-lettered (attempts exhausted). */
   countDeadLetteredApprovals(): number {
     const row = this.db.prepare("SELECT COUNT(*) AS c FROM approval_requests WHERE forwarding_status = 'dead'").get() as
@@ -1008,12 +1101,17 @@ export class Hermes365Store {
     };
   }
 
-  listAuditEvents(limit = 100, offset = 0): AuditEventRecord[] {
+  listAuditEvents(
+    limit = 100,
+    offset = 0,
+    filters?: { action?: string; outcome?: string; actorOid?: string; sinceIso?: string },
+  ): AuditEventRecord[] {
     const safeLimit = Math.min(Math.max(Math.floor(limit) || 100, 1), 1000);
     const safeOffset = Math.max(Math.floor(offset) || 0, 0);
+    const { clause, params } = buildAuditWhereClause(filters);
     const rows = this.db
-      .prepare("SELECT * FROM audit_events ORDER BY created_at DESC LIMIT ? OFFSET ?")
-      .all(safeLimit, safeOffset) as Array<Record<string, unknown>>;
+      .prepare(`SELECT * FROM audit_events${clause} ORDER BY created_at DESC LIMIT ? OFFSET ?`)
+      .all(...params, safeLimit, safeOffset) as Array<Record<string, unknown>>;
     return rows.map((row) => ({
       id: String(row.id),
       correlationId: String(row.correlation_id),
@@ -1024,9 +1122,18 @@ export class Hermes365Store {
       target: String(row.target),
       approvalId: row.approval_id ? String(row.approval_id) : null,
       outcome: row.outcome as "allowed" | "denied" | "error",
-      metadata: JSON.parse(String(row.metadata_json || "{}")) as Record<string, unknown>,
+      metadata: safeJsonParseObject(row.metadata_json),
       createdAt: String(row.created_at),
     }));
+  }
+
+  /** Total audit events matching the same filters as listAuditEvents (for honest pagination disclosure). */
+  countAuditEvents(filters?: { action?: string; outcome?: string; actorOid?: string; sinceIso?: string }): number {
+    const { clause, params } = buildAuditWhereClause(filters);
+    const row = this.db.prepare(`SELECT COUNT(*) AS n FROM audit_events${clause}`).get(...params) as
+      | Record<string, unknown>
+      | undefined;
+    return Number(row?.n ?? 0);
   }
 
   recordDecision(input: {
@@ -1765,8 +1872,8 @@ export class Hermes365Store {
       id: String(row.id),
       projectId: String(row.project_id),
       topic: String(row.topic),
-      participants: JSON.parse(String(row.participants_json || "[]")) as string[],
-      turns: JSON.parse(String(row.turns_json || "[]")) as Array<{ profileSlug: string; output: string }>,
+      participants: safeJsonParseArray<string>(row.participants_json),
+      turns: safeJsonParseArray<{ profileSlug: string; output: string }>(row.turns_json),
       synthesis: String(row.synthesis ?? ""),
       createdByOid: String(row.created_by_oid),
       createdAt: String(row.created_at),
@@ -1787,7 +1894,7 @@ export class Hermes365Store {
     return {
       conversationId: String(row.conversation_id),
       serviceUrl: String(row.service_url),
-      conversationRef: JSON.parse(String(row.conversation_ref_json || "{}")) as Record<string, unknown>,
+      conversationRef: safeJsonParseObject(row.conversation_ref_json),
     };
   }
 
@@ -1804,7 +1911,13 @@ export class Hermes365Store {
       } catch {
         /* best effort */
       }
+      // fsync file + parent dir so the rename itself survives OS crash /
+      // power loss, not just process crash (audit REL-5). Best-effort: on
+      // Windows, fsync on read-only file/dir handles commonly throws
+      // (EPERM); rename atomicity still holds there.
+      fsyncBestEffort(tmpPath);
       renameSync(tmpPath, destinationPath);
+      fsyncBestEffort(dirname(destinationPath));
     } catch (err) {
       rmSync(tmpPath, { force: true });
       throw err;

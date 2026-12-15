@@ -267,9 +267,12 @@ export interface AuditEventDto {
   id: string;
   correlationId: string;
   actorOid: string;
+  projectId?: string | null;
   action: string;
   target: string;
+  approvalId?: string | null;
   outcome: "allowed" | "denied" | "error";
+  metadata?: Record<string, unknown>;
   createdAt: string;
 }
 
@@ -312,11 +315,6 @@ export interface SystemMetricsDto {
       }
     >;
   };
-  backupCount: number;
-  scheduledBackupCount: number;
-  preRestoreSnapshotCount: number;
-  deadLetteredApprovals: number;
-  alerts: string[];
   tokenUsageRecent?: Array<{
     runId: string;
     profileSlug: string;
@@ -330,6 +328,11 @@ export interface SystemMetricsDto {
     reasoningTokens: number;
     recordedAt: string;
   }>;
+  backupCount: number;
+  scheduledBackupCount: number;
+  preRestoreSnapshotCount: number;
+  deadLetteredApprovals: number;
+  alerts: string[];
   unhandledRejections?: number;
   telemetry?: {
     provenance: "measured" | "estimated" | "unavailable";
@@ -387,12 +390,24 @@ export class Hermes365ApiClient {
       headers.set("Content-Type", "application/json");
     }
 
-    // Bounded wait: a wedged route must not hang the UI action forever.
-    // (Streaming endpoints — discussions/runs/audit download — use their own
-    // fetches with caller-owned signals and are exempt.)
+    // Bounded wait (audit ARCH-5/REL-4): a wedged route must not hang the UI
+    // action forever. Streaming endpoints — discussions/runs — use their own
+    // fetches with caller-owned signals and are exempt. Caller signal merged.
     const timeoutSignal = AbortSignal.timeout(120_000);
     const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
-    let res = await fetch(`${this.baseUrl}${path}`, { ...init, headers, signal });
+    // Wrap the raw TimeoutError DOMException into the client's ApiError
+    // contract so callers' error handling (status-based) keeps working.
+    const fetchWithTimeout = async (): Promise<Response> => {
+      try {
+        return await fetch(`${this.baseUrl}${path}`, { ...init, headers, signal });
+      } catch (err) {
+        if (err instanceof Error && err.name === "TimeoutError") {
+          throw new ApiError(0, `Request timed out after 120s: ${path}`, "REQUEST_TIMEOUT");
+        }
+        throw err;
+      }
+    };
+    let res = await fetchWithTimeout();
     if (!res.ok && res.status === 401 && !token) {
       // Tokenless first attempt: cold-start silent acquisition can lose its
       // first race (cache warming) and return null, producing a 401 banner
@@ -402,7 +417,7 @@ export class Hermes365ApiClient {
       if (retryToken) {
         void res.body?.cancel().catch(() => undefined);
         headers.set("Authorization", `Bearer ${retryToken}`);
-        res = await fetch(`${this.baseUrl}${path}`, { ...init, headers, signal });
+        res = await fetchWithTimeout();
       }
     }
     if (!res.ok) {
@@ -539,6 +554,27 @@ export class Hermes365ApiClient {
   async listAuditEvents(): Promise<AuditEventDto[]> {
     const data = await this.request<{ events: AuditEventDto[] }>("/api/v1/audit");
     return data.events;
+  }
+
+  /** Paginated, server-filtered audit page with honest total (audit PROD-2). */
+  async listAuditEventsPage(params?: {
+    limit?: number;
+    offset?: number;
+    outcome?: string;
+    action?: string;
+    actorOid?: string;
+    since?: string;
+  }): Promise<{ events: AuditEventDto[]; total: number }> {
+    const qs = new URLSearchParams();
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.offset) qs.set("offset", String(params.offset));
+    if (params?.outcome && params.outcome !== "all") qs.set("outcome", params.outcome);
+    if (params?.action) qs.set("action", params.action);
+    if (params?.actorOid) qs.set("actorOid", params.actorOid);
+    if (params?.since) qs.set("since", params.since);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    const data = await this.request<{ events: AuditEventDto[]; total?: number }>(`/api/v1/audit${suffix}`);
+    return { events: data.events, total: data.total ?? data.events.length };
   }
 
   async listProjects(): Promise<ProjectContext[]> {
@@ -1197,7 +1233,10 @@ export class Hermes365ApiClient {
     const token = await this.getToken();
     const headers = new Headers();
     if (token) headers.set("Authorization", `Bearer ${token}`);
-    const res = await fetch(`${this.baseUrl}/api/v1/audit?format=csv&limit=${limit}`, { headers });
+    const res = await fetch(`${this.baseUrl}/api/v1/audit?format=csv&limit=${limit}`, {
+      headers,
+      signal: AbortSignal.timeout(60_000),
+    });
     if (!res.ok) throw new ApiError(res.status, `Audit export failed with HTTP ${res.status}`);
     return res.blob();
   }

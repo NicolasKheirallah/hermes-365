@@ -225,6 +225,43 @@ describe("KanbanChangeWatcher", () => {
     }
   });
 
+  it("trips the circuit breaker after repeated fast exits and stops respawning (REL-6)", async () => {
+    vi.useFakeTimers();
+    try {
+      let spawns = 0;
+      const exitHolder: { fn: ((error?: Error) => void) | null } = { fn: null };
+      const watcher = new KanbanChangeWatcher({
+        boards: () => ["default"],
+        fetchStats: async () => stats(1, 0),
+        onChange: () => undefined,
+        watchBoard: (_slug, _onActivity, onExit) => {
+          spawns++;
+          exitHolder.fn = onExit;
+          return () => undefined;
+        },
+      });
+      await watcher.pollOnce();
+      expect(spawns).toBe(1);
+      // 9 fast exits respawn with backoff; the 10th trips the breaker.
+      // Advance exactly to each retry fire moment so uptime at exit is ~0
+      // (fast failure), matching a child that dies immediately every time.
+      const backoffs = [2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000, 30_000, 30_000];
+      for (let i = 0; i < 9; i++) {
+        exitHolder.fn?.();
+        await vi.advanceTimersByTimeAsync(backoffs[i] ?? 30_000);
+        expect(spawns).toBe(i + 2);
+        expect(watcher.snapshot().trippedBoards).toEqual([]);
+      }
+      exitHolder.fn?.();
+      expect(watcher.snapshot().trippedBoards).toEqual(["default"]);
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(spawns).toBe(10); // breaker open: no respawn at normal backoff
+      watcher.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not respawn a removed board when its stopped watch exits", async () => {
     vi.useFakeTimers();
     try {
@@ -269,10 +306,20 @@ describe("KanbanChangeWatcher", () => {
       watchBoard: () => () => undefined,
     });
     await watcher.pollOnce();
-    expect(watcher.snapshot()).toEqual({ aliveWatches: 2, failingBoards: [], watchCappedBoards: [] });
+    expect(watcher.snapshot()).toEqual({
+      aliveWatches: 2,
+      trippedBoards: [],
+      failingBoards: [],
+      watchCappedBoards: [],
+    });
     await watcher.pollOnce();
     await watcher.pollOnce();
-    expect(watcher.snapshot()).toEqual({ aliveWatches: 2, failingBoards: ["default"], watchCappedBoards: [] });
+    expect(watcher.snapshot()).toEqual({
+      aliveWatches: 2,
+      trippedBoards: [],
+      failingBoards: ["default"],
+      watchCappedBoards: [],
+    });
     watcher.stop();
     expect(watcher.snapshot().aliveWatches).toBe(0);
   });

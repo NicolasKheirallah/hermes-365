@@ -4,6 +4,7 @@ import { dirname, extname, resolve, sep } from "node:path";
 import { constants as zlibConstants, brotliCompress, brotliCompressSync, gzip, gzipSync } from "node:zlib";
 import { promisify } from "node:util";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
+import { registerExactSecretsForRedaction } from "@hermes365/auth";
 import { buildOpenApiDocument } from "@hermes365/contracts";
 import { TeamsBotHandler, type TeamsActivity } from "@hermes365/teams-adapter";
 import { logEvent } from "./logger.js";
@@ -36,6 +37,9 @@ export function createIntegrationApp(deps: IntegrationAppDeps): {
   /** Live health context (dbIntegrity mutated in place on refresh); consumed by the alert evaluator in index.ts. */
   health: ApiHealthContext;
 } {
+  // Exact-match scrubbing of this deployment's own secrets at every Teams
+  // delivery boundary (audit SEC-9); idempotent across app constructions.
+  registerExactSecretsForRedaction([deps.config.hermesApiServerKey, deps.config.botAppPassword]);
   const ctx = createApiContext(deps);
   const {
     events: { broadcastEvent },
@@ -78,6 +82,12 @@ export function createIntegrationApp(deps: IntegrationAppDeps): {
     // http deployments gain nothing and browsers ignore it there anyway.
     if (deps.config.tunnelProvider !== "none") {
       res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    // Authenticated API responses (incl. owner approval nonces, audit CSV)
+    // must never be heuristically cached by browsers/proxies (audit SEC-5).
+    // Static /app assets keep their own caching headers.
+    if (req.path.startsWith("/api/")) {
+      res.setHeader("Cache-Control", "no-store");
     }
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -163,7 +173,31 @@ export function createIntegrationApp(deps: IntegrationAppDeps): {
     if ((req.method === "GET" || req.method === "HEAD") && (req.path === "/app" || req.path.startsWith("/app/"))) {
       return next();
     }
-    if (rateLimitExceeded(hits, req.ip ?? "unknown", 120)) {
+    // Per-client derivation (audit SEC-6): behind the loopback tunnel every
+    // remote client otherwise shares the 127.0.0.1 bucket, so one flood
+    // 429s everyone. Honour X-Forwarded-For ONLY when the socket peer is
+    // loopback (the local tunnel proxy) and trustProxy is off (when on,
+    // Express req.ip already applies XFF). Take the LAST valid hop: proxies
+    // append the real client after any client-supplied entries, so the
+    // first hop is attacker-spoofable. Hops are shape-validated and length
+    // capped so bucket keys stay bounded. Buckets are split by route class
+    // so a bot-path flood cannot consume the API budget.
+    let clientKey = req.ip ?? "unknown";
+    if (!deps.config.trustProxy) {
+      const remote = req.socket.remoteAddress ?? "";
+      const loopbackPeer = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+      if (loopbackPeer) {
+        const xff = req.headers["x-forwarded-for"];
+        const hops = (Array.isArray(xff) ? xff.join(",") : (xff ?? ""))
+          .split(",")
+          .map((h) => h.trim())
+          .filter((h) => h.length > 0 && h.length <= 45 && /^[0-9a-fA-F:.]+$/.test(h) && /[.:]/.test(h));
+        const lastHop = hops[hops.length - 1];
+        if (lastHop) clientKey = lastHop;
+      }
+    }
+    const bucket = req.path.startsWith("/api/messages") ? "bot" : "api";
+    if (rateLimitExceeded(hits, `${bucket}:${clientKey}`, 120)) {
       res.status(429).json({ error: "Rate limit exceeded" });
       return;
     }

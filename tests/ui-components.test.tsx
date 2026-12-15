@@ -138,10 +138,7 @@ describe("@hermes365/ui components (E2E-adjacent DOM tests)", () => {
     );
     const input = screen.getByRole("combobox", { name: /Command palette search/i });
     const selectedLabel = () =>
-      screen
-        .getAllByRole("option")
-        .find((el) => el.getAttribute("aria-selected") === "true")
-        ?.textContent ?? "";
+      screen.getAllByRole("option").find((el) => el.getAttribute("aria-selected") === "true")?.textContent ?? "";
     fireEvent.keyDown(input, { key: "End" });
     expect(selectedLabel()).toContain("Entry 14");
     fireEvent.keyDown(input, { key: "Home" });

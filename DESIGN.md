@@ -121,9 +121,10 @@ At runtime, every color resolves through **Fluent UI v9 semantic tokens** bound 
   - Compact left navigation rail (`248px` collapsible to `68px` on narrow Teams panes) with Organization scope + pinned Projects.
   - A persistent top utility bar (`52px`) contains a contextual breadcrumb. It holds the global **Command Palette (`⌘K`)** trigger. It also holds an active execution pill, a pending approval badge, and a connection health indicator.
   - An optional right-hand **Inspector Drawer (`min(340px, 88vw)`)** shows tool calls, task details, or approval payloads. Progressive disclosure avoids leaving the active view.
-  - **Density:** Diagnostics → Appearance offers Comfortable (default) / Compact (persisted `zoom: 0.88` on the view wrapper; Compact toggle is hidden in Teams where theme is host-synced).
+  - **Density:** Diagnostics → Appearance offers Comfortable (default) / Compact (persisted `zoom: 0.88` on the view wrapper; Compact toggle is hidden in Teams where theme is host-synced). Compact does not apply inside portal Dialogs (palette, model picker, task drawer), which render outside the zoomed wrapper.
   - **Rail org pulse:** the expanded rail footer shows live running/waiting counts under the version line.
 - **Responsive Adaptation:** Gracefully adapts from wide desktop Teams windows to narrow Teams side-by-side panes and mobile webviews.
+- **Setup wizard exception:** `apps/setup-ui` intentionally uses native platform styling (own CSS variables, dual-theme) instead of Fluent UI — it is a loopback-only provisioning tool, not a Teams surface; its own documented constraints (solid surfaces, visible focus rings, labelled controls) apply instead.
 
 ## Components
 

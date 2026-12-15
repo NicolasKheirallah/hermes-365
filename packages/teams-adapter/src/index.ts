@@ -21,6 +21,7 @@ export {
   type MessageExtensionConversion,
 } from "./message-extensions.js";
 export {
+  assertBotServiceUrlClaimMatches,
   BotFrameworkJwtVerifier,
   BotFrameworkProactiveSender,
   type BotFrameworkJwtVerifierOptions,
@@ -36,3 +37,5 @@ export {
   type BotActivityResponse,
   type SuspendedDeliveryOutcome,
 } from "./bot-handler.js";
+export { handleSlashCommand, type SlashCommandsDeps } from "./slash-commands.js";
+export { handleClarifyAction, handlePrReviewAction, type CardActionsDeps } from "./card-actions.js";

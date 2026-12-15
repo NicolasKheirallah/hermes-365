@@ -10,6 +10,7 @@ import {
   parseHermesKanbanTasksJson,
 } from "./parsers.js";
 import { HermesWorktreeBridge } from "./worktree-ops.js";
+import { assertNoLeadingDash, assertSafeSlug } from "./guards.js";
 import { needsWindowsShell, quoteWindowsShellArgs } from "./shell-spawn.js";
 
 export {
@@ -486,20 +487,8 @@ export class HermesCliBridge {
   getWorktreeDiff!: HermesWorktreeBridge["getWorktreeDiff"];
 }
 
-export function assertSafeSlug(slug: string): void {
-  // First char may not be "-": a leading dash turns the value into an option
-  // for argparse/git instead of the intended positional.
-  if (!/^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/.test(slug)) {
-    throw new Error(`Unsafe Hermes identifier rejected: ${slug}`);
-  }
-}
-
-/** Rejects values a CLI would parse as flags instead of positional text. */
-export function assertNoLeadingDash(value: string, label: string): void {
-  if (value.startsWith("-")) {
-    throw new Error(`Unsafe ${label} rejected: values must not start with "-"`);
-  }
-}
+// Guards live in guards.ts (leaf module); re-exported for public-API compat.
+export { assertNoLeadingDash, assertSafeSlug } from "./guards.js";
 
 export function parseHermesProjectList(stdout: string): HermesProjectSummary[] {
   const results: HermesProjectSummary[] = [];

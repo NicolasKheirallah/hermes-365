@@ -73,6 +73,8 @@ export const HealthDetailedSchema = z.object({
       reasoningTokens: z.coerce.number().int().min(0).optional(),
       runsObserved: z.coerce.number().int().min(0),
       provenance: z.enum(["measured", "estimated", "unavailable"]),
+      /** True when totals history is partial (corrupt persisted blob reset; audit TEST-10). */
+      partial: z.boolean().optional(),
       /** Operator-price-table estimate over priced ledger rows (USD). Null when no priced rows exist. */
       estimatedCostUsd: z.number().min(0).nullable().optional(),
       costProvenance: z.enum(["estimated", "unavailable"]).optional(),
@@ -97,6 +99,20 @@ export const HealthDetailedSchema = z.object({
         )
         .optional(),
       byProject: z
+        .record(
+          z.string(),
+          z.object({
+            inputTokens: z.coerce.number().int().min(0),
+            outputTokens: z.coerce.number().int().min(0),
+            totalTokens: z.coerce.number().int().min(0),
+            cacheReadTokens: z.coerce.number().int().min(0).optional(),
+            cacheWriteTokens: z.coerce.number().int().min(0).optional(),
+            reasoningTokens: z.coerce.number().int().min(0).optional(),
+            runs: z.coerce.number().int().min(0),
+          }),
+        )
+        .optional(),
+      byModel: z
         .record(
           z.string(),
           z.object({

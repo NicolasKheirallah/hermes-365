@@ -13,6 +13,8 @@ import type { TunnelProvider } from "../tunnel.js";
  */
 
 export interface PersistedTokenUsage {
+  /** True when totals history is partial (corrupt blob reset; audit TEST-10). */
+  partial?: boolean;
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
@@ -51,6 +53,7 @@ export function readPersistedTokenUsage(store: {
       reasoning?: number;
       runs?: number;
       updatedAt?: string;
+      partial?: boolean;
       byProfile?: Record<
         string,
         {
@@ -66,6 +69,7 @@ export function readPersistedTokenUsage(store: {
     };
     if ((totals.runs ?? 0) <= 0) return null;
     return {
+      partial: totals.partial === true,
       inputTokens: totals.input ?? 0,
       outputTokens: totals.output ?? 0,
       totalTokens: totals.total ?? 0,
@@ -310,6 +314,45 @@ export function createHealthReport(deps: {
         // aggregates; see getTokenAggregates). Provenance is "estimated"
         // for cost (AGENTS.md honesty rule); counts stay "measured".
         const { byProject, estimatedCost } = getTokenAggregates();
+        // Per-model attribution from the same ledger rows the cost estimate
+        // consumes (audit PROD-3): surfaced so "which model burned tokens?"
+        // is answerable without raw API calls. Null model groups as
+        // "(unknown model)" — never guessed.
+        const byModel = (():
+          | Record<
+              string,
+              {
+                inputTokens: number;
+                outputTokens: number;
+                totalTokens: number;
+                cacheReadTokens: number;
+                cacheWriteTokens: number;
+                reasoningTokens: number;
+                runs: number;
+              }
+            >
+          | undefined => {
+          try {
+            const rows = deps.store.tokenUsageByModel();
+            if (rows.length === 0) return undefined;
+            return Object.fromEntries(
+              rows.map((r) => [
+                r.model ?? "(unknown model)",
+                {
+                  inputTokens: r.inputTokens,
+                  outputTokens: r.outputTokens,
+                  totalTokens: r.totalTokens,
+                  cacheReadTokens: r.cacheReadTokens,
+                  cacheWriteTokens: r.cacheWriteTokens,
+                  reasoningTokens: r.reasoningTokens,
+                  runs: r.runs,
+                },
+              ]),
+            );
+          } catch {
+            return undefined;
+          }
+        })();
         const costFields = {
           estimatedCostUsd: estimatedCost.estimatedCostUsd,
           costProvenance: (estimatedCost.estimatedCostUsd !== null ? "estimated" : "unavailable") as
@@ -319,12 +362,18 @@ export function createHealthReport(deps: {
           unpricedCacheRuns: estimatedCost.unpricedCacheRuns,
         };
         if (totals) {
+          // Partial history (corrupt totals blob reset, audit TEST-10) must
+          // never surface as fully "measured": counts cover only runs since
+          // the reset. Numbers stay in the payload; provenance says so.
           return {
             ...totals,
             ...(byProject ? { byProject } : {}),
+            ...(byModel ? { byModel } : {}),
             ...costFields,
-            provenance: "measured" as const,
-            note: "Measured from Hermes run-completion payloads across web, Teams bot, and discussion streams; persisted in the local database.",
+            provenance: totals.partial ? ("unavailable" as const) : ("measured" as const),
+            note: totals.partial
+              ? "Token totals are partial: the persisted totals blob was corrupt and reset, so counts cover only runs recorded since the reset. Per-run ledger attribution remains complete."
+              : "Measured from Hermes run-completion payloads across web, Teams bot, and discussion streams; persisted in the local database.",
           };
         }
         return {
@@ -333,6 +382,7 @@ export function createHealthReport(deps: {
           totalTokens: 0,
           runsObserved: 0,
           ...(byProject ? { byProject } : {}),
+          ...(byModel ? { byModel } : {}),
           ...costFields,
           provenance: "unavailable" as const,
           observedAt: now,

@@ -205,6 +205,7 @@ export default function App() {
   const consoleCardRef = useRef<HTMLDivElement | null>(null);
   const atBottomRef = useRef(true);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const invokerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -737,7 +738,7 @@ export default function App() {
                     disabled={running}
                   />
                   <div>
-                    <button type="button" className="btn btn-danger" disabled={running} onClick={() => setConfirmUninstall(true)}>
+                    <button type="button" className="btn btn-danger" ref={invokerRef} disabled={running} onClick={() => setConfirmUninstall(true)}>
                       <IconTrash size={16} /> Uninstall Hermes 365
                     </button>
                   </div>

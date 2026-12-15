@@ -1,4 +1,5 @@
-import { assertNoLeadingDash, type CommandRunner } from "./hermes-cli-bridge.js";
+import type { CommandRunner } from "./hermes-cli-bridge.js";
+import { assertNoLeadingDash } from "./guards.js";
 
 /**
  * Git worktree operations extracted from HermesCliBridge (path-boundary

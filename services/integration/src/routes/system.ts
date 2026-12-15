@@ -1,7 +1,17 @@
 import type { Express, NextFunction, Response } from "express";
 import { randomUUID } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, readdirSync, statSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import {
+  copyFileSync,
+  existsSync,
+  fsyncSync,
+  openSync,
+  closeSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import {
   CreateJobBodySchema,
   RestoreBackupBodySchema,
@@ -12,6 +22,20 @@ import { handleError, readPersistedTokenUsage, type ApiContext, type Authenticat
 
 import { pruneBackups } from "../backup-prune.js";
 import { computeSystemAlerts, readBackupStats } from "../system-alerts.js";
+
+/** Best-effort fsync: Windows commonly refuses it on read-only/dir handles. */
+function fsyncBestEffort(path: string): void {
+  try {
+    const fd = openSync(path, "r");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    /* best effort */
+  }
+}
 
 export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
   const {
@@ -262,7 +286,16 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
     const checkedAt = new Date().toISOString();
     const persistedUsage = readPersistedTokenUsage(deps.store);
     const tokenUsage: Record<string, unknown> = persistedUsage
-      ? { ...persistedUsage, provenance: "measured" }
+      ? {
+          ...persistedUsage,
+          // Partial (corrupt-reset) totals never claim "measured" (TEST-10).
+          provenance: persistedUsage.partial ? "unavailable" : "measured",
+          ...(persistedUsage.partial
+            ? {
+                note: "Token totals are partial: persisted totals blob was corrupt and reset; counts cover runs since the reset.",
+              }
+            : {}),
+        }
       : { runsObserved: 0, provenance: "unavailable", observedAt: checkedAt };
     const { backupCount, scheduledBackupCount, preRestoreSnapshotCount, newestScheduledBackupMs } = readBackupStats(
       deps.config.dbPath,
@@ -286,10 +319,7 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
       telemetry: {
         provenance: "measured" as const,
         observedAt: checkedAt,
-        unavailableSections: [
-          ...(persistedUsage ? [] : ["tokenUsage"]),
-          ...(watcherState ? [] : ["kanbanWatches"]),
-        ],
+        unavailableSections: [...(persistedUsage ? [] : ["tokenUsage"]), ...(watcherState ? [] : ["kanbanWatches"])],
       },
       uptimeMs: Math.round(process.uptime() * 1000),
       activeRuns: deps.store.listActiveRuns().filter((r) => r.status !== "pending").length,
@@ -377,10 +407,29 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
         res.status(400).json({ error: "Backup failed integrity check; refusing to stage it" });
         return;
       }
+      const stagedPath = `${deps.config.dbPath}.restore-pending`;
+      if (existsSync(stagedPath)) {
+        res.status(409).json({
+          error:
+            "A staged restore is already pending; restart the service to apply it (or remove the pending file) before staging another.",
+          code: "RESTORE_ALREADY_PENDING",
+        });
+        return;
+      }
+      // Stage atomically (audit REL-2/REL-5): copy to a unique temp sibling,
+      // fsync file + parent dir, then rename — a crash mid-copy must never
+      // leave a truncated file at the pending path that startup would apply
+      // or silently discard.
+      const stagingTemp = `${stagedPath}.tmp-${randomUUID()}`;
       try {
-        const stagedPath = `${deps.config.dbPath}.restore-pending`;
-        copyFileSync(source, stagedPath);
-        chmodSync(stagedPath, 0o600);
+        // Create owner-only from the start (no world-readable copy window),
+        // then copy over it: copyFileSync truncates in place, keeping mode.
+        const createFd = openSync(stagingTemp, "wx", 0o600);
+        closeSync(createFd);
+        copyFileSync(source, stagingTemp);
+        fsyncBestEffort(stagingTemp);
+        renameSync(stagingTemp, stagedPath);
+        fsyncBestEffort(dirname(stagedPath));
         deps.store.appendAuditEvent({
           correlationId: req.correlationId ?? randomUUID(),
           actorOid: oidOf(req),
@@ -397,6 +446,7 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
             "Restore staged. Restart the integration service to apply it (the staged file is integrity-verified at startup before swapping).",
         });
       } catch (err) {
+        rmSync(stagingTemp, { force: true });
         handleError(err, res, req.correlationId);
       }
     },
@@ -429,14 +479,50 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
   app.get("/api/v1/audit", requireEntraAuth, requireOwner, (req: AuthenticatedRequest, res: Response) => {
     const limit = Number(req.query.limit ?? 100);
     const offset = Number(req.query.offset ?? 0);
+    // Server-side filters (audit PROD-2): filtering must happen before
+    // pagination, not over the already-loaded page in the browser.
+    const outcomeRaw = typeof req.query.outcome === "string" ? req.query.outcome : undefined;
+    const sinceRaw = typeof req.query.since === "string" ? req.query.since : undefined;
+    const filters = {
+      action: typeof req.query.action === "string" && req.query.action ? req.query.action : undefined,
+      outcome: outcomeRaw === "allowed" || outcomeRaw === "denied" || outcomeRaw === "error" ? outcomeRaw : undefined,
+      actorOid: typeof req.query.actorOid === "string" && req.query.actorOid ? req.query.actorOid : undefined,
+      sinceIso: sinceRaw && !Number.isNaN(Date.parse(sinceRaw)) ? new Date(sinceRaw).toISOString() : undefined,
+    };
     const events = deps.store.listAuditEvents(
       Number.isFinite(limit) ? limit : 100,
       Number.isFinite(offset) ? offset : 0,
+      filters,
     );
+    const total = deps.store.countAuditEvents(filters);
     if (req.query.format === "csv") {
-      const escapeCsv = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      // Neutralise spreadsheet formula injection (audit SEC-4): cells whose
+      // first non-space char is one of = + - @ (or tab/CR) get a leading '.
+      const escapeCsv = (v: unknown) => {
+        const s = String(v ?? "");
+        // First non-whitespace char (incl. VT/FF/NBSP/BOM) is a formula trigger?
+        let i = 0;
+        while (i < s.length) {
+          const code = s.charCodeAt(i);
+          if (
+            code === 32 ||
+            code === 9 ||
+            code === 10 ||
+            code === 13 ||
+            code === 11 ||
+            code === 12 ||
+            code === 160 ||
+            code === 65279
+          )
+            i++;
+          else break;
+        }
+        const first = s.charAt(i);
+        const neutralised = first === "=" || first === "+" || first === "-" || first === "@" ? `'${s}` : s;
+        return `"${neutralised.replace(/"/g, '""')}"`;
+      };
       const lines = [
-        "id,correlationId,actorOid,tenantId,projectId,action,target,approvalId,outcome,createdAt",
+        "id,correlationId,actorOid,tenantId,projectId,action,target,approvalId,outcome,createdAt,metadata",
         ...events.map((e) =>
           [
             e.id,
@@ -449,6 +535,7 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
             e.approvalId ?? "",
             e.outcome,
             e.createdAt,
+            JSON.stringify(e.metadata),
           ]
             .map(escapeCsv)
             .join(","),
@@ -459,7 +546,7 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
       res.send(lines.join("\n"));
       return;
     }
-    res.json({ events });
+    res.json({ events, total });
   });
 
   // Test proactive Teams delivery from Diagnostics

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ServiceManagement
 import UserNotifications
 
 /// Loopback ports for the integration service, overridable via UserDefaults
@@ -474,6 +475,18 @@ final class CompanionState: NSObject, ObservableObject {
         self.recentLogs = LaunchdServiceController.readRecentLogs()
     }
 
+    /// Registers the login item, surfacing failure instead of swallowing it
+    /// (audit UI-11): an unsigned/standalone build cannot register, and the
+    /// user should see that rather than a silent no-op.
+    func registerStartAtLogin() {
+        do {
+            try SMAppService.mainApp.register()
+            self.lastError = nil
+        } catch {
+            self.lastError = "Start at Login registration failed: \(error.localizedDescription)"
+        }
+    }
+
     private func postApprovalNotification(count: Int, approval: LocalApprovalItem) {
         let center = UNUserNotificationCenter.current()
         let content = UNMutableNotificationContent()
@@ -481,9 +494,10 @@ final class CompanionState: NSObject, ObservableObject {
         content.body = "\(count) pending agent action(s) waiting for your approval: \(approval.summary)"
         content.sound = .default
         content.categoryIdentifier = "HERMES365_APPROVAL"
+        // No nonce in the notification store (audit SEC-11): the action
+        // handler re-fetches the pending list and looks the approval up by id.
         content.userInfo = [
             "approvalId": approval.id,
-            "nonce": approval.nonce,
             "profileSlug": approval.profileSlug,
         ]
         let req = UNNotificationRequest(

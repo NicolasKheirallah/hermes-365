@@ -1,10 +1,9 @@
-import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { AllowlistPolicy, EntraJwtVerifier } from "@hermes365/auth";
 import { HermesGatewayClient } from "@hermes365/hermes-client";
 import { Hermes365Store } from "@hermes365/persistence";
 import {
+  assertBotServiceUrlClaimMatches,
   BotFrameworkJwtVerifier,
   BotFrameworkProactiveSender,
   type OutgoingTeamsMessage,
@@ -13,11 +12,13 @@ import {
 import { HermesCliBridge, KanbanChangeWatcher } from "@hermes365/project-management";
 import { createIntegrationApp } from "./app.js";
 import { startScheduledBackups } from "./backup-schedule.js";
-import { loadConfigFromEnv, type IntegrationConfig } from "./config.js";
+import { loadConfigFromEnv } from "./config.js";
 import { initLogLevel, logEvent } from "./logger.js";
 import { reconcileSuspendedDeliveries } from "./reconciler.js";
 import { applyPendingRestore } from "./restore-apply.js";
 import { getUnhandledRejectionCount, incrementUnhandledRejections } from "./rejection-counter.js";
+import { resolveLocalDiagToken } from "./diag-token.js";
+import { loadPersistedUsageTotals } from "./usage-totals.js";
 import { createShutdownHandler } from "./shutdown.js";
 import { computeSystemAlerts, createSystemAlertEvaluator, readBackupStats } from "./system-alerts.js";
 import { ConfiguredTunnelProvider } from "./tunnel.js";
@@ -30,26 +31,6 @@ class LocalFallbackProactiveSender implements ProactiveSender {
     });
     return { activityId: null };
   }
-}
-
-/**
- * Diagnostics token: explicit env wins; otherwise a persistent owner-only
- * token file next to the database (read by the macOS companion).
- */
-function resolveLocalDiagToken(config: IntegrationConfig): { token: string; source: "env" | "file" | "generated" } {
-  if (config.localDiagToken) return { token: config.localDiagToken, source: "env" };
-  const dir = dirname(config.dbPath);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const file = join(dir, "local-diag-token");
-  try {
-    const existing = readFileSync(file, "utf8").trim();
-    if (existing.length >= 16) return { token: existing, source: "file" };
-  } catch {
-    // No token file yet; generate one below.
-  }
-  const token = randomBytes(32).toString("hex");
-  writeFileSync(file, `${token}\n`, { mode: 0o600 });
-  return { token, source: "generated" };
 }
 
 async function main(): Promise<void> {
@@ -103,62 +84,8 @@ async function main(): Promise<void> {
   });
   // Persisted measured token-usage totals (app_settings), fed by every
   // Hermes run stream that reports usage (web, Teams bot, discussions).
-  interface UsageTotals {
-    input: number;
-    output: number;
-    total: number;
-    cacheRead: number;
-    cacheWrite: number;
-    reasoning: number;
-    runs: number;
-    updatedAt?: string;
-    seenRunIds: string[];
-    byProfile: Record<
-      string,
-      {
-        input: number;
-        output: number;
-        total: number;
-        cacheRead: number;
-        cacheWrite: number;
-        reasoning: number;
-        runs: number;
-      }
-    >;
-  }
-  const loadUsageTotals = (): UsageTotals => {
-    try {
-      const raw = store.getSetting("token_usage_totals_v1");
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<UsageTotals>;
-        return {
-          input: parsed.input ?? 0,
-          output: parsed.output ?? 0,
-          total: parsed.total ?? 0,
-          cacheRead: parsed.cacheRead ?? 0,
-          cacheWrite: parsed.cacheWrite ?? 0,
-          reasoning: parsed.reasoning ?? 0,
-          runs: parsed.runs ?? 0,
-          seenRunIds: Array.isArray(parsed.seenRunIds) ? parsed.seenRunIds : [],
-          byProfile: parsed.byProfile ?? {},
-        };
-      }
-    } catch {
-      // Corrupt totals reset to zero (measured-from-boot semantics).
-    }
-    return {
-      input: 0,
-      output: 0,
-      total: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      reasoning: 0,
-      runs: 0,
-      seenRunIds: [],
-      byProfile: {},
-    };
-  };
-  const usageTotals = loadUsageTotals();
+  // Corrupt blobs load as zeroed-but-partial (see usage-totals.ts).
+  const usageTotals = loadPersistedUsageTotals(store);
   const seenRunIds = new Set(usageTotals.seenRunIds);
   const persistUsageTotals = (): void => {
     usageTotals.seenRunIds = [...seenRunIds].slice(-5000);
@@ -305,7 +232,23 @@ async function main(): Promise<void> {
     getUnhandledRejectionCount,
     verifyBotRequest: botJwtVerifier
       ? async (req) => {
-          await botJwtVerifier.verifyAuthorizationHeader(req.headers.authorization);
+          const { serviceUrlClaim } = await botJwtVerifier.verifyAuthorizationHeader(req.headers.authorization);
+          // Bind the token to the activity when it carries a serviceUrl
+          // claim (audit SEC-8): a valid token minted for another channel
+          // must not be replayable with a rewritten body serviceUrl.
+          if (!serviceUrlClaim) {
+            logEvent("warn", "bot_jwt_serviceurl_claim_absent", {
+              detail:
+                "Bot Framework JWT carried no serviceUrl claim; accepted under signature/audience/suffix checks only.",
+            });
+          }
+          const bodyServiceUrl =
+            req.body &&
+            typeof req.body === "object" &&
+            typeof (req.body as { serviceUrl?: unknown }).serviceUrl === "string"
+              ? ((req.body as { serviceUrl: string }).serviceUrl as string)
+              : "";
+          assertBotServiceUrlClaimMatches(serviceUrlClaim, bodyServiceUrl);
         }
       : undefined,
   });

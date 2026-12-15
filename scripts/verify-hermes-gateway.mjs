@@ -21,6 +21,7 @@ if (!apiKey || apiKey.length < 16) {
 try {
   const res = await fetch(`${gatewayUrl}/p/${encodeURIComponent(chief)}/health`, {
     headers: { Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(5_000),
   });
   if (res.ok) {
     console.log(`SUCCESS: Local Hermes gateway reachable at ${gatewayUrl} (HTTP ${res.status}).`);

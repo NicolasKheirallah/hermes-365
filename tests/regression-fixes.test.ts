@@ -1,5 +1,5 @@
 import http from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -42,6 +42,7 @@ async function buildHarness(
     verifyBot?: boolean;
     localDiagToken?: string;
     dbPath?: string;
+    runStreamMaxLifetimeMs?: number;
     failApprovalForward?: boolean;
     kanbanWatcherState?: () => { aliveWatches: number; failingBoards: string[]; watchCappedBoards: string[] } | null;
     cliBridge?: HermesCliBridge;
@@ -72,6 +73,19 @@ async function buildHarness(
     if (req.url?.includes("/api/jobs")) {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true, id: "job-1" }));
+      return;
+    }
+    if (req.url?.includes("/v1/runs/run-hang/events")) {
+      // Pinned stream: one delta, then held open until the client aborts (REL-1 test).
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(`event: delta\ndata: ${JSON.stringify({ type: "delta", text: "stream held open" })}\n\n`);
+      req.on("close", () => {
+        try {
+          res.end();
+        } catch {
+          /* already closed */
+        }
+      });
       return;
     }
     if (req.url?.includes("/api/sessions/")) {
@@ -145,6 +159,7 @@ async function buildHarness(
       maxConcurrentRuns: 3,
       kanbanWatchMaxBoards: 32,
       approvalTtlSeconds: 3600,
+      runStreamMaxLifetimeMs: opts.runStreamMaxLifetimeMs,
       trustProxy: false,
       logLevel: "info",
     },
@@ -425,6 +440,68 @@ describe("OpenAPI parity (DOC-3)", () => {
       "get /local/diagnostics",
       "post /local/approvals/{id}/decision",
     ]);
+  });
+
+  it("keeps method-level parity between routes and the OpenAPI registry (audit ARCH-2)", async () => {
+    const { readFileSync, readdirSync } = await import("node:fs");
+    const { buildOpenApiDocument } = await import("@hermes365/contracts");
+    const sources = ["services/integration/src/app.ts"];
+    for (const f of readdirSync("services/integration/src/routes")) {
+      if (f.endsWith(".ts") && f !== "context.ts") sources.push(`services/integration/src/routes/${f}`);
+    }
+    const normalize = (p: string) => p.replace(/\{\*([a-zA-Z]+)\}/g, "{$1}").replace(/:([a-zA-Z]+)/g, "{$1}");
+    const routeOps = new Set<string>();
+    for (const file of sources) {
+      const source = readFileSync(file, "utf8");
+      for (const m of source.matchAll(/app\.(get|post|patch|put|delete)\(\s*["']([^"']+)["']/g)) {
+        const p = m[2] ?? "";
+        if (p.startsWith("/api/")) routeOps.add(`${m[1]} ${normalize(p)}`);
+      }
+    }
+    const kanbanSource = readFileSync("services/integration/src/routes/kanban.ts", "utf8");
+    for (const m of kanbanSource.matchAll(/kanbanAction\(\s*["']([^"']+)["']/g)) {
+      const suffix = m[1];
+      if (suffix) routeOps.add(`post ${normalize(`/api/v1/projects/:id/kanban/tasks/:taskId/${suffix}`)}`);
+    }
+    const doc = buildOpenApiDocument("http://127.0.0.1:3978") as {
+      paths: Record<string, Record<string, unknown>>;
+    };
+    const documentedOps = new Set<string>();
+    const verbs = new Set(["get", "post", "patch", "put", "delete"]);
+    for (const [p, entry] of Object.entries(doc.paths)) {
+      if (!p.startsWith("/api/")) continue;
+      for (const verb of Object.keys(entry)) {
+        if (verbs.has(verb)) documentedOps.add(`${verb} ${normalize(p)}`);
+      }
+    }
+    // Loopback diag routes (/local/*) are intentionally outside the public
+    // OpenAPI registry and this parity scope (separate app + token auth).
+    expect([...routeOps].filter((op) => !documentedOps.has(op)).sort()).toEqual([]);
+    expect([...documentedOps].filter((op) => !routeOps.has(op)).sort()).toEqual([]);
+  });
+
+  it("every /api/v1 route registration carries requireEntraAuth (audit SEC-12 guard)", async () => {
+    const { readFileSync, readdirSync } = await import("node:fs");
+    const sources = ["services/integration/src/app.ts"];
+    for (const f of readdirSync("services/integration/src/routes")) {
+      if (f.endsWith(".ts") && f !== "context.ts" && f !== "diag.ts") {
+        sources.push(`services/integration/src/routes/${f}`);
+      }
+    }
+    const offenders: string[] = [];
+    for (const file of sources) {
+      const source = readFileSync(file, "utf8");
+      const matches = [...source.matchAll(/app\.(?:get|post|patch|put|delete)\(\s*[`'"]([^`'"]+)[`'"]/g)];
+      matches.forEach((m, i) => {
+        const p = m[1] ?? "";
+        if (!p.startsWith("/api/v1")) return;
+        const start = m.index ?? 0;
+        const end = matches[i + 1]?.index ?? source.length;
+        const segment = source.slice(start, end);
+        if (!segment.includes("requireEntraAuth")) offenders.push(`${file}: ${p}`);
+      });
+    }
+    expect(offenders).toEqual([]);
   });
 });
 
@@ -795,7 +872,9 @@ describe("RBAC matrix + confirmation gates (Round 2)", () => {
     } finally {
       rmSync(exportTarget, { force: true });
     }
-  });
+    // Generous timeout: this drives dozens of real-HTTP calls and times out
+    // at 15s under coverage instrumentation on slower runners.
+  }, 60_000);
 
   it("rejects a Graph token whose scp lacks the route's required scope", async () => {
     const h = await buildHarness({ verifyBot: true });
@@ -2320,5 +2399,128 @@ describe("SPA static serving + CSP", () => {
     expect(head.headers["content-encoding"]).toBe("gzip");
     expect(Number(head.headers["content-length"])).toBe(gzipped.body.length);
     expect(head.body.length).toBe(0);
+  });
+});
+
+describe("audit remediation: stream lifetime + restore staging (REL-1/REL-2)", () => {
+  it("ends a pinned run-event stream at the configured max lifetime without a failure event", async () => {
+    const h = await buildHarness({ runStreamMaxLifetimeMs: 800 });
+    const headers = { Authorization: `Bearer ${h.ownerToken}` };
+    const url = `${h.base}/api/v1/runs/run-hang/events?profile=chief-of-staff`;
+    const res = await fetch(url, { headers });
+    expect(res.status).toBe(200);
+    const text = await Promise.race([
+      res.text(),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error("stream did not end at lifetime bound")), 8_000)),
+    ]);
+    expect(text).toContain("delta");
+    expect(text).toContain("stream_expired");
+    expect(text).not.toContain("event: failed");
+    // Slot freed by the lifetime end: a fresh stream is admitted.
+    const res2 = await fetch(url, { headers });
+    expect(res2.status).toBe(200);
+    await res2.body?.cancel().catch(() => undefined);
+  });
+
+  it("restore staging 409s while a restore is pending and stages atomically otherwise", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "h365-rel2-"));
+    let harness: Awaited<ReturnType<typeof buildHarness>> | null = null;
+    try {
+      const dbPath = join(dir, "hermes365.db");
+      const h = await buildHarness({ dbPath });
+      harness = h;
+      await h.store.backupTo(join(dir, "backups", "hermes365-a.db"));
+      const headers = { Authorization: `Bearer ${h.ownerToken}`, "Content-Type": "application/json" };
+      const body = JSON.stringify({ backupFile: "hermes365-a.db", confirmed: true });
+
+      writeFileSync(`${dbPath}.restore-pending`, "stale");
+      const conflict = await fetch(`${h.base}/api/v1/system/restore`, { method: "POST", headers, body });
+      expect(conflict.status).toBe(409);
+      expect(((await conflict.json()) as { code?: string }).code).toBe("RESTORE_ALREADY_PENDING");
+
+      rmSync(`${dbPath}.restore-pending`);
+      const ok = await fetch(`${h.base}/api/v1/system/restore`, { method: "POST", headers, body });
+      expect(ok.status).toBe(200);
+      expect(existsSync(`${dbPath}.restore-pending`)).toBe(true);
+      expect(readdirSync(dir).filter((f) => f.includes(".tmp-"))).toEqual([]);
+    } finally {
+      // Windows cannot unlink an open SQLite file (EBUSY): close first.
+      // (The harness afterEach close is idempotent via the store's
+      // closed flag.)
+      harness?.store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("requeues a dead-lettered approval forward on owner request (REL-3)", async () => {
+    const h = await buildHarness();
+    const seedDead = (decision: "approved" | "denied", runId: string) => {
+      const nonce = generateApprovalNonce();
+      const approval = h.store.createApprovalRequest({
+        runId,
+        profileSlug: "chief-of-staff",
+        actionType: "git_push",
+        summary: "Push",
+        resourceTarget: "origin/main",
+        riskLevel: "high",
+        payloadHash: computeApprovalPayloadHash({
+          runId,
+          profileSlug: "chief-of-staff",
+          actionType: "git_push",
+          resourceTarget: "origin/main",
+          summary: "Push",
+        }),
+        nonce,
+        requestedBy: "chief-of-staff",
+        ttlSeconds: 3600,
+      });
+      const decided = h.store.decideApprovalAtomic({
+        id: approval.id,
+        nonce,
+        decision,
+        decidedByOid: ownerOid,
+        expectedPayloadHash: approval.payloadHash,
+      });
+      if (!decided) throw new Error("seed decide failed");
+      for (let i = 0; i < 10; i++) h.store.recordApprovalForwardAttempt(approval.id);
+      expect(h.store.getApprovalRequest(approval.id)?.forwardingStatus).toBe("dead");
+      return approval;
+    };
+
+    const approved = seedDead("approved", "r-requeue-1");
+    const denied = seedDead("denied", "r-requeue-2");
+
+    // Viewer cannot requeue.
+    const viewerRes = await fetch(`${h.base}/api/v1/approvals/${approved.id}/requeue`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${h.viewerToken}` },
+    });
+    expect(viewerRes.status).toBe(403);
+
+    // Owner requeue forwards immediately (mock gateway accepts approvals).
+    const res = await fetch(`${h.base}/api/v1/approvals/${approved.id}/requeue`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${h.ownerToken}` },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; forwarded: boolean };
+    expect(body.forwarded).toBe(true);
+    expect(h.store.getApprovalRequest(approved.id)?.forwardingStatus).toBe("forwarded");
+
+    // No longer dead: a second requeue conflicts.
+    const again = await fetch(`${h.base}/api/v1/approvals/${approved.id}/requeue`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${h.ownerToken}` },
+    });
+    expect(again.status).toBe(409);
+
+    // Denied decisions requeue the same way (forwarded as a denial upstream).
+    const res2 = await fetch(`${h.base}/api/v1/approvals/${denied.id}/requeue`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${h.ownerToken}` },
+    });
+    expect(res2.status).toBe(200);
+    expect(((await res2.json()) as { forwarded: boolean }).forwarded).toBe(true);
+    expect(h.store.getApprovalRequest(denied.id)?.forwardingStatus).toBe("forwarded");
   });
 });

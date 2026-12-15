@@ -16,6 +16,7 @@ export function buildDiagApp(ctx: ApiContext): { diagApp: Express; localDiagToke
 
   // Loopback-only diagnostics app for the Phase 5 macOS companion
   diagApp.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("Content-Security-Policy", "default-src 'none'");

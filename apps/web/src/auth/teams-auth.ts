@@ -27,6 +27,23 @@ export interface TeamsHostContext {
   teamId: string | null;
 }
 
+/**
+ * Standalone (non-Teams) theme detection (audit UI-1): dark from
+ * prefers-color-scheme, contrast from prefers-contrast. A persisted manual
+ * choice (hermes365-theme, written by App outside Teams) wins over media.
+ */
+export function detectStandaloneThemeMode(): TeamsThemeMode {
+  try {
+    const stored = window.localStorage?.getItem("hermes365-theme");
+    if (stored === "dark" || stored === "contrast" || stored === "default") return stored;
+  } catch {
+    // Storage unavailable: fall through to media detection.
+  }
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-contrast: more)").matches) return "contrast";
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) return "dark";
+  return "default";
+}
+
 function normalizeTheme(raw?: string): TeamsThemeMode {
   if (raw === "dark") return "dark";
   if (raw === "contrast") return "contrast";
@@ -34,15 +51,12 @@ function normalizeTheme(raw?: string): TeamsThemeMode {
 }
 
 export async function initializeTeamsHost(onThemeChange: (mode: TeamsThemeMode) => void): Promise<TeamsHostContext> {
-  const standaloneFallback = (): TeamsHostContext => {
-    const prefersDark = typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches;
-    return {
-      inTeams: false,
-      themeMode: prefersDark ? "dark" : "default",
-      channelId: null,
-      teamId: null,
-    };
-  };
+  const standaloneFallback = (): TeamsHostContext => ({
+    inTeams: false,
+    themeMode: detectStandaloneThemeMode(),
+    channelId: null,
+    teamId: null,
+  });
   // Skip the TeamsJS chunk entirely when no Teams host can exist: the SDK's
   // own initializeCommunication requires a parent window (framed or opener)
   // or the mobile frameless nativeInterface, and otherwise rejects with

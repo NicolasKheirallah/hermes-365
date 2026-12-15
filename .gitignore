@@ -43,3 +43,7 @@ local-diag-token
 
 # Verifier temp probes (never commit)
 scripts/.tmp-*.ts
+
+# Generated Teams packages contain instance-specific IDs/hostnames (audit OPS-3);
+# build with `pnpm package:teams` instead of committing a rendered zip.
+releases/*.zip

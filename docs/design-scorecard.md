@@ -145,3 +145,11 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   (reviewer). Goal remains ACTIVE: AT walkthrough, live Teams host,
   real-network perf + Segoe-mandate ceilings on #15/#16 unchanged frontier.
   Post-commit fixes (system.ts guard + 4 view tweaks) uncommitted at round end.
+- Round 23 (2026-12-15): Segoe switch computed-verified (identical Fluent
+  stack on every sampled element: H1 accents, numerals, rail pulse, markdown
+  output; zero serif stacks remain in source). Chief empty-hero distributed:
+  Active-now strip anchored above composer with honest idle line (screenshot
+  verified). Post-commit fixes committed as follow-up (metrics guard, 375
+  clips, ultrawide inner caps, README 0.2.0/0.3.0 history). Mean ≈8.8
+  (reviewer 8.74 post-Segoe). Goal remains ACTIVE: AT walkthrough, live
+  Teams host, real-network perf unchanged frontier.

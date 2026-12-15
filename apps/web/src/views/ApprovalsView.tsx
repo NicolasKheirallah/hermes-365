@@ -267,7 +267,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
   const pageRef = useRef<HTMLDivElement | null>(null);
   // The Confirm/Deny button unmounts with its row on success. Without this,
   // focus drops to <body> (measured in e2e). Land on the stable page heading.
-  const focusPageHeading = () => {
+  const focusPageHeading = useCallback(() => {
     requestAnimationFrame(() => {
       const heading = pageRef.current?.querySelector("h1");
       if (heading instanceof HTMLElement) {
@@ -275,7 +275,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
         heading.focus({ preventScroll: true });
       }
     });
-  };
+  }, []);
   const [riskFilter, setRiskFilter] = useState<string>("all");
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const deepLinkHandledRef = useRef<string | null>(null);
@@ -292,8 +292,11 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
     setHighlightedId(deepLinkApprovalId);
     requestAnimationFrame(() => {
       document.getElementById(`approval-${deepLinkApprovalId}`)?.scrollIntoView({ block: "center" });
+      focusPageHeading();
     });
-  }, [deepLinkApprovalId, approvals]);
+    const timer = window.setTimeout(() => setHighlightedId(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [deepLinkApprovalId, approvals, focusPageHeading]);
   const [recentDecisions, setRecentDecisions] = useState<AuditEventDto[]>([]);
   const [recentDecisionsLoading, setRecentDecisionsLoading] = useState(true);
 
@@ -587,7 +590,10 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                         className={styles.actionBtn}
                         aria-expanded={expanded}
                         aria-label={`${expanded ? "Hide details for" : "Show details for"} ${item.summary}`}
-                        onClick={() => setExpandedId(expanded ? null : item.id)}
+                        onClick={() => {
+                          setHighlightedId(null);
+                          setExpandedId(expanded ? null : item.id);
+                        }}
                       >
                         {expanded ? "Hide details" : "Details"}
                       </Button>

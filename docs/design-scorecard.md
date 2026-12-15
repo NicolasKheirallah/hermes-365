@@ -352,3 +352,13 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   space exhausted across 40 rounds; ≥9.5 awaits live-environment
   evidence (real AT walkthrough, Teams host incl. tab-mode, real-network
   timings) plus Segoe/comfortable/quiet mandates.
+- Round 41 (2026-12-15): release artifacts refreshed — Teams zip rebuilt at
+  manifest v0.3.1 (current code) into releases/, all 47 docs/assets captures
+  regenerated. Approval deep-link (parallel feature) verified end-to-end
+  (path form /app/approvals/<id>: auto-expand + scroll + outline, axe clean,
+  bogus-id graceful) with two fixes: highlight now clears after 4s and on
+  any row toggle (was permanent/stale), and landing focus moves to the page
+  heading via focusPageHeading (was BODY). Committed selective paths only
+  (parallel session's in-flight files left uncommitted). Mean ≈8.8.
+  Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
+  perf frontier unchanged.

@@ -317,7 +317,20 @@ export interface SystemMetricsDto {
   kanbanWatcherFailingBoards: string[];
 }
 
+export interface ModelOptionsResponse {
+  providers: Array<{
+    slug: string;
+    name: string;
+    is_current?: boolean;
+    authenticated?: boolean;
+    models: string[];
+  }>;
+}
+
 export class Hermes365ApiClient {
+  /** Per-slug in-flight/resolved model-options promises (picker/drawer opens reuse one fetch). */
+  private readonly modelOptionsCache = new Map<string, Promise<ModelOptionsResponse>>();
+
   constructor(
     private readonly getToken: () => Promise<string | null>,
     private readonly baseUrl = "",
@@ -390,24 +403,30 @@ export class Hermes365ApiClient {
     return parseAgentProfiles(data.agents ?? []);
   }
 
-  async getModelOptions(profileSlug?: string): Promise<{
-    providers: Array<{
-      slug: string;
-      name: string;
-      is_current?: boolean;
-      authenticated?: boolean;
-      models: string[];
-    }>;
-  }> {
-    const q = profileSlug ? `?profile=${encodeURIComponent(profileSlug)}` : "";
-    return this.request(`/api/v1/models/options${q}`);
+  async getModelOptions(profileSlug?: string): Promise<ModelOptionsResponse> {
+    const key = profileSlug ?? "";
+    let pending = this.modelOptionsCache.get(key);
+    if (!pending) {
+      const q = profileSlug ? `?profile=${encodeURIComponent(profileSlug)}` : "";
+      pending = this.request<ModelOptionsResponse>(`/api/v1/models/options${q}`);
+      this.modelOptionsCache.set(key, pending);
+      // A failed fetch must not poison the cache for the session.
+      pending.catch(() => {
+        if (this.modelOptionsCache.get(key) === pending) this.modelOptionsCache.delete(key);
+      });
+    }
+    return pending;
   }
 
   async setAgentModel(slug: string, payload: { model: string; provider?: string }): Promise<AgentProfile> {
-    return this.request<AgentProfile>(`/api/v1/agents/${encodeURIComponent(slug)}/model`, {
+    const updated = await this.request<AgentProfile>(`/api/v1/agents/${encodeURIComponent(slug)}/model`, {
       method: "PATCH",
       body: JSON.stringify(payload),
     });
+    // The saved model/provider changes what options mark as current.
+    this.modelOptionsCache.delete(slug);
+    this.modelOptionsCache.delete("");
+    return updated;
   }
 
   createRun(input: CreateRunInput): Promise<RunStatus> {

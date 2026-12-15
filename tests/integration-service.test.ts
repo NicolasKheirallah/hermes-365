@@ -432,4 +432,70 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
     const short = await search("q=x");
     expect(short).toEqual({ hits: [], scanned: 0, failures: 0, truncated: false, total: 0, nextOffset: null });
   });
+
+  it("posts a worktree verdict card to the bound Teams conversation", async () => {
+    const now = new Date().toISOString();
+    store.upsertProject({
+      id: "proj-verdict",
+      slug: "verdict-proj",
+      name: "Verdict Proj",
+      description: "",
+      status: "active",
+      priority: "medium",
+      hermesProjectSlug: null,
+      hermesKanbanBoard: null,
+      teamsChannelId: null,
+      teamsTeamId: null,
+      localWorkspacePath: null,
+      gitRepoPath: null,
+      sharepointSiteId: null,
+      plannerPlanId: null,
+      approvalPolicy: "standard",
+      chiefAgentSlug: "chief-of-staff",
+      createdAt: now,
+      updatedAt: now,
+    });
+    const headers = { Authorization: `Bearer ${validToken}`, "Content-Type": "application/json" };
+    const body = JSON.stringify({ branchName: "feat/verdict-test", verdict: "approved" });
+
+    // Note: the shared harness store already holds a mapping from the bot-flow
+    // test above, so the NO_TEAMS_CONVERSATION 409 branch (same shape as the
+    // discussions post-to-channel guard) is not staged here.
+    store.upsertConversationMapping({
+      conversationId: "conv-verdict-1",
+      channelId: null,
+      tenantId,
+      serviceUrl: "https://smba.trafficmanager.net/teams/",
+      conversationRefJson: "{}",
+      hermesSessionKey: "sess-verdict",
+      activeProfileSlug: "chief-of-staff",
+      projectId: "proj-verdict",
+    });
+    const before = proactiveMessages.length;
+    const bound = await fetch(`${integrationUrl}/api/v1/projects/proj-verdict/worktrees/verdict`, {
+      method: "POST",
+      headers,
+      body,
+    });
+    expect(bound.status).toBe(200);
+    expect(await bound.json()).toMatchObject({ ok: true, verdict: "approved" });
+    const sent = proactiveMessages.slice(before);
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(sent[0]?.card)).toContain("feat/verdict-test");
+    expect(JSON.stringify(sent[0]?.card)).toContain("APPROVED");
+
+    const invalid = await fetch(`${integrationUrl}/api/v1/projects/proj-verdict/worktrees/verdict`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ branchName: "x", verdict: "bogus" }),
+    });
+    expect(invalid.status).toBe(400);
+
+    const unknownProject = await fetch(`${integrationUrl}/api/v1/projects/nope/worktrees/verdict`, {
+      method: "POST",
+      headers,
+      body,
+    });
+    expect(unknownProject.status).toBe(404);
+  });
 });

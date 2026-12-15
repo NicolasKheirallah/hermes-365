@@ -967,6 +967,17 @@ export class Hermes365ApiClient {
     );
   }
 
+  /** Post a worktree review verdict card to the bound Teams conversation. */
+  async postWorktreeVerdict(
+    projectId: string,
+    payload: { branchName: string; verdict: "approved" | "changes_requested"; summary?: string },
+  ): Promise<{ ok: boolean; verdict: string }> {
+    return this.request(`/api/v1/projects/${encodeURIComponent(projectId)}/worktrees/verdict`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
   async listProjectWorktrees(projectId: string): Promise<Array<Record<string, unknown>>> {
     const data = await this.request<{ worktrees?: Array<Record<string, unknown>> }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/worktrees`,

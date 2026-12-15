@@ -317,6 +317,20 @@ export interface ProjectsViewProps {
   onSelectProject: (id: string | null) => void;
 }
 
+/** Splits a unified diff into per-file sections keyed by their b-side path. */
+function splitDiffByFile(diff: string): Array<{ header: string; body: string }> {
+  if (!diff.trim()) return [];
+  return diff
+    .split(/^diff --git /m)
+    .filter((part) => part.trim().length > 0)
+    .map((part) => {
+      const nl = part.indexOf("\n");
+      const firstLine = nl >= 0 ? part.slice(0, nl) : part;
+      const match = firstLine.match(/\bb\/(\S+)$/) ?? firstLine.match(/\ba\/(\S+)$/);
+      return { header: match?.[1] ?? firstLine, body: `diff --git ${part}` };
+    });
+}
+
 export function ProjectsView({
   projects,
   agents,
@@ -332,6 +346,15 @@ export function ProjectsView({
   const [worktrees, setWorktrees] = useState<Array<Record<string, unknown>>>([]);
   const [newWorktreeBranch, setNewWorktreeBranch] = useState("");
   const [worktreeDiffs, setWorktreeDiffs] = useState<Record<string, string>>({});
+  // Structured per-worktree diff (stat/status/diff kept separate) for the
+  // Deliverables tab's per-file view; the concatenated string cache above
+  // still feeds the Worktrees tab toggles unchanged.
+  const [worktreeDiffData, setWorktreeDiffData] = useState<
+    Record<string, { stat: string; status: string; diff: string }>
+  >({});
+  const [deliverableFileOpen, setDeliverableFileOpen] = useState<Record<string, boolean>>({});
+  const [verdictPosting, setVerdictPosting] = useState<string | null>(null);
+  const [verdictMsg, setVerdictMsg] = useState<Record<string, string>>({});
   const [worktreeExpanded, setWorktreeExpanded] = useState<Record<string, boolean>>({});
   const [worktreeMsg, setWorktreeMsg] = useState<string | null>(null);
   const [savedDiscussions, setSavedDiscussions] = useState<
@@ -465,17 +488,45 @@ export function ProjectsView({
             setWorktreeDiffs((prev) =>
               prev[treePath] !== undefined ? prev : { ...prev, [treePath]: `${res.stat}\n${res.status}\n${res.diff}` },
             );
+            setWorktreeDiffData((prev) =>
+              prev[treePath] !== undefined
+                ? prev
+                : { ...prev, [treePath]: { stat: res.stat, status: res.status, diff: res.diff } },
+            );
           }
         })
         .catch(() => {
-          if (!cancelled)
+          if (!cancelled) {
             setWorktreeDiffs((prev) => (prev[treePath] !== undefined ? prev : { ...prev, [treePath]: "" }));
+            setWorktreeDiffData((prev) =>
+              prev[treePath] !== undefined ? prev : { ...prev, [treePath]: { stat: "", status: "", diff: "" } },
+            );
+          }
         });
     }
     return () => {
       cancelled = true;
     };
   }, [subTab, selectedProject?.id, worktrees, api]);
+
+  const postVerdict = async (treePath: string, branchName: string, verdict: "approved" | "changes_requested") => {
+    if (!selectedProject) return;
+    setVerdictPosting(treePath);
+    try {
+      await api.postWorktreeVerdict(selectedProject.id, { branchName, verdict });
+      setVerdictMsg((prev) => ({
+        ...prev,
+        [treePath]: verdict === "approved" ? "Approval posted to Teams." : "Change request posted to Teams.",
+      }));
+    } catch (e) {
+      setVerdictMsg((prev) => ({
+        ...prev,
+        [treePath]: e instanceof Error ? e.message : "Could not post verdict.",
+      }));
+    } finally {
+      setVerdictPosting(null);
+    }
+  };
 
   const loadSharePointSites = () => {
     setSpSitesStatus("loading");
@@ -1135,42 +1186,100 @@ export function ProjectsView({
               ) : (
                 worktrees.map((wt, idx) => {
                   const treePath = String(wt.path ?? wt.dir ?? "");
-                  const diffText = worktreeDiffs[treePath];
-                  const changedMatch = diffText?.match(/(\d+) files? changed/);
-                  const summary = diffText
-                    ? changedMatch
+                  const branchName = String(wt.branch ?? wt.name ?? `worktree-${idx + 1}`);
+                  const data = worktreeDiffData[treePath];
+                  const files = data ? splitDiffByFile(data.diff) : [];
+                  const changedMatch = data?.stat.match(/(\d+) files? changed/);
+                  const summary = !data
+                    ? "Loading diff…"
+                    : changedMatch
                       ? `${changedMatch[1]} file${changedMatch[1] === "1" ? "" : "s"} changed`
-                      : diffText.trim()
+                      : data.diff.trim() || data.stat.trim()
                         ? "Changes present"
-                        : "No uncommitted changes"
-                    : "Loading diff…";
+                        : "No uncommitted changes";
+                  const expanded = Boolean(worktreeExpanded[treePath]);
                   return (
                     <div key={String(wt.path ?? wt.branch ?? wt.name ?? JSON.stringify(wt))} className={styles.docRow}>
                       <Text weight="semibold" size={300}>
-                        {String(wt.branch ?? wt.name ?? `worktree-${idx + 1}`)}
+                        {branchName}
                       </Text>
                       <div>
                         <Caption1 className={styles.subtle}>
                           {treePath} · {summary}
                         </Caption1>
                       </div>
-                      <div style={{ marginTop: "6px" }}>
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "6px" }}>
                         <Button
                           size="small"
                           appearance="outline"
                           className={styles.target44}
-                          disabled={!treePath || diffText === undefined}
-                          aria-expanded={Boolean(worktreeExpanded[treePath])}
+                          disabled={!treePath || data === undefined}
+                          aria-expanded={expanded}
                           onClick={() => {
                             if (!treePath) return;
                             setWorktreeExpanded((prev) => ({ ...prev, [treePath]: !prev[treePath] }));
                           }}
                         >
-                          {worktreeExpanded[treePath] ? "Hide Diff" : "View Diff"}
+                          {expanded ? "Hide Diff" : "View Diff"}
+                        </Button>
+                        <Button
+                          size="small"
+                          appearance="outline"
+                          className={styles.target44}
+                          disabled={!treePath || verdictPosting === treePath}
+                          onClick={() => void postVerdict(treePath, branchName, "approved")}
+                        >
+                          Approve in Teams
+                        </Button>
+                        <Button
+                          size="small"
+                          appearance="outline"
+                          className={styles.target44}
+                          disabled={!treePath || verdictPosting === treePath}
+                          onClick={() => void postVerdict(treePath, branchName, "changes_requested")}
+                        >
+                          Request changes
                         </Button>
                       </div>
-                      {worktreeExpanded[treePath] && diffText !== undefined && (
-                        <pre className={styles.diffPre}>{diffText || "(no uncommitted changes)"}</pre>
+                      {verdictMsg[treePath] && (
+                        <Caption1 role="status" className={styles.subtle}>
+                          {verdictMsg[treePath]}
+                        </Caption1>
+                      )}
+                      {expanded && data && (
+                        <>
+                          {data.stat && <pre className={styles.diffPre}>{data.stat}</pre>}
+                          {data.status && <pre className={styles.diffPre}>{data.status}</pre>}
+                          {files.length === 0 ? (
+                            <Caption1 className={styles.subtle}>
+                              {(data.diff || data.stat).trim()
+                                ? "No per-file hunks parsed."
+                                : "No diff hunks — clean worktree."}
+                            </Caption1>
+                          ) : (
+                            files.map((f) => {
+                              const fileKey = `${treePath}|${f.header}`;
+                              const fileOpen = Boolean(deliverableFileOpen[fileKey]);
+                              return (
+                                <div key={fileKey}>
+                                  <Button
+                                    size="small"
+                                    appearance="subtle"
+                                    className={styles.target44}
+                                    aria-expanded={fileOpen}
+                                    onClick={() =>
+                                      setDeliverableFileOpen((prev) => ({ ...prev, [fileKey]: !prev[fileKey] }))
+                                    }
+                                  >
+                                    {fileOpen ? "Hide " : "Show "}
+                                    {f.header}
+                                  </Button>
+                                  {fileOpen && <pre className={styles.diffPre}>{f.body}</pre>}
+                                </div>
+                              );
+                            })
+                          )}
+                        </>
                       )}
                     </div>
                   );

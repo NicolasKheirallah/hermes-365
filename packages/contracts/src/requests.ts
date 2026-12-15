@@ -359,6 +359,13 @@ export const CreateWorktreeBodySchema = z.object({
 });
 export type CreateWorktreeBody = z.infer<typeof CreateWorktreeBodySchema>;
 
+export const WorktreeVerdictBodySchema = z.object({
+  branchName: z.string().min(1).max(200),
+  verdict: z.enum(["approved", "changes_requested"]),
+  summary: z.string().max(2000).optional(),
+});
+export type WorktreeVerdictBody = z.infer<typeof WorktreeVerdictBodySchema>;
+
 export const UpdateProjectBodySchema = z.object({
   name: z.string().min(1).max(160).optional(),
   description: z.string().max(4000).optional(),

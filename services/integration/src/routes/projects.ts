@@ -8,8 +8,10 @@ import {
   PlannerPushBodySchema,
   UpdateProjectBodySchema,
   UpsertProjectBodySchema,
+  WorktreeVerdictBodySchema,
 } from "@hermes365/contracts";
 import { MicrosoftGraphClient } from "@hermes365/microsoft-graph";
+import { buildPullRequestReviewCard } from "@hermes365/teams-adapter";
 import { handleError, type ApiContext, type AuthenticatedRequest } from "./context.js";
 
 export function registerProjectsRoutes(app: Express, ctx: ApiContext): void {
@@ -343,6 +345,57 @@ export function registerProjectsRoutes(app: Express, ctx: ApiContext): void {
       handleError(err, res, req.correlationId);
     }
   });
+
+  // Worktree verdict: posts a PR-review card to the bound Teams conversation
+  // via the proactive sender (same latest-mapping pattern as discussions).
+  app.post(
+    "/api/v1/projects/:id/worktrees/verdict",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const project = projectService.listProjects().find((p) => p.id === req.params.id);
+      if (!project) {
+        res.status(404).json({ error: "Project not found" });
+        return;
+      }
+      const parsed = WorktreeVerdictBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid verdict payload", details: parsed.error.flatten() });
+        return;
+      }
+      const mapping = deps.store.listLatestConversationMapping();
+      if (!mapping) {
+        res.status(409).json({
+          error: "No Teams conversation is bound yet. Message the bot in Teams first, then post the verdict.",
+          code: "NO_TEAMS_CONVERSATION",
+        });
+        return;
+      }
+      try {
+        const card = buildPullRequestReviewCard({
+          branchName: parsed.data.branchName,
+          summary:
+            parsed.data.summary ??
+            `${parsed.data.branchName} reviewed from Hermes 365 Deliverables (${parsed.data.verdict === "approved" ? "approved" : "changes requested"}).`,
+          reviewerSlug: oidOf(req),
+          verdict: parsed.data.verdict,
+        });
+        await deps.proactiveSender.send({
+          conversationId: mapping.conversationId,
+          serviceUrl: mapping.serviceUrl,
+          card,
+        });
+        auditMutation(req, "worktree.verdict", parsed.data.branchName, project.id);
+        broadcastEvent({
+          type: "worktree.updated",
+          payload: { projectId: project.id, branchName: parsed.data.branchName },
+        });
+        res.json({ ok: true, verdict: parsed.data.verdict });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
 
   app.delete("/api/v1/projects/:id", requireEntraAuth, requireOwner, (req: AuthenticatedRequest, res: Response) => {
     const archived = deps.store.archiveProject(String(req.params.id));

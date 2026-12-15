@@ -219,6 +219,7 @@ export function buildOpenApiDocument(serverUrl = "http://127.0.0.1:3978"): Recor
       "/app/{splat}": { get: { summary: "SPA fallback for in-app routes", security: [] } },
       "/api/v1/skills/install": { post: { summary: "Install a Hermes skill by identifier (owner, confirmed)" } },
       "/api/v1/projects/{id}/worktrees/diff": { get: { summary: "Diff inspector data for one worktree" } },
+      "/api/v1/projects/{id}/worktrees/verdict": { post: { summary: "Post a worktree review verdict card to Teams" } },
       "/api/v1/projects/{id}/kanban/stats": { get: { summary: "Kanban board statistics" } },
       "/api/v1/projects/{id}/kanban/tasks/{taskId}/link": { post: { summary: "Link parent dependency" } },
       "/api/v1/projects/{id}/kanban/tasks/{taskId}/unlink": { post: { summary: "Unlink parent dependency" } },

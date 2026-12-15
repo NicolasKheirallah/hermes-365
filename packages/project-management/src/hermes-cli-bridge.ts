@@ -504,6 +504,12 @@ export class HermesCliBridge {
     return () => {
       if (stopped) return;
       stopped = true;
+      if (process.platform === "win32" && child.pid) {
+        // Shell-spawned .bat/.cmd shims run the real CLI as a grandchild;
+        // child.kill() would orphan it, and the orphan holds our stdout pipe
+        // open so 'close' never fires. Kill the whole tree instead.
+        execFile("taskkill", ["/pid", String(child.pid), "/t", "/f"], () => undefined);
+      }
       child.kill("SIGTERM");
       // Escalate: a SIGTERM-ignoring hung watch must not orphan per restart.
       killTimer = setTimeout(() => child.kill("SIGKILL"), 2_000);

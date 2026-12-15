@@ -642,7 +642,13 @@ export function AutomationsView({ api }: AutomationsViewProps) {
         </div>
         <pre className={styles.cronPre}>{cronStatus ?? "Loading scheduler status…"}</pre>
         <div>
-          <Button size="small" appearance="outline" className={styles.actionBtn} disabled={cronBusy} onClick={() => void loadDoctor()}>
+          <Button
+            size="small"
+            appearance="outline"
+            className={styles.actionBtn}
+            disabled={cronBusy}
+            onClick={() => void loadDoctor()}
+          >
             Run doctor
           </Button>
         </div>

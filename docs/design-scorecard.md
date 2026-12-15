@@ -398,3 +398,10 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   in-flight files untouched). Mean ≈8.8 (R45 reviewer 8.82).
   Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
   perf frontier unchanged.
+- Round 46 (2026-12-15): delta check only — parallel session independently
+  landed the Knowledge tabs scrollable-row fix (same prescription as R44
+  reviewer D4); verified by screenshot (single row, counts/icons hidden,
+  form pulled up ~72px) + Knowledge e2e green. Their project-management
+  parser refactor (uncommitted) left for their own commit. No lead code
+  changes this round. Mean ≈8.8 (R45 reviewer 8.82). Goal remains ACTIVE:
+  AT walkthrough, live Teams host, real-network perf frontier unchanged.

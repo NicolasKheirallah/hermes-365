@@ -61,10 +61,19 @@ const useStyles = makeStyles({
     minWidth: 0,
     "& [role='tab']": { minHeight: "36px" },
   },
+  // Single switching tabpanel holding each pane's content; mirrors the page
+  // flex rhythm so wrapping the former fragment changes no layout.
+  tabPanel: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "20px",
+    minWidth: 0,
+  },
   search: {
     minWidth: 0,
     flex: "1 1 180px",
-    minHeight: "36px",
+    minHeight: "44px",
+    "& input": { minHeight: "44px" },
   },
   list: {
     display: "flex",
@@ -116,6 +125,15 @@ const useStyles = makeStyles({
   },
   actionBtn: {
     minHeight: "44px",
+  },
+  detailsSummary: {
+    minHeight: "44px",
+    lineHeight: "44px",
+    cursor: "pointer",
+  },
+  dialogInput: {
+    minHeight: "44px",
+    "& input": { minHeight: "44px" },
   },
   subtle: {
     color: tokens.colorNeutralForeground3,
@@ -214,6 +232,10 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
 
   useEffect(() => {
     setProfileSlug(activeProfileSlug);
+    // A search/scope from the previous profile must not silently filter
+    // the newly selected profile's skills.
+    setQuery("");
+    setScopeFilter("all");
   }, [activeProfileSlug]);
 
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -314,9 +336,13 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
                 selectedOptions={[profileSlug]}
                 value={agents.find((a) => a.slug === profileSlug)?.displayName ?? profileSlug}
                 onOptionSelect={(_ev, data) => {
-                  if (typeof data.optionValue === "string") setProfileSlug(data.optionValue);
+                  if (typeof data.optionValue === "string") {
+                    setProfileSlug(data.optionValue);
+                    setQuery("");
+                    setScopeFilter("all");
+                  }
                 }}
-                style={{ flex: "0 1 200px", minWidth: 0, maxWidth: "280px", minHeight: "36px" }}
+                style={{ flex: "0 1 200px", minWidth: 0, maxWidth: "280px", minHeight: "44px" }}
               >
                 {agents.map((a) => (
                   <Option key={a.slug} value={a.slug} text={a.displayName}>
@@ -355,7 +381,7 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
             </Button>
           </div>
           <details>
-            <summary>Details</summary>
+            <summary className={styles.detailsSummary}>Details</summary>
             <Caption1 className={styles.subtle}>{loadError}</Caption1>
           </details>
         </div>
@@ -368,10 +394,18 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
             onTabSelect={(_ev, d) => setTab(d.value as "skills" | "toolsets" | "memory" | "artifacts")}
             aria-label="Capabilities sections"
           >
-            <Tab value="skills">Skills ({skills.length})</Tab>
-            <Tab value="toolsets">Toolsets ({toolsets.length})</Tab>
-            <Tab value="memory">Memory ({memories.length})</Tab>
-            <Tab value="artifacts">Artifacts ({artifacts.length})</Tab>
+            <Tab id="capabilities-tab-skills" value="skills">
+              Skills{loaded ? ` (${skills.length})` : ""}
+            </Tab>
+            <Tab id="capabilities-tab-toolsets" value="toolsets">
+              Toolsets{loaded ? ` (${toolsets.length})` : ""}
+            </Tab>
+            <Tab id="capabilities-tab-memory" value="memory">
+              Memory{loaded ? ` (${memories.length})` : ""}
+            </Tab>
+            <Tab id="capabilities-tab-artifacts" value="artifacts">
+              Artifacts{loaded ? ` (${artifacts.length})` : ""}
+            </Tab>
           </TabList>
         </div>
 
@@ -412,7 +446,12 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
           <Caption1 className={styles.subtle}>Loading capabilities for {profileSlug}…</Caption1>
         </div>
       ) : (
-        <>
+        <div
+          role="tabpanel"
+          id="capabilities-tabpanel"
+          aria-labelledby={`capabilities-tab-${tab}`}
+          className={styles.tabPanel}
+        >
           {tab === "skills" &&
             (filteredSkills.length === 0 ? (
               skills.length === 0 ? (
@@ -572,11 +611,19 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
                 >
                   Edit USER.md
                 </Button>
-                {memoryStatus && (
-                  <Caption1 className={styles.subtle} role="status">
-                    {memoryStatus}
-                  </Caption1>
-                )}
+                {memoryStatus &&
+                  (() => {
+                    const isMemoryError = memoryStatus.startsWith("We couldn't");
+                    return (
+                      <Caption1
+                        className={styles.subtle}
+                        role={isMemoryError ? "alert" : "status"}
+                        style={isMemoryError ? { color: tokens.colorPaletteRedForeground1 } : undefined}
+                      >
+                        {memoryStatus}
+                      </Caption1>
+                    );
+                  })()}
               </div>
 
               {editingMemory && (
@@ -631,7 +678,13 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
                           {mem.scope}
                         </Badge>
                       </div>
-                      <Caption1 className={styles.subtle} truncate wrap={false} style={{ minWidth: 0 }}>
+                      <Caption1
+                        className={styles.subtle}
+                        truncate
+                        wrap={false}
+                        style={{ minWidth: 0 }}
+                        title={mem.content || undefined}
+                      >
                         {mem.content.slice(0, 140) || "(empty)"}
                       </Caption1>
                       <Caption1 className={`${styles.subtle} ${styles.nums}`}>
@@ -675,6 +728,7 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
                         appearance="secondary"
                         className={styles.actionBtn}
                         disabled={!art.previewable}
+                        title={!art.previewable ? "Preview unavailable for this file type" : undefined}
                         aria-label={`Preview ${art.name}`}
                         onClick={() => {
                           const gen = loadGenRef.current;
@@ -699,7 +753,7 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
                 ))}
               </div>
             ))}
-        </>
+        </div>
       )}
 
       <Dialog
@@ -719,7 +773,10 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
               )}
             </DialogTitle>
             <DialogContent>
-              <pre className={styles.pre}>{inspectedSkill?.content}</pre>
+              {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable skill content must be keyboard-focusable to scroll */}
+              <section className={styles.pre} tabIndex={0} aria-label="Skill content">
+                {inspectedSkill?.content}
+              </section>
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" className={styles.actionBtn} onClick={() => setInspectedSkill(null)}>
@@ -756,22 +813,32 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
                 blocked, since Hermes 365 never passes --force.
               </Caption1>
               <Input
+                className={styles.dialogInput}
                 aria-label="Skill identifier"
                 placeholder="Skill identifier or SKILL.md URL"
                 value={installId}
                 onChange={(_ev, d) => setInstallId(d.value)}
               />
               <Input
+                className={styles.dialogInput}
                 aria-label="Install category (optional)"
                 placeholder="Category folder (optional)"
                 value={installCategory}
                 onChange={(_ev, d) => setInstallCategory(d.value)}
               />
-              {installMsg && (
-                <Text size={300} role="status">
-                  {installMsg}
-                </Text>
-              )}
+              {installMsg &&
+                (() => {
+                  const isInstallError = installMsg.startsWith("We couldn't");
+                  return (
+                    <Text
+                      size={300}
+                      role={isInstallError ? "alert" : "status"}
+                      style={isInstallError ? { color: tokens.colorPaletteRedForeground1 } : undefined}
+                    >
+                      {installMsg}
+                    </Text>
+                  );
+                })()}
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" className={styles.actionBtn} onClick={() => setInstallOpen(false)}>
@@ -819,7 +886,10 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
           <DialogBody>
             <DialogTitle style={{ overflowWrap: "anywhere" }}>{previewArtifact?.name}</DialogTitle>
             <DialogContent>
-              <pre className={styles.pre}>{previewArtifact?.content}</pre>
+              {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable artifact content must be keyboard-focusable to scroll */}
+              <section className={styles.pre} tabIndex={0} aria-label="Artifact content">
+                {previewArtifact?.content}
+              </section>
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" className={styles.actionBtn} onClick={() => setPreviewArtifact(null)}>

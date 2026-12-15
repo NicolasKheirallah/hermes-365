@@ -12,22 +12,24 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground1,
     wordBreak: "break-word",
   },
+  // Heading margins are 0: the root flex column gap (12px) is the single
+  // rhythm source, so headings do not sit tighter/looser than paragraphs.
   h1: {
-    margin: "12px 0 2px",
+    margin: 0,
     fontSize: tokens.fontSizeBase500,
     fontWeight: tokens.fontWeightSemibold,
     lineHeight: tokens.lineHeightBase500,
     letterSpacing: "-0.015em",
   },
   h2: {
-    margin: "10px 0 2px",
+    margin: 0,
     fontSize: tokens.fontSizeBase400,
     fontWeight: tokens.fontWeightSemibold,
     lineHeight: tokens.lineHeightBase400,
     letterSpacing: "-0.01em",
   },
   h3: {
-    margin: "8px 0 0",
+    margin: 0,
     fontSize: tokens.fontSizeBase300,
     fontWeight: tokens.fontWeightSemibold,
     lineHeight: tokens.lineHeightBase300,
@@ -41,7 +43,7 @@ const useStyles = makeStyles({
     paddingLeft: "20px",
     display: "flex",
     flexDirection: "column",
-    gap: "6px",
+    gap: "4px",
     lineHeight: tokens.lineHeightBase400,
   },
   ol: {
@@ -49,18 +51,21 @@ const useStyles = makeStyles({
     paddingLeft: "20px",
     display: "flex",
     flexDirection: "column",
-    gap: "6px",
+    gap: "4px",
     lineHeight: tokens.lineHeightBase400,
   },
   blockquote: {
     margin: 0,
-    paddingLeft: "16px",
-    borderLeft: `3px solid ${tokens.colorBrandStroke2}`,
+    paddingLeft: "12px",
+    // BrandStroke1 (not Stroke2): Stroke2 is a pale tint (#c5cbfa light)
+    // that nearly vanishes on white; Stroke1 keeps the quote rule visible
+    // in light/dark and resolves to white-on-black in high contrast.
+    borderLeft: `2px solid ${tokens.colorBrandStroke1}`,
     color: tokens.colorNeutralForeground2,
-    fontFamily: "tokens.fontFamilyBase",
+    fontFamily: tokens.fontFamilyBase,
     fontStyle: "italic",
-    fontSize: "1.05em",
-    lineHeight: "1.6",
+    fontSize: tokens.fontSizeBase300,
+    lineHeight: tokens.lineHeightBase400,
   },
   inlineCode: {
     fontFamily: tokens.fontFamilyMonospace,
@@ -68,6 +73,9 @@ const useStyles = makeStyles({
     padding: "1px 5px",
     borderRadius: tokens.borderRadiusSmall,
     backgroundColor: tokens.colorNeutralBackground3,
+    // Border delineates inline code in high contrast, where
+    // Background3 collapses to the same value as the surrounding surface.
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
     color: tokens.colorNeutralForeground1,
   },
   codeBlock: {
@@ -83,6 +91,9 @@ const useStyles = makeStyles({
     padding: "4px 10px",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     backgroundColor: tokens.colorNeutralBackground3,
+  },
+  copyButton: {
+    minHeight: "36px",
   },
   pre: {
     margin: 0,
@@ -100,11 +111,22 @@ const useStyles = makeStyles({
     ":hover": {
       color: tokens.colorBrandForegroundLinkHover,
     },
+    ":focus-visible": {
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+      outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "2px",
+      borderRadius: tokens.borderRadiusSmall,
+    },
+  },
+  codeLang: {
+    color: tokens.colorNeutralForeground2,
+    fontFamily: tokens.fontFamilyMonospace,
   },
   hr: {
     border: "none",
     borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
-    margin: "4px 0",
+    margin: 0,
   },
   tableWrap: {
     overflowX: "auto",
@@ -134,34 +156,55 @@ const useStyles = makeStyles({
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const styles = useStyles();
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const timerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => () => window.clearTimeout(timerRef.current), []);
 
   const handleCopy = () => {
-    void navigator.clipboard?.writeText(code).then(() => {
-      setCopied(true);
+    // Guarded like ErrorBoundary's copy: in webviews without clipboard
+    // permission writeText is absent and ?.then() would throw. Absence is a
+    // failure too — surface it on the button, don't silently return.
+    if (!navigator.clipboard?.writeText) {
+      setCopyFailed(true);
       window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => setCopied(false), 1600);
-    });
+      timerRef.current = window.setTimeout(() => setCopyFailed(false), 2500);
+      return;
+    }
+    void navigator.clipboard
+      .writeText(code)
+      .then(() => {
+        setCopyFailed(false);
+        setCopied(true);
+        window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(() => setCopied(false), 1600);
+      })
+      .catch(() => {
+        // Say so on the button instead of silently doing nothing.
+        setCopyFailed(true);
+        window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(() => setCopyFailed(false), 2500);
+      });
   };
 
   return (
     <div className={styles.codeBlock}>
       <div className={styles.codeHeader}>
-        <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>{lang || "code"}</Caption1>
+        <Caption1 className={styles.codeLang}>{lang || "code"}</Caption1>
         <Button
           size="small"
           appearance="subtle"
+          className={styles.copyButton}
           icon={copied ? <CheckmarkRegular /> : <CopyRegular />}
           onClick={handleCopy}
         >
-          {copied ? "Copied" : "Copy"}
+          {copied ? "Copied" : copyFailed ? "Copy failed" : "Copy"}
         </Button>
       </div>
-      <pre className={styles.pre}>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: horizontally scrollable code region must be keyboard-focusable to scroll */}
+      <section className={styles.pre} tabIndex={0} aria-label="Code block">
         <code>{code}</code>
-      </pre>
+      </section>
     </div>
   );
 }

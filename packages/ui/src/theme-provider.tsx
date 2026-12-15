@@ -25,14 +25,14 @@ export interface HermesThemeProviderProps {
   children: ReactNode;
 }
 
+// Module-level so every render passes a stable style object. 100% (not
+// 100vh/100vw) so mobile Teams webviews and browser chrome resizing never
+// create a phantom second scrollbar or jump the shell.
+const providerStyle = { height: "100%", width: "100%", overflow: "hidden" } as const;
+
 export function HermesThemeProvider({ themeMode, children }: HermesThemeProviderProps) {
   return (
-    <FluentProvider
-      theme={resolveTeamsTheme(themeMode)}
-      // 100% (not 100vh/100vw) so mobile Teams webviews and browser chrome
-      // resizing never create a phantom second scrollbar or jump the shell.
-      style={{ height: "100%", width: "100%", overflow: "hidden" }}
-    >
+    <FluentProvider theme={resolveTeamsTheme(themeMode)} style={providerStyle}>
       {children}
     </FluentProvider>
   );

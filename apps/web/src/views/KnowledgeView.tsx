@@ -54,6 +54,14 @@ const useStyles = makeStyles({
       "& [role='tab'] svg": { display: "none" },
     },
   },
+  // Single switching tabpanel holding each pane's content; mirrors the page
+  // flex rhythm so wrapping the pane conditionals changes no layout.
+  tabPanel: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "20px",
+    minWidth: 0,
+  },
   list: {
     display: "flex",
     flexDirection: "column",
@@ -72,6 +80,13 @@ const useStyles = makeStyles({
     paddingTop: "14px",
     borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
   },
+  // Programmatically associated form labels (htmlFor → input id): clicking
+  // the visible label focuses the field; required-ness is in the name.
+  fieldLabel: {
+    fontSize: tokens.fontSizeBase300,
+    fontWeight: tokens.fontWeightSemibold,
+    color: tokens.colorNeutralForeground1,
+  },
   banner: {
     padding: "10px 12px",
     borderRadius: tokens.borderRadiusMedium,
@@ -89,6 +104,7 @@ const useStyles = makeStyles({
   },
   actionBtn: {
     minHeight: "44px",
+    maxWidth: "100%",
     ":disabled": { color: tokens.colorNeutralForeground3 },
   },
   subtle: { color: tokens.colorNeutralForeground3 },
@@ -122,8 +138,8 @@ const useStyles = makeStyles({
     width: "100%",
   },
   textInput: {
-    minHeight: "36px",
-    "& input": { minHeight: "36px" },
+    minHeight: "44px",
+    "& input": { minHeight: "44px" },
   },
   inlineLink: {
     display: "inline-flex",
@@ -132,8 +148,8 @@ const useStyles = makeStyles({
     color: tokens.colorBrandForegroundLink,
   },
   detailsSummary: {
-    minHeight: "36px",
-    lineHeight: "36px",
+    minHeight: "44px",
+    lineHeight: "44px",
     cursor: "pointer",
   },
   docPanel: {
@@ -232,7 +248,9 @@ export function KnowledgeView({
   onConnectMicrosoft365,
   selectedProjectId,
   onSelectProject,
-  canWriteM365 = true,
+  // Fail-closed default (Round 48): M365 write UI only on a positive owner
+  // grant from the shell; the server still enforces.
+  canWriteM365 = false,
 }: KnowledgeViewProps) {
   const styles = useStyles();
   const mountStagger = ["", styles.mountIn40, styles.mountIn80, styles.mountIn120];
@@ -244,6 +262,7 @@ export function KnowledgeView({
   >([]);
   const [title, setTitle] = useState("");
   const [rationale, setRationale] = useState("");
+  const [decisionQuery, setDecisionQuery] = useState("");
 
   // SharePoint state
   const [spFiles, setSpFiles] = useState<
@@ -627,593 +646,670 @@ export function KnowledgeView({
           onTabSelect={(_ev, d) => setTab(d.value as "decisions" | "sharepoint" | "outlook")}
           aria-label="Knowledge tabs"
         >
-          <Tab value="decisions" icon={<BookOpenRegular />}>
+          <Tab id="knowledge-tab-decisions" value="decisions" icon={<BookOpenRegular />}>
             Decision Log <span data-tab-count>({decisions.length})</span>
           </Tab>
-          <Tab value="sharepoint" icon={<DocumentRegular />}>
+          <Tab id="knowledge-tab-sharepoint" value="sharepoint" icon={<DocumentRegular />}>
             SharePoint <span data-tab-count>({spFiles.length})</span>
           </Tab>
-          <Tab value="outlook" icon={<CalendarRegular />}>
+          <Tab id="knowledge-tab-outlook" value="outlook" icon={<CalendarRegular />}>
             Calendar & Outlook <span data-tab-count>({calendarEvents.length})</span>
           </Tab>
         </TabList>
       </div>
 
-      {tab === "decisions" && (
-        <>
-          {activeProjectId && decisionsLoaded && decisions.length === 0 && (
-            <EmptyState
-              icon={<BookOpenRegular />}
-              title="No decisions recorded yet"
-              description="Decisions you record below appear here with their rationale, so the team and future agents can see why things were decided."
-            />
-          )}
-          {activeProjectId ? (
+      <div role="tabpanel" id="knowledge-tabpanel" aria-labelledby={`knowledge-tab-${tab}`} className={styles.tabPanel}>
+        {tab === "decisions" && (
+          <>
+            {activeProjectId && decisionsLoaded && decisions.length === 0 && (
+              <EmptyState
+                icon={<BookOpenRegular />}
+                title="No decisions recorded yet"
+                description="Decisions you record below appear here with their rationale, so the team and future agents can see why things were decided."
+              />
+            )}
+            {activeProjectId ? (
+              <div className={styles.form}>
+                <Text weight="semibold" size={300}>
+                  Record a project decision
+                </Text>
+                <Caption1 className={styles.subtle}>
+                  Keep the title short. The rationale records why: the trade-offs and where the evidence came from.
+                </Caption1>
+                <label htmlFor="decision-title" className={styles.fieldLabel}>
+                  Decision title (required)
+                </label>
+                <Input
+                  id="decision-title"
+                  required
+                  className={styles.textInput}
+                  aria-label="Decision title"
+                  placeholder="Decision title (e.g. Tailscale ingress)"
+                  value={title}
+                  onChange={(_ev, d) => setTitle(d.value)}
+                />
+                <label htmlFor="decision-rationale" className={styles.fieldLabel}>
+                  Rationale (required)
+                </label>
+                <Textarea
+                  id="decision-rationale"
+                  required
+                  aria-label="Decision rationale"
+                  placeholder="Rationale, trade-offs, and provenance…"
+                  value={rationale}
+                  onChange={(_ev, d) => setRationale(d.value)}
+                />
+                <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                  <Button
+                    appearance="primary"
+                    size="small"
+                    className={styles.actionBtn}
+                    disabled={savingDecision || !title.trim() || !rationale.trim()}
+                    onClick={() => void handleAddDecision()}
+                  >
+                    Save decision
+                  </Button>
+                  {decisionMsg &&
+                    (() => {
+                      const isDecisionError = decisionMsg.startsWith("We couldn't");
+                      return (
+                        <Text
+                          size={300}
+                          role={isDecisionError ? "alert" : "status"}
+                          style={isDecisionError ? { color: tokens.colorPaletteRedForeground1 } : undefined}
+                        >
+                          {decisionMsg}
+                        </Text>
+                      );
+                    })()}
+                </div>
+              </div>
+            ) : (
+              <EmptyState
+                icon={<BookOpenRegular />}
+                title="No project selected"
+                description="Import or create a project in Projects to start recording decisions."
+              />
+            )}
+
+            {activeProjectId && !decisionsLoaded ? (
+              loadingBlock("Loading decisions")
+            ) : decisions.length === 0 ? null : (
+              <div className={styles.list}>
+                <Input
+                  aria-label="Search decisions"
+                  placeholder="Search decisions by title or rationale…"
+                  value={decisionQuery}
+                  onChange={(_ev, d) => setDecisionQuery(d.value)}
+                  style={{ maxWidth: "420px" }}
+                />
+                {decisions
+                  .filter((dec) =>
+                    decisionQuery.trim()
+                      ? `${dec.title} ${dec.rationale}`.toLowerCase().includes(decisionQuery.trim().toLowerCase())
+                      : true,
+                  )
+                  .map((dec, index) => (
+                    <div key={dec.id} className={`${styles.row} ${styles.mountIn} ${mountStagger[index % 4]}`}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                        <Text weight="semibold" size={300}>
+                          {dec.title}
+                        </Text>
+                        <Caption1 className={`${styles.subtle} ${styles.nums}`}>
+                          {new Date(dec.createdAt).toLocaleString()}
+                        </Caption1>
+                      </div>
+                      <Text size={300}>{dec.rationale}</Text>
+                      {dec.sourceUrl && (
+                        <Caption1>
+                          <a
+                            href={dec.sourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={styles.inlineLink}
+                            aria-label={`Open source for “${dec.title}” in a new tab`}
+                          >
+                            Source
+                          </a>
+                        </Caption1>
+                      )}
+                      {confirmingDeleteDecisionId === dec.id ? (
+                        <div className={styles.bannerRow}>
+                          <Text size={300}>Delete this decision? This can’t be undone.</Text>
+                          <Button
+                            size="small"
+                            appearance="primary"
+                            className={styles.actionBtn}
+                            id={`confirm-delete-decision-${dec.id}`}
+                            disabled={deletingDecisionId === dec.id}
+                            onClick={() => void handleDeleteDecision(dec.id)}
+                          >
+                            {deletingDecisionId === dec.id ? "Deleting…" : "Confirm delete"}
+                          </Button>
+                          <Button
+                            size="small"
+                            appearance="subtle"
+                            className={styles.actionBtn}
+                            disabled={deletingDecisionId === dec.id}
+                            onClick={() => {
+                              setConfirmingDeleteDecisionId(null);
+                              // Restore focus to the trigger that opened the confirm.
+                              window.setTimeout(() => {
+                                document.getElementById(`delete-decision-${dec.id}`)?.focus();
+                              }, 0);
+                            }}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      ) : (
+                        <div>
+                          <Button
+                            appearance="subtle"
+                            size="small"
+                            className={styles.actionBtn}
+                            id={`delete-decision-${dec.id}`}
+                            icon={<DeleteRegular />}
+                            aria-label={`Delete decision ${dec.title}`}
+                            onClick={() => setConfirmingDeleteDecisionId(dec.id)}
+                          >
+                            Delete
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                {decisionQuery.trim() &&
+                  decisions.filter((dec) =>
+                    `${dec.title} ${dec.rationale}`.toLowerCase().includes(decisionQuery.trim().toLowerCase()),
+                  ).length === 0 && (
+                    <Caption1 className={styles.subtle} role="status">
+                      No decisions match “{decisionQuery.trim()}”. Clear the search to see all {decisions.length}.
+                    </Caption1>
+                  )}
+              </div>
+            )}
+          </>
+        )}
+
+        {tab === "sharepoint" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
             <div className={styles.form}>
               <Text weight="semibold" size={300}>
-                Record a project decision
+                Publish Markdown document to SharePoint
               </Text>
               <Caption1 className={styles.subtle}>
-                Keep the title short. The rationale records why: the trade-offs and where the evidence came from.
+                Publishes to this project's SharePoint library. Only publish finalized briefs.
               </Caption1>
               <Input
                 className={styles.textInput}
-                aria-label="Decision title"
-                placeholder="Decision title (e.g. Tailscale ingress)"
-                value={title}
-                onChange={(_ev, d) => setTitle(d.value)}
+                aria-label="SharePoint file name"
+                placeholder="File name (e.g. architecture-brief.md)"
+                value={spDocName}
+                onChange={(_ev, d) => setSpDocName(d.value)}
               />
               <Textarea
-                aria-label="Decision rationale"
-                placeholder="Rationale, trade-offs, and provenance..."
-                value={rationale}
-                onChange={(_ev, d) => setRationale(d.value)}
+                aria-label="SharePoint document content"
+                rows={5}
+                placeholder="Markdown content..."
+                value={spDocContent}
+                onChange={(_ev, d) => setSpDocContent(d.value)}
               />
               <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
                 <Button
                   appearance="primary"
                   size="small"
                   className={styles.actionBtn}
-                  disabled={savingDecision || !title.trim() || !rationale.trim()}
-                  onClick={() => void handleAddDecision()}
+                  aria-describedby={!canWriteM365 ? "sp-owner-hint" : undefined}
+                  disabled={
+                    publishingSp || !canWriteM365 || !activeProjectId || !spDocName.trim() || !spDocContent.trim()
+                  }
+                  onClick={() => {
+                    if (publishingSp) return;
+                    setPublishingSp(true);
+                    void api
+                      .publishSharePointDocument(
+                        activeProjectId,
+                        [...spFolderStack.map((f) => f.name), spDocName.trim()].join("/"),
+                        spDocContent,
+                      )
+                      .then(() => {
+                        setSpMsg("Published to SharePoint.");
+                        setSpDocContent("");
+                        return api.listProjectSharePointFiles(activeProjectId, spFolderStack.at(-1)?.id);
+                      })
+                      .then((res) => {
+                        if (activeProjectIdRef.current === activeProjectId) {
+                          setSpFiles(res.documents);
+                          setSpTruncated(res.truncated);
+                        }
+                      })
+                      .catch((e) =>
+                        setSpMsg(
+                          `We couldn't publish to SharePoint. ${
+                            e instanceof Error
+                              ? e.message
+                              : "SharePoint publish requires delegated Graph token & bound SharePoint Site ID"
+                          }`,
+                        ),
+                      )
+                      .finally(() => setPublishingSp(false));
+                  }}
                 >
-                  Save decision
+                  Publish to SharePoint
                 </Button>
-                {decisionMsg && (
-                  <Text size={300} role="status">
-                    {decisionMsg}
-                  </Text>
+                {spMsg &&
+                  (() => {
+                    const isSpError = spMsg.startsWith("We couldn't");
+                    return (
+                      <Caption1
+                        className={styles.subtle}
+                        role={isSpError ? "alert" : "status"}
+                        style={isSpError ? { color: tokens.colorPaletteRedForeground1 } : undefined}
+                      >
+                        {spMsg}
+                      </Caption1>
+                    );
+                  })()}
+                {!canWriteM365 && (
+                  <Caption1 className={styles.subtle} id="sp-owner-hint">
+                    Owner role required for Microsoft 365 writes.
+                  </Caption1>
                 )}
               </div>
             </div>
-          ) : (
-            <EmptyState
-              icon={<BookOpenRegular />}
-              title="No project selected"
-              description="Import or create a project in Projects to start recording decisions."
-            />
-          )}
 
-          {activeProjectId && !decisionsLoaded ? (
-            loadingBlock("Loading decisions")
-          ) : decisions.length === 0 ? null : (
-            <div className={styles.list}>
-              {decisions.map((dec, index) => (
-                <div key={dec.id} className={`${styles.row} ${styles.mountIn} ${mountStagger[index % 4]}`}>
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
-                    <Text weight="semibold" size={300}>
-                      {dec.title}
-                    </Text>
-                    <Caption1 className={`${styles.subtle} ${styles.nums}`}>
-                      {new Date(dec.createdAt).toLocaleString()}
-                    </Caption1>
-                  </div>
-                  <Text size={300}>{dec.rationale}</Text>
-                  {dec.sourceUrl && (
-                    <Caption1>
-                      <a href={dec.sourceUrl} target="_blank" rel="noopener noreferrer" className={styles.inlineLink}>
-                        Source
-                      </a>
-                    </Caption1>
-                  )}
-                  {confirmingDeleteDecisionId === dec.id ? (
-                    <div className={styles.bannerRow}>
-                      <Text size={300}>Delete this decision?</Text>
-                      <Button
-                        size="small"
-                        appearance="primary"
-                        className={styles.actionBtn}
-                        id={`confirm-delete-decision-${dec.id}`}
-                        disabled={deletingDecisionId === dec.id}
-                        onClick={() => void handleDeleteDecision(dec.id)}
-                      >
-                        {deletingDecisionId === dec.id ? "Deleting…" : "Confirm delete"}
-                      </Button>
-                      <Button
-                        size="small"
-                        appearance="subtle"
-                        className={styles.actionBtn}
-                        disabled={deletingDecisionId === dec.id}
-                        onClick={() => {
-                          setConfirmingDeleteDecisionId(null);
-                          // Restore focus to the trigger that opened the confirm.
-                          window.setTimeout(() => {
-                            document.getElementById(`delete-decision-${dec.id}`)?.focus();
-                          }, 0);
-                        }}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  ) : (
-                    <div>
-                      <Button
-                        appearance="subtle"
-                        size="small"
-                        className={styles.actionBtn}
-                        id={`delete-decision-${dec.id}`}
-                        icon={<DeleteRegular />}
-                        aria-label={`Delete decision ${dec.title}`}
-                        onClick={() => setConfirmingDeleteDecisionId(dec.id)}
-                      >
-                        Delete
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </>
-      )}
-
-      {tab === "sharepoint" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-          <div className={styles.form}>
-            <Text weight="semibold" size={300}>
-              Publish Markdown document to SharePoint
-            </Text>
-            <Caption1 className={styles.subtle}>
-              Publishes to this project's SharePoint library. Only publish finalized briefs.
-            </Caption1>
-            <Input
-              className={styles.textInput}
-              aria-label="SharePoint file name"
-              placeholder="File name (e.g. architecture-brief.md)"
-              value={spDocName}
-              onChange={(_ev, d) => setSpDocName(d.value)}
-            />
-            <Textarea
-              aria-label="SharePoint document content"
-              rows={5}
-              placeholder="Markdown content..."
-              value={spDocContent}
-              onChange={(_ev, d) => setSpDocContent(d.value)}
-            />
-            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-              <Button
-                appearance="primary"
-                size="small"
-                className={styles.actionBtn}
-                aria-describedby={!canWriteM365 ? "sp-owner-hint" : undefined}
-                disabled={
-                  publishingSp || !canWriteM365 || !activeProjectId || !spDocName.trim() || !spDocContent.trim()
-                }
-                onClick={() => {
-                  if (publishingSp) return;
-                  setPublishingSp(true);
-                  void api
-                    .publishSharePointDocument(
-                      activeProjectId,
-                      [...spFolderStack.map((f) => f.name), spDocName.trim()].join("/"),
-                      spDocContent,
-                    )
-                    .then(() => {
-                      setSpMsg("Published to SharePoint.");
-                      setSpDocContent("");
-                      return api.listProjectSharePointFiles(activeProjectId, spFolderStack.at(-1)?.id);
-                    })
-                    .then((res) => {
-                      if (activeProjectIdRef.current === activeProjectId) {
-                        setSpFiles(res.documents);
-                        setSpTruncated(res.truncated);
-                      }
-                    })
-                    .catch((e) =>
-                      setSpMsg(
-                        `We couldn't publish to SharePoint. ${
-                          e instanceof Error
-                            ? e.message
-                            : "SharePoint publish requires delegated Graph token & bound SharePoint Site ID"
-                        }`,
-                      ),
-                    )
-                    .finally(() => setPublishingSp(false));
-                }}
-              >
-                Publish to SharePoint
-              </Button>
-              {spMsg && (
-                <Caption1 className={styles.subtle} role="status">
-                  {spMsg}
-                </Caption1>
-              )}
-              {!canWriteM365 && (
-                <Caption1 className={styles.subtle} id="sp-owner-hint">
-                  Owner role required for Microsoft 365 writes.
-                </Caption1>
-              )}
-            </div>
-          </div>
-
-          {sharePointError ? null : !spLoaded ? (
-            loadingBlock("Loading SharePoint files")
-          ) : spFiles.length === 0 ? (
-            <EmptyState
-              icon={<DocumentRegular />}
-              title="No SharePoint files listed"
-              description="Bind a SharePoint Site ID in Project Settings and grant delegated Graph permissions to browse project libraries."
-            />
-          ) : (
-            <div className={styles.list}>
-              {spFolderStack.length > 0 && (
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                  <Button
-                    appearance="subtle"
-                    size="small"
-                    className={styles.actionBtn}
-                    aria-label={
-                      spFolderStack.at(-2) ? `Back to ${spFolderStack.at(-2)?.name}` : "Back to SharePoint root folder"
-                    }
-                    onClick={() => {
-                      const parent = spFolderStack.at(-2);
-                      setSpFolderStack((prev) => prev.slice(0, -1));
-                      loadSharePoint(parent?.id);
-                    }}
-                  >
-                    Back
-                  </Button>
-                  <Caption1 className={styles.subtle}>{spFolderStack.map((f) => f.name).join(" / ")}</Caption1>
-                </div>
-              )}
-              {spTruncated && (
-                <Caption1 className={styles.subtle} role="status">
-                  Showing the first 1,000 items. The full folder listing was truncated.
-                </Caption1>
-              )}
-              {spFiles.map((f) => (
-                <div key={f.id} className={styles.row} aria-busy={spReadingId === f.id ? true : undefined}>
-                  {f.isFolder ? (
+            {sharePointError ? null : !spLoaded ? (
+              loadingBlock("Loading SharePoint files")
+            ) : spFiles.length === 0 ? (
+              <EmptyState
+                icon={<DocumentRegular />}
+                title="No SharePoint files listed"
+                description="Bind a SharePoint Site ID in Project Settings and grant delegated Graph permissions to browse project libraries."
+              />
+            ) : (
+              <div className={styles.list}>
+                {spFolderStack.length > 0 && (
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                     <Button
                       appearance="subtle"
                       size="small"
-                      className={styles.fileButton}
-                      icon={<FolderRegular />}
-                      aria-label={`Open folder ${f.name}`}
+                      className={styles.actionBtn}
+                      aria-label={
+                        spFolderStack.at(-2)
+                          ? `Back to ${spFolderStack.at(-2)?.name}`
+                          : "Back to SharePoint root folder"
+                      }
                       onClick={() => {
-                        setSpFolderStack((prev) => [...prev, { id: f.id, name: f.name }]);
-                        loadSharePoint(f.id);
+                        const parent = spFolderStack.at(-2);
+                        setSpFolderStack((prev) => prev.slice(0, -1));
+                        loadSharePoint(parent?.id);
                       }}
                     >
-                      <span className={styles.fileButtonContent}>
-                        <Text weight="medium" size={300}>
-                          {f.name}
-                        </Text>
-                        <Caption1 className={styles.subtle}>Folder</Caption1>
-                      </span>
+                      Back
                     </Button>
-                  ) : (
-                    <>
+                    <Caption1 className={styles.subtle} style={{ overflowWrap: "anywhere", minWidth: 0 }}>
+                      {spFolderStack.map((f) => f.name).join(" / ")}
+                    </Caption1>
+                  </div>
+                )}
+                {spTruncated && (
+                  <Caption1 className={styles.subtle} role="status">
+                    Showing the first 1,000 items. The full folder listing was truncated.
+                  </Caption1>
+                )}
+                {spFiles.map((f) => (
+                  <div key={f.id} className={styles.row} aria-busy={spReadingId === f.id ? true : undefined}>
+                    {f.isFolder ? (
                       <Button
                         appearance="subtle"
                         size="small"
                         className={styles.fileButton}
-                        aria-label={`Read document ${f.name}`}
-                        disabled={spReadingId === f.id}
-                        onClick={() => void handleReadSharePointFile(f)}
+                        icon={<FolderRegular />}
+                        aria-label={`Open folder ${f.name}`}
+                        onClick={() => {
+                          setSpFolderStack((prev) => [...prev, { id: f.id, name: f.name }]);
+                          loadSharePoint(f.id);
+                        }}
                       >
                         <span className={styles.fileButtonContent}>
                           <Text weight="medium" size={300}>
                             {f.name}
                           </Text>
-                          {f.lastModifiedDateTime && (
-                            <Caption1 className={`${styles.subtle} ${styles.nums}`}>
-                              Modified {new Date(f.lastModifiedDateTime).toLocaleString()}
-                            </Caption1>
-                          )}
+                          <Caption1 className={styles.subtle}>Folder</Caption1>
                         </span>
                       </Button>
-                      {spReadingId === f.id && (
-                        <div role="status" style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                          <Spinner size="tiny" />
-                          <Caption1 className={styles.subtle}>Reading document…</Caption1>
-                        </div>
-                      )}
-                      {f.webUrl && (
-                        <Caption1>
-                          <a href={f.webUrl} target="_blank" rel="noopener noreferrer" className={styles.inlineLink}>
-                            Open in SharePoint
-                          </a>
-                        </Caption1>
-                      )}
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {spReadError && spReadItem && (
-            <div role="alert" className={styles.banner}>
-              <div className={styles.bannerRow}>
-                <Text size={300} style={{ color: tokens.colorPaletteRedForeground1 }}>
-                  {spReadError.headline}
-                </Text>
-                <Button
-                  size="small"
-                  appearance="secondary"
-                  className={styles.actionBtn}
-                  disabled={spReadingId === spReadItem.id}
-                  onClick={() => void handleReadSharePointFile(spReadItem)}
-                >
-                  Retry
-                </Button>
-                <Button
-                  size="small"
-                  appearance="subtle"
-                  className={styles.actionBtn}
-                  onClick={handleCloseSharePointDocument}
-                >
-                  Close
-                </Button>
+                    ) : (
+                      <>
+                        <Button
+                          appearance="subtle"
+                          size="small"
+                          className={styles.fileButton}
+                          aria-label={`Read document ${f.name}`}
+                          disabled={spReadingId === f.id}
+                          onClick={() => void handleReadSharePointFile(f)}
+                        >
+                          <span className={styles.fileButtonContent}>
+                            <Text weight="medium" size={300}>
+                              {f.name}
+                            </Text>
+                            {f.lastModifiedDateTime && (
+                              <Caption1 className={`${styles.subtle} ${styles.nums}`}>
+                                Modified {new Date(f.lastModifiedDateTime).toLocaleString()}
+                              </Caption1>
+                            )}
+                          </span>
+                        </Button>
+                        {spReadingId === f.id && (
+                          <div role="status" style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                            <Spinner size="tiny" />
+                            <Caption1 className={styles.subtle}>Reading document…</Caption1>
+                          </div>
+                        )}
+                        {f.webUrl && (
+                          <Caption1>
+                            <a
+                              href={f.webUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={styles.inlineLink}
+                              aria-label={`Open ${f.name} in SharePoint in a new tab`}
+                            >
+                              Open in SharePoint
+                            </a>
+                          </Caption1>
+                        )}
+                      </>
+                    )}
+                  </div>
+                ))}
               </div>
-              <details>
-                <summary className={styles.detailsSummary}>Details</summary>
-                <Caption1 className={styles.subtle}>{spReadError.message}</Caption1>
-              </details>
-            </div>
-          )}
+            )}
 
-          {spReadItem && spReadContent !== null && (
-            <section ref={panelRef} aria-label={`Document content for ${spReadItem.name}`} className={styles.docPanel}>
-              <div className={styles.docHeader}>
-                <div className={styles.docTitle}>
-                  <Text size={200} weight="semibold" className={styles.subtle}>
-                    Document content (untrusted)
+            {spReadError && spReadItem && (
+              <div role="alert" className={styles.banner}>
+                <div className={styles.bannerRow}>
+                  <Text size={300} style={{ color: tokens.colorPaletteRedForeground1 }}>
+                    {spReadError.headline}
                   </Text>
-                  <Text weight="semibold" size={300}>
-                    {spReadItem.name}
-                  </Text>
-                </div>
-                <Button
-                  size="small"
-                  appearance="subtle"
-                  className={styles.actionBtn}
-                  onClick={handleCloseSharePointDocument}
-                >
-                  Close
-                </Button>
-              </div>
-              {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable document region must be keyboard-focusable to scroll */}
-              <section tabIndex={0} aria-label="Document content" className={styles.docBody}>
-                <pre style={{ margin: 0, font: "inherit" }}>{spReadContent}</pre>
-              </section>
-            </section>
-          )}
-        </div>
-      )}
-
-      {tab === "outlook" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-          <div className={styles.form}>
-            <Text weight="semibold" size={300}>
-              Create Outlook executive briefing draft
-            </Text>
-            <Caption1 className={styles.subtle}>
-              Drafts are saved to Outlook and never auto-sent. Add recipients, review the text, then save.
-            </Caption1>
-            <Input
-              className={styles.textInput}
-              aria-label="Email recipients"
-              placeholder="Recipients (comma-separated emails)"
-              value={draftTo}
-              onChange={(_ev, d) => setDraftTo(d.value)}
-            />
-            <Input
-              className={styles.textInput}
-              aria-label="Email subject"
-              placeholder="Email subject"
-              value={draftSubject}
-              onChange={(_ev, d) => setDraftSubject(d.value)}
-            />
-            <Textarea
-              aria-label="Briefing summary"
-              rows={5}
-              placeholder="Briefing summary..."
-              value={draftBody}
-              onChange={(_ev, d) => setDraftBody(d.value)}
-            />
-            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-              <Button
-                appearance="primary"
-                size="small"
-                className={styles.actionBtn}
-                icon={<MailRegular />}
-                aria-describedby={!canWriteM365 ? "outlook-owner-hint" : undefined}
-                disabled={
-                  savingOutlookDraft ||
-                  !canWriteM365 ||
-                  !activeProjectId ||
-                  !draftSubject.trim() ||
-                  !draftBody.trim() ||
-                  !draftTo
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean).length
-                }
-                onClick={() => {
-                  if (savingOutlookDraft || !canWriteM365) return;
-                  setSavingOutlookDraft(true);
-                  setDraftLink(null);
-                  void api
-                    .createOutlookDraft(
-                      activeProjectId,
-                      draftSubject.trim(),
-                      draftBody.trim(),
-                      draftTo
-                        .split(",")
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    )
-                    .then((draft) => {
-                      setOutlookMsg("Saved draft to Outlook (never auto-sent).");
-                      if (draft.webLink) setDraftLink(draft.webLink);
-                      setDraftSubject("");
-                      setDraftBody("");
-                    })
-                    .catch((e) =>
-                      setOutlookMsg(
-                        `We couldn't save that draft. ${
-                          e instanceof Error ? e.message : "Outlook draft requires delegated Mail.ReadWrite token"
-                        }`,
-                      ),
-                    )
-                    .finally(() => setSavingOutlookDraft(false));
-                }}
-              >
-                Save Outlook draft
-              </Button>
-              <Button
-                appearance="outline"
-                size="small"
-                className={styles.actionBtn}
-                onClick={async () => {
-                  const { projectName, calendarLines, statsLines, decisionLines } = await collectBriefingFacts();
-                  const lines: string[] = [
-                    `Executive briefing: ${projectName} (${new Date().toLocaleDateString()})`,
-                    "",
-                    `Upcoming calendar (${calendarEvents.length}):`,
-                    ...(calendarLines.length ? calendarLines : ["- (none scheduled)"]),
-                    "",
-                    `Kanban board status:`,
-                    ...statsLines,
-                    "",
-                    `Recent decisions (${decisions.length} loaded):`,
-                    ...(decisionLines.length ? decisionLines : ["- (none recorded yet)"]),
-                    "",
-                    "Status: prepared from Hermes 365 workspace data (calendar + decision log). Review before sending.",
-                  ];
-                  setDraftSubject(`Executive briefing: ${projectName}`);
-                  setDraftBody(lines.join("\n"));
-                  setOutlookMsg(
-                    "Briefing draft composed from calendar, Kanban stats, and decision log. Review, add recipients, then Save Outlook draft.",
-                  );
-                }}
-              >
-                Generate Briefing Draft
-              </Button>
-              <Button
-                appearance="outline"
-                size="small"
-                className={styles.actionBtn}
-                disabled={!activeProjectId || synthesizing}
-                onClick={() => void handleSynthesizeBriefing()}
-              >
-                {synthesizing ? "Synthesizing…" : "Synthesize with AI"}
-              </Button>
-              {synthesizing && (
-                <Button
-                  appearance="subtle"
-                  size="small"
-                  className={styles.actionBtn}
-                  onClick={() => synthesisAbortRef.current?.abort()}
-                >
-                  Stop
-                </Button>
-              )}
-              {outlookMsg && (
-                <Caption1 className={styles.subtle} role="status">
-                  {outlookMsg}
-                </Caption1>
-              )}
-              {draftLink && (
-                <Caption1>
-                  <a href={draftLink} target="_blank" rel="noopener noreferrer" className={styles.inlineLink}>
-                    Open draft in Outlook
-                  </a>
-                </Caption1>
-              )}
-              {!canWriteM365 && (
-                <Caption1 className={styles.subtle} id="outlook-owner-hint">
-                  Owner role required for Microsoft 365 writes.
-                </Caption1>
-              )}
-            </div>
-          </div>
-
-          {calendarError ? (
-            <div role="alert" className={styles.banner}>
-              <div className={styles.bannerRow}>
-                <Text size={300} style={{ color: tokens.colorPaletteRedForeground1 }}>
-                  We couldn't load your calendar.
-                </Text>
-                {calendarError.auth && onConnectMicrosoft365 && (
                   <Button
                     size="small"
-                    appearance="primary"
+                    appearance="secondary"
                     className={styles.actionBtn}
-                    onClick={onConnectMicrosoft365}
+                    disabled={spReadingId === spReadItem.id}
+                    onClick={() => void handleReadSharePointFile(spReadItem)}
                   >
-                    Connect Microsoft 365
+                    Retry
+                  </Button>
+                  <Button
+                    size="small"
+                    appearance="subtle"
+                    className={styles.actionBtn}
+                    onClick={handleCloseSharePointDocument}
+                  >
+                    Close
+                  </Button>
+                </div>
+                <details>
+                  <summary className={styles.detailsSummary}>Details</summary>
+                  <Caption1 className={styles.subtle}>{spReadError.message}</Caption1>
+                </details>
+              </div>
+            )}
+
+            {spReadItem && spReadContent !== null && (
+              <section
+                ref={panelRef}
+                aria-label={`Document content for ${spReadItem.name}`}
+                className={styles.docPanel}
+              >
+                <div className={styles.docHeader}>
+                  <div className={styles.docTitle}>
+                    <Text size={200} weight="semibold" className={styles.subtle}>
+                      Document content (untrusted)
+                    </Text>
+                    <Text weight="semibold" size={300}>
+                      {spReadItem.name}
+                    </Text>
+                  </div>
+                  <Button
+                    size="small"
+                    appearance="subtle"
+                    className={styles.actionBtn}
+                    onClick={handleCloseSharePointDocument}
+                  >
+                    Close
+                  </Button>
+                </div>
+                {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable document region must be keyboard-focusable to scroll */}
+                <section tabIndex={0} aria-label="Document content" className={styles.docBody}>
+                  <pre style={{ margin: 0, font: "inherit" }}>{spReadContent}</pre>
+                </section>
+              </section>
+            )}
+          </div>
+        )}
+
+        {tab === "outlook" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+            <div className={styles.form}>
+              <Text weight="semibold" size={300}>
+                Create Outlook executive briefing draft
+              </Text>
+              <Caption1 className={styles.subtle}>
+                Drafts are saved to Outlook and never auto-sent. Add recipients, review the text, then save.
+              </Caption1>
+              <Input
+                className={styles.textInput}
+                aria-label="Email recipients"
+                placeholder="Recipients (comma-separated emails)"
+                value={draftTo}
+                onChange={(_ev, d) => setDraftTo(d.value)}
+              />
+              <Input
+                className={styles.textInput}
+                aria-label="Email subject"
+                placeholder="Email subject"
+                value={draftSubject}
+                onChange={(_ev, d) => setDraftSubject(d.value)}
+              />
+              <Textarea
+                aria-label="Briefing summary"
+                rows={5}
+                placeholder="Briefing summary..."
+                value={draftBody}
+                onChange={(_ev, d) => setDraftBody(d.value)}
+              />
+              <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                <Button
+                  appearance="primary"
+                  size="small"
+                  className={styles.actionBtn}
+                  icon={<MailRegular />}
+                  aria-describedby={!canWriteM365 ? "outlook-owner-hint" : undefined}
+                  disabled={
+                    savingOutlookDraft ||
+                    !canWriteM365 ||
+                    !activeProjectId ||
+                    !draftSubject.trim() ||
+                    !draftBody.trim() ||
+                    !draftTo
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean).length
+                  }
+                  onClick={() => {
+                    if (savingOutlookDraft || !canWriteM365) return;
+                    setSavingOutlookDraft(true);
+                    setDraftLink(null);
+                    void api
+                      .createOutlookDraft(
+                        activeProjectId,
+                        draftSubject.trim(),
+                        draftBody.trim(),
+                        draftTo
+                          .split(",")
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      )
+                      .then((draft) => {
+                        setOutlookMsg("Saved draft to Outlook (never auto-sent).");
+                        if (draft.webLink) setDraftLink(draft.webLink);
+                        setDraftSubject("");
+                        setDraftBody("");
+                      })
+                      .catch((e) =>
+                        setOutlookMsg(
+                          `We couldn't save that draft. ${
+                            e instanceof Error ? e.message : "Outlook draft requires delegated Mail.ReadWrite token"
+                          }`,
+                        ),
+                      )
+                      .finally(() => setSavingOutlookDraft(false));
+                  }}
+                >
+                  Save Outlook draft
+                </Button>
+                <Button
+                  appearance="outline"
+                  size="small"
+                  className={styles.actionBtn}
+                  onClick={async () => {
+                    const { projectName, calendarLines, statsLines, decisionLines } = await collectBriefingFacts();
+                    const lines: string[] = [
+                      `Executive briefing: ${projectName} (${new Date().toLocaleDateString()})`,
+                      "",
+                      `Upcoming calendar (${calendarEvents.length}):`,
+                      ...(calendarLines.length ? calendarLines : ["- (none scheduled)"]),
+                      "",
+                      `Kanban board status:`,
+                      ...statsLines,
+                      "",
+                      `Recent decisions (${decisions.length} loaded):`,
+                      ...(decisionLines.length ? decisionLines : ["- (none recorded yet)"]),
+                      "",
+                      "Status: prepared from Hermes 365 workspace data (calendar + decision log). Review before sending.",
+                    ];
+                    setDraftSubject(`Executive briefing: ${projectName}`);
+                    setDraftBody(lines.join("\n"));
+                    setOutlookMsg(
+                      "Briefing draft composed from calendar, Kanban stats, and decision log. Review, add recipients, then Save Outlook draft.",
+                    );
+                  }}
+                >
+                  Generate Briefing Draft
+                </Button>
+                <Button
+                  appearance="outline"
+                  size="small"
+                  className={styles.actionBtn}
+                  disabled={!activeProjectId || synthesizing}
+                  onClick={() => void handleSynthesizeBriefing()}
+                >
+                  {synthesizing ? "Synthesizing…" : "Synthesize with AI"}
+                </Button>
+                {synthesizing && (
+                  <Button
+                    appearance="subtle"
+                    size="small"
+                    className={styles.actionBtn}
+                    onClick={() => synthesisAbortRef.current?.abort()}
+                  >
+                    Stop
                   </Button>
                 )}
-                <Button size="small" appearance="secondary" className={styles.actionBtn} onClick={loadCalendar}>
-                  Retry
-                </Button>
+                {outlookMsg &&
+                  (() => {
+                    const isOutlookError = outlookMsg.startsWith("We couldn't");
+                    return (
+                      <Caption1
+                        className={styles.subtle}
+                        role={isOutlookError ? "alert" : "status"}
+                        style={isOutlookError ? { color: tokens.colorPaletteRedForeground1 } : undefined}
+                      >
+                        {outlookMsg}
+                      </Caption1>
+                    );
+                  })()}
+                {draftLink && (
+                  <Caption1>
+                    <a href={draftLink} target="_blank" rel="noopener noreferrer" className={styles.inlineLink}>
+                      Open draft in Outlook
+                    </a>
+                  </Caption1>
+                )}
+                {!canWriteM365 && (
+                  <Caption1 className={styles.subtle} id="outlook-owner-hint">
+                    Owner role required for Microsoft 365 writes.
+                  </Caption1>
+                )}
               </div>
-              <details>
-                <summary className={styles.detailsSummary}>Details</summary>
-                <Caption1 className={styles.subtle}>{calendarError.message}</Caption1>
-              </details>
             </div>
-          ) : !calendarLoaded ? (
-            loadingBlock("Loading calendar")
-          ) : calendarEvents.length === 0 ? (
-            <EmptyState
-              icon={<CalendarRegular />}
-              title="No upcoming calendar events"
-              description="Grant Calendars.Read delegated Graph access to view upcoming meetings for prep."
-            />
-          ) : (
-            <div className={styles.list}>
-              {calendarTruncated && (
-                <Caption1 className={styles.subtle} role="status">
-                  Showing the first {calendarEvents.length} upcoming events — more are scheduled in the next 30 days.
-                </Caption1>
-              )}
-              {calendarEvents.map((ev) => (
-                <div key={ev.id} className={styles.row}>
-                  <Text weight="medium" size={300}>
-                    {ev.webLink ? (
-                      <a href={ev.webLink} target="_blank" rel="noopener noreferrer" className={styles.inlineLink}>
-                        {ev.subject}
-                      </a>
-                    ) : (
-                      ev.subject
-                    )}
+
+            {calendarError ? (
+              <div role="alert" className={styles.banner}>
+                <div className={styles.bannerRow}>
+                  <Text size={300} style={{ color: tokens.colorPaletteRedForeground1 }}>
+                    We couldn't load your calendar.
                   </Text>
-                  {ev.start && (
-                    <Caption1 className={`${styles.subtle} ${styles.nums}`}>
-                      {new Date(ev.start).toLocaleString()}
-                      {ev.end && <> – {new Date(ev.end).toLocaleString()}</>}
-                    </Caption1>
+                  {calendarError.auth && onConnectMicrosoft365 && (
+                    <Button
+                      size="small"
+                      appearance="primary"
+                      className={styles.actionBtn}
+                      onClick={onConnectMicrosoft365}
+                    >
+                      Connect Microsoft 365
+                    </Button>
                   )}
+                  <Button size="small" appearance="secondary" className={styles.actionBtn} onClick={loadCalendar}>
+                    Retry
+                  </Button>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+                <details>
+                  <summary className={styles.detailsSummary}>Details</summary>
+                  <Caption1 className={styles.subtle}>{calendarError.message}</Caption1>
+                </details>
+              </div>
+            ) : !calendarLoaded ? (
+              loadingBlock("Loading calendar")
+            ) : calendarEvents.length === 0 ? (
+              <EmptyState
+                icon={<CalendarRegular />}
+                title="No upcoming calendar events"
+                description="Grant Calendars.Read delegated Graph access to view upcoming meetings for prep."
+              />
+            ) : (
+              <div className={styles.list}>
+                {calendarTruncated && (
+                  <Caption1 className={styles.subtle} role="status">
+                    Showing the first {calendarEvents.length} upcoming events — more are scheduled in the next 30 days.
+                  </Caption1>
+                )}
+                {calendarEvents.map((ev) => (
+                  <div key={ev.id} className={styles.row}>
+                    <Text weight="medium" size={300}>
+                      {ev.webLink ? (
+                        <a href={ev.webLink} target="_blank" rel="noopener noreferrer" className={styles.inlineLink}>
+                          {ev.subject}
+                        </a>
+                      ) : (
+                        ev.subject
+                      )}
+                    </Text>
+                    {ev.start && (
+                      <Caption1 className={`${styles.subtle} ${styles.nums}`}>
+                        {new Date(ev.start).toLocaleString()}
+                        {ev.end && <> – {new Date(ev.end).toLocaleString()}</>}
+                      </Caption1>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

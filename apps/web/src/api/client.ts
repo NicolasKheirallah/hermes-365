@@ -317,6 +317,25 @@ export interface SystemMetricsDto {
   preRestoreSnapshotCount: number;
   deadLetteredApprovals: number;
   alerts: string[];
+  tokenUsageRecent?: Array<{
+    runId: string;
+    profileSlug: string;
+    projectId: string | null;
+    model: string | null;
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    reasoningTokens: number;
+    recordedAt: string;
+  }>;
+  unhandledRejections?: number;
+  telemetry?: {
+    provenance: "measured" | "estimated" | "unavailable";
+    observedAt: string;
+    unavailableSections?: string[];
+  };
   kanbanWatchesAlive: number | null;
   kanbanWatcherFailingBoards: string[];
 }
@@ -368,7 +387,12 @@ export class Hermes365ApiClient {
       headers.set("Content-Type", "application/json");
     }
 
-    let res = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
+    // Bounded wait: a wedged route must not hang the UI action forever.
+    // (Streaming endpoints — discussions/runs/audit download — use their own
+    // fetches with caller-owned signals and are exempt.)
+    const timeoutSignal = AbortSignal.timeout(120_000);
+    const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
+    let res = await fetch(`${this.baseUrl}${path}`, { ...init, headers, signal });
     if (!res.ok && res.status === 401 && !token) {
       // Tokenless first attempt: cold-start silent acquisition can lose its
       // first race (cache warming) and return null, producing a 401 banner
@@ -378,7 +402,7 @@ export class Hermes365ApiClient {
       if (retryToken) {
         void res.body?.cancel().catch(() => undefined);
         headers.set("Authorization", `Bearer ${retryToken}`);
-        res = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
+        res = await fetch(`${this.baseUrl}${path}`, { ...init, headers, signal });
       }
     }
     if (!res.ok) {

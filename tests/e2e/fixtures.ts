@@ -23,6 +23,9 @@ const healthFixture = {
   pendingApprovalsCount: { value: 0, unit: "approvals", provenance: "measured", observedAt: nowIso },
   activeRunsCount: { value: 0, unit: "runs", provenance: "measured", observedAt: nowIso },
   checkedAt: nowIso,
+  // The mocked session is a workspace owner (it approves and administers in
+  // other tests); the shell now fails closed when no principal is present.
+  principal: { oid: "33333333-3333-3333-3333-333333333333", role: "owner" },
   dbIntegrity: { ok: true, issueCount: 0, checkedAt: nowIso },
   tokenUsage: {
     inputTokens: 0,
@@ -202,6 +205,8 @@ export async function mockApi(page: Page): Promise<void> {
     },
   ];
   const sessionsFixture = [{ id: "sess-1", title: "Fixture session", updated_at: nowIso }];
+  // Stateful kanban task statuses so keyboard/drag move flows observe writes.
+  const kanbanStatusByTask: Record<string, string> = {};
   // Stateful jobs fixture so edit/delete flows observe their own writes.
   const jobsFixture = [
     {
@@ -277,12 +282,32 @@ export async function mockApi(page: Page): Promise<void> {
           {
             id: `task-${pid}`,
             title: `Fixture task for ${pid}`,
-            status: "todo",
+            status: kanbanStatusByTask[`task-${pid}`] ?? "todo",
             assignee: null,
             boardSlug: pid === "proj-2" ? "board-two" : "default",
           },
         ],
       });
+    }
+    const kanbanActionMatch = path.match(/^\/api\/v1\/projects\/([^/]+)\/kanban\/tasks\/([^/]+)\/([^/]+)$/);
+    if (kanbanActionMatch && route.request().method() === "POST") {
+      const taskId = decodeURIComponent(kanbanActionMatch[2] ?? "");
+      const action = decodeURIComponent(kanbanActionMatch[3] ?? "");
+      const statusByAction: Record<string, string> = {
+        specify: "todo",
+        schedule: "scheduled",
+        promote: "ready",
+        unblock: "ready",
+        block: "blocked",
+        reclaim: "ready",
+        "request-review": "review",
+        "reopen-review": "ready",
+        complete: "done",
+        "complete-force": "done",
+      };
+      const next = statusByAction[action];
+      if (next) kanbanStatusByTask[taskId] = next;
+      return fulfill({ ok: true });
     }
     if (path === "/api/v1/runs" && route.request().method() === "POST") {
       return fulfill({ runId: "run-brief-1", profileSlug: "chief-of-staff", status: "running" });
@@ -544,9 +569,34 @@ export async function mockApi(page: Page): Promise<void> {
         ],
       });
     }
+    if (/^\/api\/v1\/projects\/[^/]+\/worktrees$/.test(path) && route.request().method() === "POST") {
+      return fulfill(
+        { ok: true, destPath: "/tmp/hermes365-fixture-repo/.worktrees/h365-fixture", output: "worktree created" },
+        201,
+      );
+    }
     if (/^\/api\/v1\/projects\/[^/]+\/worktrees$/.test(path)) {
       return fulfill({
         worktrees: [{ path: "/tmp/hermes365-fixture-worktree", branch: "h365/fixture-deliverables" }],
+      });
+    }
+    if (/^\/api\/v1\/projects\/[^/]+$/.test(path) && route.request().method() === "PATCH") {
+      let patchBody: Record<string, unknown> = {};
+      try {
+        patchBody = (route.request().postDataJSON() as Record<string, unknown>) ?? {};
+      } catch {
+        patchBody = {};
+      }
+      return fulfill({
+        project: {
+          id: "proj-1",
+          slug: "fixture-project",
+          name: "Fixture Project",
+          status: "active",
+          chiefAgentSlug: "chief-of-staff",
+          updatedAt: nowIso,
+          ...patchBody,
+        },
       });
     }
     if (/^\/api\/v1\/projects\/[^/]+\/worktrees\/diff/.test(path)) {

@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Caption1, Dropdown, Option, makeStyles, tokens } from "@fluentui/react-components";
 
 const useStyles = makeStyles({
@@ -15,8 +16,8 @@ const useStyles = makeStyles({
   dropdown: {
     width: "100%",
     minHeight: "44px",
-    // House 36px floor for dropdown options (Fluent default renders 32px).
-    "& [role='option']": { minHeight: "36px" },
+    // House 44px floor for dropdown options (Fluent default renders 32px).
+    "& [role='option']": { minHeight: "44px" },
   },
 });
 
@@ -58,6 +59,11 @@ export function ProviderModelSelect({
   modelLabel = "Model",
 }: ProviderModelSelectProps) {
   const styles = useStyles();
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const providerSelectId = `h365-provider-${uid}`;
+  const providerLabelId = `h365-provider-label-${uid}`;
+  const modelSelectId = `h365-model-${uid}`;
+  const modelLabelId = `h365-model-label-${uid}`;
   const active = providers.find((p) => p.slug === provider) ?? providers[0];
   const modelOptions = (() => {
     const models = active?.models ?? [];
@@ -69,9 +75,12 @@ export function ProviderModelSelect({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
       <div className={styles.field}>
-        <Caption1 className={styles.fieldLabel}>{providerLabel}</Caption1>
+        <Caption1 id={providerLabelId} className={styles.fieldLabel}>
+          {providerLabel}
+        </Caption1>
         <Dropdown
-          aria-label={providerLabel}
+          id={providerSelectId}
+          aria-labelledby={providerLabelId}
           className={styles.dropdown}
           disabled={disabled || providers.length === 0}
           placeholder={providers.length === 0 ? "No providers available" : "Select a provider"}
@@ -83,18 +92,24 @@ export function ProviderModelSelect({
             onProviderChange(slug, next?.models[0] ?? "");
           }}
         >
-          {providers.map((p) => (
-            <Option key={p.slug} value={p.slug} text={p.name}>
-              {p.name}
-              {p.is_current ? " (current)" : ""}
-            </Option>
-          ))}
+          {providers.map((p) => {
+            const suffix = `${p.is_current ? " (current)" : ""}${p.authenticated === false ? " (not authenticated)" : ""}`;
+            return (
+              <Option key={p.slug} value={p.slug} text={`${p.name}${suffix}`}>
+                {p.name}
+                {suffix}
+              </Option>
+            );
+          })}
         </Dropdown>
       </div>
       <div className={styles.field}>
-        <Caption1 className={styles.fieldLabel}>{modelLabel}</Caption1>
+        <Caption1 id={modelLabelId} className={styles.fieldLabel}>
+          {modelLabel}
+        </Caption1>
         <Dropdown
-          aria-label={modelLabel}
+          id={modelSelectId}
+          aria-labelledby={modelLabelId}
           className={styles.dropdown}
           disabled={disabled || !active || modelOptions.length === 0}
           placeholder={active && modelOptions.length === 0 ? "No models for this provider" : "Select a model"}

@@ -163,10 +163,10 @@ test.describe("Hermes 365 SPA (mocked API fixtures)", () => {
     await page.goto("/app/");
     await page.getByRole("button", { name: "Knowledge", exact: true }).click();
     await page.getByRole("tab", { name: /SharePoint/ }).click();
-    // First SharePoint load legitimately outwaits the default 5s: client.request
-    // awaits the deduped boot silent attempt, which falls back to MSAL's silent
-    // iframe (CSP-blocked here) and only releases at its 10s hash timeout; the
-    // seeded-cache graph hit lands right after. Later loads are instant.
+    // First SharePoint load can outwait the default 5s: client.request awaits
+    // the deduped boot MSAL init for the seeded account (chunk load + init;
+    // the old silent-iframe leg was deleted in R38 and cold boots skip MSAL
+    // entirely per R39 — see teams-auth.ts). Later loads are instant.
     await expect(page.getByText("Reports", { exact: true })).toBeVisible({ timeout: 20_000 });
     await page.getByRole("button", { name: "Open folder Reports" }).click();
     await expect(page.getByText("Board minutes.md")).toBeVisible();
@@ -187,6 +187,72 @@ test.describe("narrow viewport (Teams pane)", () => {
     await expect(page.getByRole("heading", { name: "What should your agents work on?" })).toBeVisible();
     // Narrow Teams panes are first-class: the document itself must not
     // overflow horizontally (inner regions scroll instead).
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+    await expectNoSeriousAxe(page);
+  });
+});
+
+test.describe("375px pane (Round 48 responsive proof)", () => {
+  test.use({ viewport: { width: 375, height: 667 } });
+  test("shell and Kanban fit a 375px pane without horizontal overflow", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/app/");
+    await expect(page.getByRole("heading", { name: "What should your agents work on?" })).toBeVisible();
+    const homeOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(homeOverflow).toBeLessThanOrEqual(0);
+    await expectNoSeriousAxe(page);
+    await page.getByRole("button", { name: "Kanban", exact: true }).click();
+    // Generous timeout: first board load under full-suite CPU contention can
+    // exceed the 5s default (same pattern as the SharePoint test above).
+    await expect(page.getByText("Fixture task for proj-1")).toBeVisible({ timeout: 15_000 });
+    const kanbanOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(kanbanOverflow).toBeLessThanOrEqual(0);
+    await expectNoSeriousAxe(page);
+    // ≤640px the rail is a bottom bar carrying only primary views +
+    // Approvals + More; Diagnostics lives behind the palette (the mobile
+    // overflow path), so navigate via More → search → Enter.
+    await page.getByRole("button", { name: "More views — open search" }).click();
+    await page.getByRole("combobox", { name: "Command palette search" }).fill("Diagnostics");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Database Integrity")).toBeVisible();
+    const diagOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(diagOverflow).toBeLessThanOrEqual(0);
+    await expectNoSeriousAxe(page);
+  });
+});
+
+test.describe("1920px wide", () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+  test("shell renders at full desktop width without horizontal overflow", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/app/");
+    await expect(page.getByRole("heading", { name: "What should your agents work on?" })).toBeVisible();
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+    await expectNoSeriousAxe(page);
+  });
+});
+
+test.describe("200% zoom emulation (Round 50)", () => {
+  // 960 CSS px wide at deviceScaleFactor 2 ≈ a 1920px display at 200% browser
+  // zoom: layout must not overflow and axe must stay clean at the zoomed
+  // effective width.
+  test.use({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 2 });
+  test("shell fits at 200% zoom without horizontal overflow", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/app/");
+    await expect(page.getByRole("heading", { name: "What should your agents work on?" })).toBeVisible();
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
@@ -272,6 +338,21 @@ test.describe("every view passes axe (dark scheme)", () => {
     await expectNoSeriousAxe(page);
   });
 
+  test("Kanban card keyboard model: Ctrl+ArrowRight moves card and restores focus", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Kanban", exact: true }).click();
+    const title = page.locator('[data-kanban-task-title="task-proj-1"]');
+    await expect(title).toBeVisible();
+    await title.focus();
+    await page.keyboard.press("Control+ArrowRight");
+    await expect(page.getByText("Moved to Scheduled.")).toBeVisible();
+    // Focus returns to the moved card's title button after reload.
+    await expect(page.locator(":focus")).toHaveAttribute("data-kanban-task-title", "task-proj-1");
+    await title.press("ArrowDown");
+    await expectNoSeriousAxe(page);
+  });
+
   test("Approvals view passes axe", async ({ page }) => {
     await mockApi(page);
     await page.goto("/app/");
@@ -291,6 +372,20 @@ test.describe("appearance and shell toggles", () => {
     await expectNoSeriousAxe(page);
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await expect(page.getByRole("heading", { name: "What should your agents work on?" })).toBeVisible();
+    await expectNoSeriousAxe(page);
+  });
+
+  test("high contrast with command palette open passes axe", async ({ page }) => {
+    // Round 48 regression: the palette selected row used the HC cyan fill
+    // (#1aebff) with white text; axe must stay clean with the palette open.
+    await mockApi(page);
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Diagnostics", exact: true }).click();
+    await expect(page.getByText("Database Integrity")).toBeVisible();
+    await page.getByRole("button", { name: "High Contrast", exact: true }).click();
+    await page.getByRole("button", { name: "Home", exact: true }).click();
+    await page.getByRole("button", { name: /Search agents, projects, or views/i }).click();
+    await expect(page.getByRole("combobox", { name: /Command palette search/i })).toBeVisible();
     await expectNoSeriousAxe(page);
   });
 

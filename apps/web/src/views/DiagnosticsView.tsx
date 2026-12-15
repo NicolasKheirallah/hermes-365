@@ -21,7 +21,7 @@ import {
   StopRegular,
 } from "@fluentui/react-icons";
 import type { HealthDetailed, ProjectContext } from "@hermes365/contracts";
-import { PageHeader, SERIF_ACCENT_FONT, type TeamsThemeMode } from "@hermes365/ui";
+import { EmptyState, PageHeader, type TeamsThemeMode } from "@hermes365/ui";
 import { ApiError, type Hermes365ApiClient, type SystemMetricsDto } from "../api/client.js";
 
 const useStyles = makeStyles({
@@ -69,6 +69,11 @@ const useStyles = makeStyles({
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     flexWrap: "wrap",
   },
+  fieldLabel: {
+    fontSize: tokens.fontSizeBase300,
+    fontWeight: tokens.fontWeightSemibold,
+    color: tokens.colorNeutralForeground1,
+  },
   formRow: {
     display: "flex",
     gap: "8px",
@@ -108,10 +113,12 @@ const useStyles = makeStyles({
   nums: {
     fontVariantNumeric: "tabular-nums",
   },
+  // Metrics are data, not the editorial accent: mono tabular numerals in
+  // the UI foreground (DESIGN.md reserves italic serif for Hermes's voice).
   metricNumeral: {
-    fontFamily: SERIF_ACCENT_FONT,
-    fontStyle: "italic",
-    fontSize: "15px",
+    fontFamily: tokens.fontFamilyMonospace,
+    fontSize: "13px",
+    fontVariantNumeric: "tabular-nums",
     color: tokens.colorNeutralForeground1,
   },
   warningList: {
@@ -127,12 +134,12 @@ const useStyles = makeStyles({
     color: tokens.colorPaletteYellowForeground1,
   },
   textInput: {
-    minHeight: "36px",
-    "& input": { minHeight: "36px" },
+    minHeight: "44px",
+    "& input": { minHeight: "44px" },
   },
   detailsSummary: {
-    minHeight: "36px",
-    lineHeight: "36px",
+    minHeight: "44px",
+    lineHeight: "44px",
     cursor: "pointer",
   },
 });
@@ -209,6 +216,8 @@ export function DiagnosticsView({
   const [newName, setNewName] = useState("");
   const [newRole, setNewRole] = useState<"owner" | "collaborator" | "viewer">("collaborator");
   const [backups, setBackups] = useState<Array<{ file: string; bytes: number; modifiedAt: string }>>([]);
+  const [backupsError, setBackupsError] = useState<{ headline: string; detail: string | null } | null>(null);
+  const [confirmingDeletePrincipalOid, setConfirmingDeletePrincipalOid] = useState<string | null>(null);
   const [confirmRestoreFile, setConfirmRestoreFile] = useState<string | null>(null);
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [principalsLoaded, setPrincipalsLoaded] = useState(false);
@@ -293,16 +302,43 @@ export function DiagnosticsView({
       .finally(() => setMetricsLoaded(true));
   }, [api]);
 
+  const loadBackups = useCallback(() => {
+    void api
+      .listBackups()
+      .then((list) => {
+        setBackups(list);
+        setBackupsError(null);
+      })
+      .catch((e) => {
+        setBackups([]);
+        setBackupsError({
+          headline: "We couldn't load backups.",
+          detail: e instanceof Error ? e.message : "Could not load backups.",
+        });
+      })
+      .finally(() => setBackupsLoaded(true));
+  }, [api]);
+
+  // Move focus into the two-step confirm clusters when they open (the
+  // trigger buttons unmount, which would otherwise drop focus to <body>).
+  useEffect(() => {
+    if (confirmRestoreFile) {
+      document.getElementById(`confirm-restore-${confirmRestoreFile}`)?.focus();
+    }
+  }, [confirmRestoreFile]);
+
+  useEffect(() => {
+    if (confirmingDeletePrincipalOid) {
+      document.getElementById(`confirm-delete-principal-${confirmingDeletePrincipalOid}`)?.focus();
+    }
+  }, [confirmingDeletePrincipalOid]);
+
   const loadOps = useCallback(() => {
     loadRuns();
     loadPrincipals();
     loadMetrics();
-    void api
-      .listBackups()
-      .then(setBackups)
-      .catch(() => undefined)
-      .finally(() => setBackupsLoaded(true));
-  }, [api, loadRuns, loadPrincipals, loadMetrics]);
+    loadBackups();
+  }, [loadRuns, loadPrincipals, loadMetrics, loadBackups]);
 
   useEffect(() => {
     loadOps();
@@ -368,11 +404,11 @@ export function DiagnosticsView({
   const tokenProvenance = health?.tokenUsage?.provenance;
 
   const metricsTokenUsageLabel =
-    metrics?.tokenUsage.provenance === "measured" &&
+    (metrics?.tokenUsage.provenance === "measured" || metrics?.tokenUsage.provenance === "estimated") &&
     metrics.tokenUsage.inputTokens !== undefined &&
     metrics.tokenUsage.outputTokens !== undefined &&
     metrics.tokenUsage.totalTokens !== undefined
-      ? `${metrics.tokenUsage.inputTokens.toLocaleString()} in · ${metrics.tokenUsage.outputTokens.toLocaleString()} out · ${metrics.tokenUsage.totalTokens.toLocaleString()} total${metrics.tokenUsage.cacheReadTokens ? ` · ${metrics.tokenUsage.cacheReadTokens.toLocaleString()} cache-read` : ""}${metrics.tokenUsage.cacheWriteTokens ? ` · ${metrics.tokenUsage.cacheWriteTokens.toLocaleString()} cache-write` : ""}${metrics.tokenUsage.reasoningTokens ? ` · ${metrics.tokenUsage.reasoningTokens.toLocaleString()} reasoning` : ""} (${metrics.tokenUsage.runsObserved} run(s) observed)`
+      ? `${metrics.tokenUsage.inputTokens.toLocaleString()} in · ${metrics.tokenUsage.outputTokens.toLocaleString()} out · ${metrics.tokenUsage.totalTokens.toLocaleString()} total${metrics.tokenUsage.cacheReadTokens ? ` · ${metrics.tokenUsage.cacheReadTokens.toLocaleString()} cache-read` : ""}${metrics.tokenUsage.cacheWriteTokens ? ` · ${metrics.tokenUsage.cacheWriteTokens.toLocaleString()} cache-write` : ""}${metrics.tokenUsage.reasoningTokens ? ` · ${metrics.tokenUsage.reasoningTokens.toLocaleString()} reasoning` : ""} (${metrics.tokenUsage.runsObserved} run(s) observed, ${metrics.tokenUsage.provenance})`
       : null;
 
   const loadingBlock = (label: string, height = "48px") => (
@@ -534,7 +570,7 @@ export function DiagnosticsView({
         </div>
       )}
       {status?.kind === "success" && (
-        <Caption1 className={styles.mono} role="status" style={{ color: tokens.colorBrandForeground1 }}>
+        <Caption1 role="status" style={{ color: tokens.colorBrandForeground1 }}>
           {status.headline}
         </Caption1>
       )}
@@ -682,6 +718,7 @@ export function DiagnosticsView({
             <Button
               size="small"
               appearance="subtle"
+              className={styles.actionBtn}
               onClick={() => {
                 setSelectedPerson(null);
                 setNewOid("");
@@ -737,9 +774,13 @@ export function DiagnosticsView({
         )}
         <details>
           <summary className={styles.detailsSummary}>Enter object ID manually</summary>
+          <label htmlFor="diag-manual-oid" className={styles.fieldLabel} style={{ display: "block", marginTop: "8px" }}>
+            Entra object ID (OID)
+          </label>
           <Input
+            id="diag-manual-oid"
             className={styles.textInput}
-            style={{ width: "100%", minWidth: 0, marginTop: "8px" }}
+            style={{ width: "100%", minWidth: 0, marginTop: "4px" }}
             aria-label="Entra object ID for this person"
             placeholder="Entra object ID (OID)…"
             value={newOid}
@@ -747,7 +788,11 @@ export function DiagnosticsView({
           />
         </details>
         <div className={styles.formRow}>
+          <label htmlFor="diag-display-name" className={styles.fieldLabel}>
+            Display name
+          </label>
           <Input
+            id="diag-display-name"
             className={styles.textInput}
             style={{ flex: "1 1 160px", minWidth: 0 }}
             aria-label="Display name"
@@ -766,7 +811,7 @@ export function DiagnosticsView({
                 appearance={newRole === r ? "primary" : "outline"}
                 onClick={() => setNewRole(r)}
               >
-                {r}
+                {r.charAt(0).toUpperCase() + r.slice(1)}
               </Button>
             ))}
           </div>
@@ -799,23 +844,56 @@ export function DiagnosticsView({
                     {p.entraOid}
                   </Caption1>
                 </div>
-                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
                   <Badge appearance="tint" size="small">
                     {p.role}
                   </Badge>
-                  <Button
-                    size="small"
-                    appearance="subtle"
-                    className={styles.actionBtn}
-                    icon={<DeleteRegular />}
-                    aria-label={`Remove ${p.displayName || p.entraOid}`}
-                    onClick={() =>
-                      void api
-                        .deletePrincipal(p.entraOid)
-                        .then(loadOps)
-                        .catch((e) => fail("We couldn't remove that person.", e, "Could not remove principal."))
-                    }
-                  />
+                  {confirmingDeletePrincipalOid === p.entraOid ? (
+                    <>
+                      <Caption1 className={styles.dangerText} role="status">
+                        Remove {p.displayName || p.entraOid}? They will lose access immediately.
+                      </Caption1>
+                      <Button
+                        size="small"
+                        appearance="primary"
+                        className={styles.actionBtn}
+                        id={`confirm-delete-principal-${p.entraOid}`}
+                        aria-label={`Confirm remove ${p.displayName || p.entraOid}`}
+                        onClick={() => {
+                          setConfirmingDeletePrincipalOid(null);
+                          void api
+                            .deletePrincipal(p.entraOid)
+                            .then(loadOps)
+                            .catch((e) => fail("We couldn't remove that person.", e, "Could not remove principal."));
+                        }}
+                      >
+                        Confirm remove
+                      </Button>
+                      <Button
+                        size="small"
+                        appearance="subtle"
+                        className={styles.actionBtn}
+                        onClick={() => {
+                          setConfirmingDeletePrincipalOid(null);
+                          window.setTimeout(() => {
+                            document.getElementById(`delete-principal-${p.entraOid}`)?.focus();
+                          }, 0);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      size="small"
+                      appearance="subtle"
+                      className={styles.actionBtn}
+                      id={`delete-principal-${p.entraOid}`}
+                      icon={<DeleteRegular />}
+                      aria-label={`Remove ${p.displayName || p.entraOid}`}
+                      onClick={() => setConfirmingDeletePrincipalOid(p.entraOid)}
+                    />
+                  )}
                 </div>
               </div>
             ))}
@@ -894,7 +972,8 @@ export function DiagnosticsView({
                 )}
               </div>
             )}
-            {health?.tokenUsage?.byProfile &&
+            {(tokenProvenance === "measured" || tokenProvenance === "estimated") &&
+              health?.tokenUsage?.byProfile &&
               Object.entries(health.tokenUsage.byProfile)
                 .sort((a, b) => b[1].totalTokens - a[1].totalTokens)
                 .slice(0, 5)
@@ -907,7 +986,8 @@ export function DiagnosticsView({
                     </Caption1>
                   </div>
                 ))}
-            {health?.tokenUsage?.byProject &&
+            {(tokenProvenance === "measured" || tokenProvenance === "estimated") &&
+              health?.tokenUsage?.byProject &&
               Object.entries(health.tokenUsage.byProject)
                 .sort((a, b) => b[1].totalTokens - a[1].totalTokens)
                 .slice(0, 5)
@@ -1024,14 +1104,27 @@ export function DiagnosticsView({
           Restoring replaces the active database after the service restarts. Take a fresh Backup SQLite first if you're
           unsure.
         </Caption1>
+        {scopedBanner(backupsError, loadBackups)}
         {!backupsLoaded ? (
           loadingBlock("Loading backups", "40px")
+        ) : backups.length === 0 && backupsError ? (
+          <EmptyState
+            variant="error"
+            icon={<DatabaseRegular />}
+            title="Backup list unavailable"
+            description="Use Retry above; this does not mean no backups exist."
+          />
         ) : backups.length === 0 ? (
           <Caption1 className={styles.subtle}>
             No backups yet. Choose Backup SQLite above to create the first snapshot.
           </Caption1>
         ) : (
           <div className={styles.list}>
+            {backups.length > 5 && (
+              <Caption1 className={`${styles.subtle} ${styles.nums}`}>
+                Showing the first 5 of {backups.length} backups.
+              </Caption1>
+            )}
             {backups.slice(0, 5).map((b) => (
               <div key={b.file} className={styles.row}>
                 <div>
@@ -1043,7 +1136,8 @@ export function DiagnosticsView({
                   </Caption1>
                   {confirmRestoreFile === b.file && (
                     <Caption1 className={styles.dangerText} role="status">
-                      Restore {b.file}? It is staged now and applied when the service restarts.
+                      Stage this restore? The active database is replaced only when the service restarts; the current
+                      database is kept as a pre-restore snapshot.
                     </Caption1>
                   )}
                 </div>
@@ -1054,7 +1148,12 @@ export function DiagnosticsView({
                         size="small"
                         appearance="subtle"
                         className={styles.actionBtn}
-                        onClick={() => setConfirmRestoreFile(null)}
+                        onClick={() => {
+                          setConfirmRestoreFile(null);
+                          window.setTimeout(() => {
+                            document.getElementById(`restore-backup-${b.file}`)?.focus();
+                          }, 0);
+                        }}
                       >
                         Cancel
                       </Button>
@@ -1062,17 +1161,22 @@ export function DiagnosticsView({
                         size="small"
                         appearance="primary"
                         className={styles.actionBtn}
+                        id={`confirm-restore-${b.file}`}
+                        aria-label={`Stage restore of ${b.file}`}
                         onClick={() => {
                           setConfirmRestoreFile(null);
                           void api
                             .restoreBackup(b.file)
-                            .then(() =>
-                              succeed("Restore staged. Restart the Hermes 365 integration service to apply it."),
-                            )
+                            .then(() => {
+                              succeed("Restore staged. Restart the Hermes 365 integration service to apply it.");
+                              window.setTimeout(() => {
+                                document.getElementById(`restore-backup-${b.file}`)?.focus();
+                              }, 0);
+                            })
                             .catch((e) => fail("We couldn't stage that restore.", e, "Restore staging failed."));
                         }}
                       >
-                        Confirm Restore
+                        Stage restore
                       </Button>
                     </>
                   ) : (
@@ -1080,6 +1184,8 @@ export function DiagnosticsView({
                       size="small"
                       appearance="outline"
                       className={styles.actionBtn}
+                      id={`restore-backup-${b.file}`}
+                      aria-label={`Restore ${b.file}`}
                       onClick={() => setConfirmRestoreFile(b.file)}
                     >
                       Restore…

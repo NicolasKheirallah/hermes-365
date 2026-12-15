@@ -116,16 +116,16 @@ const useStyles = makeStyles({
     minWidth: 0,
     maxWidth: "380px",
     width: "100%",
-    minHeight: "36px",
-    "& input": { minHeight: "36px" },
+    minHeight: "44px",
+    "& input": { minHeight: "44px" },
   },
   textInput: {
-    minHeight: "36px",
-    "& input": { minHeight: "36px" },
+    minHeight: "44px",
+    "& input": { minHeight: "44px" },
   },
   detailsSummary: {
-    minHeight: "36px",
-    lineHeight: "36px",
+    minHeight: "44px",
+    lineHeight: "44px",
     cursor: "pointer",
   },
   // Mount stagger: fade + 6px rise, transform/opacity only, fill backwards so
@@ -175,6 +175,9 @@ export function AutomationsView({ api }: AutomationsViewProps) {
   // In-flight guard: fields clear only on success, so without this a second
   // click re-posts the identical create/update payload.
   const [mutating, setMutating] = useState(false);
+  // Per-job in-flight guard for pause/resume/run so a double-click cannot
+  // race the same job (e.g. pause then resume before either lands).
+  const [jobActionId, setJobActionId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [filterQuery, setFilterQuery] = useState("");
 
@@ -254,13 +257,17 @@ export function AutomationsView({ api }: AutomationsViewProps) {
     });
 
   const act = async (jobId: string, action: "pause" | "resume" | "run") => {
+    if (jobActionId) return;
     setConfirmingDeleteId(null);
+    setJobActionId(jobId);
     try {
       await api.controlJob(jobId, action, profile);
       setLoadError(null);
       load();
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : "Job action failed.");
+    } finally {
+      setJobActionId(null);
     }
   };
 
@@ -289,7 +296,13 @@ export function AutomationsView({ api }: AutomationsViewProps) {
           setEditPrompt((cur) => (cur === basePrompt ? nextPrompt : cur));
         }
       })
-      .catch(() => undefined);
+      .catch((e) =>
+        setLoadError(
+          e instanceof Error
+            ? `Couldn't load the full job details; the edit form shows the list copy. ${e.message}`
+            : "Couldn't load the full job details; the edit form shows the list copy.",
+        ),
+      );
   };
 
   const saveEdit = async (jobId: string) => {
@@ -363,7 +376,9 @@ export function AutomationsView({ api }: AutomationsViewProps) {
           </Text>
           <div>
             <Caption1 className={styles.subtle}>
-              The prompt runs autonomously on the schedule you set. Leave a field blank and Create stays disabled.
+              The prompt runs autonomously on the schedule you set. Schedule uses cron format — minute, hour,
+              day-of-month, month, day-of-week (for example, “0 9 * * 1-5” runs weekdays at 09:00). Leave a field
+              blank and Create stays disabled.
             </Caption1>
           </div>
         </div>
@@ -493,7 +508,10 @@ export function AutomationsView({ api }: AutomationsViewProps) {
               const confirmingDelete = confirmingDeleteId === id;
               return (
                 <div key={id}>
-                  <div className={`${styles.row} ${styles.mountIn} ${mountStagger[rowIndex % 4]}`}>
+                  <div
+                    className={`${styles.row} ${styles.mountIn} ${mountStagger[rowIndex % 4]}`}
+                    aria-busy={jobActionId === id ? true : undefined}
+                  >
                     <div>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                         <Text
@@ -530,6 +548,7 @@ export function AutomationsView({ api }: AutomationsViewProps) {
                         size="small"
                         appearance="outline"
                         className={styles.actionBtn}
+                        disabled={jobActionId === id}
                         aria-label={paused ? `Resume job ${name}` : `Pause job ${name}`}
                         onClick={() => void act(id, paused ? "resume" : "pause")}
                       >
@@ -539,6 +558,7 @@ export function AutomationsView({ api }: AutomationsViewProps) {
                         size="small"
                         appearance="secondary"
                         className={styles.actionBtn}
+                        disabled={jobActionId === id}
                         aria-label={`Run Now: ${name}`}
                         onClick={() => void act(id, "run")}
                       >
@@ -548,6 +568,7 @@ export function AutomationsView({ api }: AutomationsViewProps) {
                         size="small"
                         appearance="outline"
                         className={styles.actionBtn}
+                        disabled={jobActionId === id}
                         aria-label={`Edit job ${name}`}
                         onClick={() => (editing ? setEditingId(null) : startEdit(job, id))}
                       >
@@ -557,6 +578,7 @@ export function AutomationsView({ api }: AutomationsViewProps) {
                         size="small"
                         appearance={confirmingDelete ? "primary" : "outline"}
                         color={confirmingDelete ? undefined : "danger"}
+                        disabled={jobActionId === id}
                         className={styles.actionBtn}
                         aria-label={confirmingDelete ? `Confirm delete job ${name}` : `Delete job ${name}`}
                         onClick={() => (confirmingDelete ? void removeJob(id) : setConfirmingDeleteId(id))}
@@ -640,7 +662,10 @@ export function AutomationsView({ api }: AutomationsViewProps) {
             Refresh
           </Button>
         </div>
-        <pre className={styles.cronPre}>{cronStatus ?? "Loading scheduler status…"}</pre>
+        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable CLI output must be keyboard-focusable to scroll */}
+        <section className={styles.cronPre} tabIndex={0} aria-label="Scheduler status output">
+          {cronStatus ?? "Loading scheduler status…"}
+        </section>
         <div>
           <Button
             size="small"
@@ -652,7 +677,12 @@ export function AutomationsView({ api }: AutomationsViewProps) {
             Run doctor
           </Button>
         </div>
-        {cronDoctor && <pre className={styles.cronPre}>{cronDoctor}</pre>}
+        {cronDoctor && (
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable CLI output must be keyboard-focusable to scroll
+          <section className={styles.cronPre} tabIndex={0} aria-label="Cron doctor output">
+            {cronDoctor}
+          </section>
+        )}
       </section>
 
       <section aria-label="Cron execution history" className={styles.cronPanel}>
@@ -667,16 +697,37 @@ export function AutomationsView({ api }: AutomationsViewProps) {
             placeholder="Filter by job id (optional)"
             value={cronJobFilter}
             onChange={(_ev, d) => setCronJobFilter(d.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void loadCron(cronJobFilter.trim() || undefined);
+              }
+            }}
           />
+          <Button
+            size="small"
+            appearance="outline"
+            className={styles.actionBtn}
+            disabled={cronBusy}
+            onClick={() => void loadCron(cronJobFilter.trim() || undefined)}
+          >
+            Refresh history
+          </Button>
         </div>
-        <pre className={styles.cronPre}>{cronRuns ?? "Loading execution history…"}</pre>
+        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable CLI output must be keyboard-focusable to scroll */}
+        <section className={styles.cronPre} tabIndex={0} aria-label="Execution history output">
+          {cronRuns ?? "Loading execution history…"}
+        </section>
       </section>
 
       <section aria-label="Cron failure incidents" className={styles.cronPanel}>
         <Text weight="semibold" size={300}>
           Failure incidents
         </Text>
-        <pre className={styles.cronPre}>{cronIncidents ?? "Loading incidents…"}</pre>
+        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable CLI output must be keyboard-focusable to scroll */}
+        <section className={styles.cronPre} tabIndex={0} aria-label="Failure incidents output">
+          {cronIncidents ?? "Loading incidents…"}
+        </section>
       </section>
     </div>
   );

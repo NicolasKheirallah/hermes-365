@@ -7,8 +7,6 @@ import {
   Skeleton,
   SkeletonItem,
   Subtitle2,
-  Tab,
-  TabList,
   Text,
   tokens,
 } from "@fluentui/react-components";
@@ -77,7 +75,7 @@ const useStyles = makeStyles({
   },
   targetLabel: {
     color: tokens.colorNeutralForeground3,
-    fontWeight: 600,
+    fontWeight: tokens.fontWeightSemibold,
   },
   confirmBox: {
     marginTop: "10px",
@@ -138,7 +136,42 @@ const useStyles = makeStyles({
     fontVariantNumeric: "tabular-nums",
   },
   tab: {
-    minHeight: "36px",
+    minHeight: "44px",
+  },
+  wrapAnywhere: {
+    overflowWrap: "anywhere",
+    minWidth: 0,
+  },
+  capitalize: {
+    textTransform: "capitalize",
+  },
+  riskBadge: {
+    textTransform: "capitalize",
+    flexShrink: 0,
+  },
+  expiredNote: {
+    flex: "1 1 220px",
+    minWidth: 0,
+  },
+  denyInput: {
+    minHeight: "44px",
+  },
+  denyLabel: {
+    fontSize: tokens.fontSizeBase300,
+    fontWeight: tokens.fontWeightSemibold,
+    color: tokens.colorNeutralForeground1,
+  },
+  detailsSummary: {
+    minHeight: "44px",
+    display: "flex",
+    alignItems: "center",
+    cursor: "pointer",
+    ":focus-visible": {
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+      outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "2px",
+    },
   },
   historySection: {
     display: "flex",
@@ -291,7 +324,10 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
     setExpandedId(deepLinkApprovalId);
     setHighlightedId(deepLinkApprovalId);
     requestAnimationFrame(() => {
-      document.getElementById(`approval-${deepLinkApprovalId}`)?.scrollIntoView({ block: "center" });
+      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      document
+        .getElementById(`approval-${deepLinkApprovalId}`)
+        ?.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
       focusPageHeading();
     });
     const timer = window.setTimeout(() => setHighlightedId(null), 4000);
@@ -299,10 +335,12 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
   }, [deepLinkApprovalId, approvals, focusPageHeading]);
   const [recentDecisions, setRecentDecisions] = useState<AuditEventDto[]>([]);
   const [recentDecisionsLoading, setRecentDecisionsLoading] = useState(true);
+  const [recentDecisionsFailed, setRecentDecisionsFailed] = useState(false);
 
   // Decision history is supplementary: a failed audit fetch leaves the
   // pending queue untouched and the section simply absent.
   const loadRecentDecisions = useCallback(async () => {
+    setRecentDecisionsFailed(false);
     try {
       const events = await api.listAuditEvents();
       const decided = events
@@ -314,6 +352,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
       setRecentDecisions(decided);
     } catch {
       setRecentDecisions([]);
+      setRecentDecisionsFailed(true);
     } finally {
       setRecentDecisionsLoading(false);
     }
@@ -371,6 +410,17 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
     setDenyReason("");
   };
 
+  // Cancelling unmounts the Cancel button with the confirm box; without
+  // this, focus drops to <body>. Return it to the row's Approve/Deny button.
+  const cancelPendingAndRefocus = (item: ApprovalRequest, decision: "approved" | "denied") => {
+    cancelPending();
+    requestAnimationFrame(() => {
+      document
+        .getElementById(decision === "approved" ? `approval-approve-${item.id}` : `approval-deny-${item.id}`)
+        ?.focus();
+    });
+  };
+
   const confirmPending = (item: ApprovalRequest) => {
     if (pendingDecision === "denied") {
       void decide(item, "denied", denyReason.trim());
@@ -410,7 +460,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
           </div>
           {error.detail && (
             <details>
-              <summary>Details</summary>
+              <summary className={styles.detailsSummary}>Details</summary>
               <Caption1 className={styles.subtle}>{error.detail}</Caption1>
             </details>
           )}
@@ -445,24 +495,35 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
       ) : (
         <>
           {showRiskFilter && (
-            <TabList
-              size="small"
-              selectedValue={activeRiskFilter}
-              onTabSelect={(_ev, data) => setRiskFilter(String(data.value))}
-              aria-label="Filter by risk"
-            >
-              <Tab value="all" className={styles.tab}>
+            // biome-ignore lint/a11y/useSemanticElements: filter button group (one list re-filtered in place, not tabs — no per-tier tabpanel); fieldset would imply form semantics these toggles don't carry.
+            <div role="group" aria-label="Filter by risk" style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+              <Button
+                size="small"
+                appearance={activeRiskFilter === "all" ? "primary" : "outline"}
+                aria-pressed={activeRiskFilter === "all"}
+                className={styles.tab}
+                onClick={() => setRiskFilter("all")}
+              >
                 All
-              </Tab>
+              </Button>
               {riskTiers.map((tier) => (
-                <Tab key={tier} value={tier} className={styles.tab}>
+                <Button
+                  key={tier}
+                  size="small"
+                  appearance={activeRiskFilter === tier ? "primary" : "outline"}
+                  aria-pressed={activeRiskFilter === tier}
+                  className={styles.tab}
+                  onClick={() => setRiskFilter(tier)}
+                >
                   {tier.charAt(0).toUpperCase() + tier.slice(1)}
-                </Tab>
+                </Button>
               ))}
-            </TabList>
+            </div>
           )}
           {filteredApprovals.length === 0 ? (
-            <Caption1 className={styles.subtle}>No {activeRiskFilter}-risk approvals waiting.</Caption1>
+            <Caption1 className={styles.subtle} role="status">
+              No {activeRiskFilter}-risk approvals waiting. Choose All to see the whole queue.
+            </Caption1>
           ) : (
             <div className={styles.list}>
               {filteredApprovals.map((item) => {
@@ -478,19 +539,26 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                   >
                     <div className={styles.main}>
                       <div className={styles.titleRow}>
-                        <Text weight="semibold" size={300}>
+                        <Text
+                          weight="semibold"
+                          size={300}
+                          className={styles.wrapAnywhere}
+                          role="heading"
+                          aria-level={2}
+                        >
                           {item.summary}
                         </Text>
                         <Badge
                           appearance="tint"
                           color={risky ? "danger" : "warning"}
                           size="small"
+                          className={styles.riskBadge}
                           title={`Risk level: ${item.riskLevel}`}
                         >
                           {item.riskLevel}
                         </Badge>
                       </div>
-                      <Caption1 className={styles.subtle}>
+                      <Caption1 className={`${styles.subtle} ${styles.wrapAnywhere}`}>
                         {item.profileSlug} · {item.actionType}
                       </Caption1>
                       <div className={styles.targetBox}>
@@ -499,13 +567,13 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                           {item.resourceTarget}
                         </Text>
                       </div>
-                      <Caption1 className={`${styles.subtle} ${styles.nums}`}>
+                      <Caption1 className={`${styles.subtle} ${styles.nums} ${styles.wrapAnywhere}`}>
                         Run {item.runId} · Requested {new Date(item.createdAt).toLocaleString()} · Expires{" "}
                         {new Date(item.expiresAt).toLocaleString()}
                         {expired && <span className={styles.expired}> · Expired</span>}
                       </Caption1>
                       {expanded && (
-                        <Caption1 className={`${styles.subtle} ${styles.mono}`}>
+                        <Caption1 id={`approval-details-${item.id}`} className={`${styles.subtle} ${styles.mono}`}>
                           Requested by {item.requestedBy} · Status {item.status} · Payload{" "}
                           {item.payloadHash.slice(0, 12)}…
                         </Caption1>
@@ -513,25 +581,35 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
 
                       {pending && pendingDecision === "denied" && (
                         <div className={styles.confirmBox}>
-                          <Text weight="semibold" size={300}>
-                            Why are you denying this?
-                          </Text>
-                          <Caption1 className={styles.subtle}>
+                          <label htmlFor={`approval-deny-reason-${item.id}`} className={styles.denyLabel}>
+                            Why are you denying this? (required)
+                          </label>
+                          <Caption1 id={`approval-deny-help-${item.id}`} className={styles.subtle}>
                             Your reason is recorded with the decision so the agent and reviewers can see it.
                           </Caption1>
                           <Input
+                            id={`approval-deny-reason-${item.id}`}
+                            required
+                            className={styles.denyInput}
                             aria-label={`Reason for denying: ${item.summary}`}
+                            aria-describedby={`approval-deny-help-${item.id}`}
                             placeholder="Short reason (required)"
                             value={denyReason}
                             autoFocus
                             onChange={(_ev, d) => setDenyReason(d.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && denyReason.trim()) {
+                                e.preventDefault();
+                                confirmPending(item);
+                              }
+                            }}
                           />
                           <div className={styles.confirmActions}>
                             <Button
                               size="small"
                               appearance="subtle"
                               className={styles.actionBtn}
-                              onClick={cancelPending}
+                              onClick={() => cancelPendingAndRefocus(item, "denied")}
                             >
                               Cancel
                             </Button>
@@ -563,7 +641,8 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                               size="small"
                               appearance="subtle"
                               className={styles.actionBtn}
-                              onClick={cancelPending}
+                              autoFocus
+                              onClick={() => cancelPendingAndRefocus(item, "approved")}
                             >
                               Cancel
                             </Button>
@@ -572,7 +651,6 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                               appearance="primary"
                               className={styles.actionBtn}
                               icon={<CheckmarkRegular />}
-                              autoFocus
                               disabled={busyId === item.id}
                               onClick={() => confirmPending(item)}
                             >
@@ -589,6 +667,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                         size="small"
                         className={styles.actionBtn}
                         aria-expanded={expanded}
+                        aria-controls={`approval-details-${item.id}`}
                         aria-label={`${expanded ? "Hide details for" : "Show details for"} ${item.summary}`}
                         onClick={() => {
                           setHighlightedId(null);
@@ -598,7 +677,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                         {expanded ? "Hide details" : "Details"}
                       </Button>
                       {expired && !pending && (
-                        <Caption1 role="status" className={styles.subtle}>
+                        <Caption1 role="status" className={`${styles.subtle} ${styles.expiredNote}`}>
                           Expired: this request can no longer be approved or denied. Ask the agent to request it again
                           if the work is still needed.
                         </Caption1>
@@ -606,6 +685,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                       {!pending && !expired && (
                         <>
                           <Button
+                            id={`approval-deny-${item.id}`}
                             appearance="secondary"
                             size="small"
                             className={`${styles.actionBtn} ${styles.denyBtn}`}
@@ -621,6 +701,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                             Deny
                           </Button>
                           <Button
+                            id={`approval-approve-${item.id}`}
                             appearance="primary"
                             size="small"
                             className={styles.actionBtn}
@@ -677,7 +758,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                       {humanizeAction(evt.action)}
                     </Text>
                     {evt.target && (
-                      <Caption1 className={styles.subtle} block truncate wrap={false} title={evt.target}>
+                      <Caption1 className={`${styles.subtle} ${styles.wrapAnywhere}`} block title={evt.target}>
                         {evt.target}
                       </Caption1>
                     )}
@@ -685,7 +766,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                   <div className={styles.historyMeta}>
                     <span className={styles.outcomeItem}>
                       <span className={`${styles.outcomeDot} ${dotClass}`} aria-hidden="true" />
-                      <Caption1 className={styles.subtle}>{evt.outcome}</Caption1>
+                      <Caption1 className={`${styles.subtle} ${styles.capitalize}`}>{evt.outcome}</Caption1>
                     </span>
                     <Caption1 className={`${styles.subtle} ${styles.nums}`}>
                       {new Date(evt.createdAt).toLocaleString()}
@@ -696,7 +777,18 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
             })}
           </div>
         </section>
-      ) : null}
+      ) : (
+        <section className={styles.historySection}>
+          <Subtitle2 as="h2" className={styles.sectionTitle}>
+            Recently decided
+          </Subtitle2>
+          <Caption1 className={styles.subtle} role="status">
+            {recentDecisionsFailed
+              ? "Couldn’t load recent decisions. The pending queue above is unaffected."
+              : "No decisions recorded yet. Completed approvals and denials will appear here."}
+          </Caption1>
+        </section>
+      )}
     </div>
   );
 }

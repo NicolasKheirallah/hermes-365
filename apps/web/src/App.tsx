@@ -38,6 +38,7 @@ import {
   HomeFilled,
   HomeRegular,
   KeyboardRegular,
+  MoreHorizontalRegular,
   PanelLeftContractRegular,
   PanelLeftExpandRegular,
   PauseRegular,
@@ -178,7 +179,8 @@ const SHORTCUT_ROWS: readonly { description: string; keys: string }[] = [
 const useStyles = makeStyles({
   shell: {
     display: "flex",
-    height: "100vh",
+    // dvh tracks mobile browser chrome (vh hides content behind it).
+    height: "100dvh",
     width: "100vw",
     backgroundColor: tokens.colorNeutralBackground3,
     color: tokens.colorNeutralForeground1,
@@ -232,6 +234,32 @@ const useStyles = makeStyles({
     transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
     userSelect: "none",
     "@media (prefers-reduced-motion: reduce)": { transitionDuration: "0ms" },
+    // Mobile: the rail becomes a bottom tab bar (primary views + Approvals
+    // + More→palette; remaining views stay one tap away in the palette).
+    // Labels stay visible (navCollapsed is forced false under 640px in JS).
+    "@media (max-width: 640px)": {
+      position: "fixed",
+      left: "0",
+      right: "0",
+      bottom: "0",
+      top: "auto",
+      width: "100%",
+      boxSizing: "border-box",
+      flexDirection: "row",
+      alignItems: "stretch",
+      padding: "6px 6px calc(6px + env(safe-area-inset-bottom))",
+      borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
+      zIndex: 60,
+    },
+  },
+  // ≤640px only: Approvals shortcut + More (palette). Desktop: not rendered
+  // visually (display none keeps it out of tab order and the a11y tree).
+  mobileRailExtras: {
+    display: "none",
+    "@media (max-width: 640px)": { display: "flex", gap: "2px", flexShrink: 0 },
+  },
+  mobileHidden: {
+    "@media (max-width: 640px)": { display: "none" },
   },
   railCollapsed: {
     width: "68px",
@@ -286,6 +314,12 @@ const useStyles = makeStyles({
     gap: "2px",
     width: "100%",
     flexShrink: 0,
+    "@media (max-width: 640px)": {
+      flexDirection: "row",
+      flex: "1 1 auto",
+      width: "auto",
+      justifyContent: "space-around",
+    },
   },
   navSep: {
     border: "none",
@@ -315,15 +349,27 @@ const useStyles = makeStyles({
     textAlign: "left",
     // No background-color transition: sampling mid-fade during theme/active
     // switches transiently fails contrast (axe catches the blend).
-    transitionProperty: "color",
+    transitionProperty: "color, transform",
     transitionDuration: "140ms",
     transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
-    "@media (prefers-reduced-motion: reduce)": { transitionDuration: "0ms" },
+    "@media (prefers-reduced-motion: reduce)": { transitionDuration: "0ms", ":active": { transform: "none" } },
+    // Bottom-bar anatomy ≤640px: icon over label, full-slot tap target.
+    "@media (max-width: 640px)": {
+      flexDirection: "column",
+      justifyContent: "center",
+      gap: "3px",
+      height: "auto",
+      minHeight: "52px",
+      width: "auto",
+      flex: "1 1 0",
+      padding: "6px 2px",
+    },
     ":hover": {
       // No hover background: Background1Hover maps to bright cyan in HC,
       // where white text on it is ~1.5:1. Color shift alone signals hover.
       color: tokens.colorNeutralForeground1,
     },
+    ":active": { transform: "translateY(1px)" },
     ":focus-visible": {
       outlineStyle: "solid",
       outlineWidth: "2px",
@@ -347,7 +393,7 @@ const useStyles = makeStyles({
     borderRadius: "8px",
     backgroundColor: tokens.colorPaletteRedForeground1,
     color: tokens.colorNeutralForegroundOnBrand,
-    fontSize: "9px",
+    fontSize: "10px",
     fontWeight: tokens.fontWeightBold,
     lineHeight: "16px",
     textAlign: "center",
@@ -389,11 +435,14 @@ const useStyles = makeStyles({
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
+    "@media (max-width: 640px)": { flex: "0 1 auto", fontSize: tokens.fontSizeBase200 },
   },
   navCount: {
     color: tokens.colorNeutralForeground3,
     fontVariantNumeric: "tabular-nums",
     fontSize: tokens.fontSizeBase200,
+    // Counts crowd the bottom bar; the danger badge (approvals) stays.
+    "@media (max-width: 640px)": { display: "none" },
   },
   navCountActive: {
     color: tokens.colorNeutralForeground1,
@@ -412,6 +461,8 @@ const useStyles = makeStyles({
     minHeight: 0,
     paddingTop: "12px",
     paddingRight: "12px",
+    // Clear the fixed bottom tab bar (incl. safe-area inset).
+    "@media (max-width: 640px)": { paddingBottom: "calc(76px + env(safe-area-inset-bottom))" },
   },
   canvasSurface: {
     flex: 1,
@@ -437,13 +488,14 @@ const useStyles = makeStyles({
     padding: "0 24px",
     gap: "16px",
     backgroundColor: tokens.colorNeutralBackground1,
+    "@media (max-width: 560px)": { padding: "0 12px", gap: "8px" },
   },
   searchTrigger: {
     display: "flex",
     alignItems: "center",
     gap: "8px",
-    height: "32px",
-    minHeight: "36px",
+    height: "40px",
+    minHeight: "40px",
     minWidth: "0px",
     maxWidth: "380px",
     flex: "1 1 auto",
@@ -456,15 +508,16 @@ const useStyles = makeStyles({
     fontSize: tokens.fontSizeBase200,
     cursor: "pointer",
     textAlign: "left",
-    transitionProperty: "border-color, background-color",
+    transitionProperty: "border-color, background-color, transform",
     transitionDuration: "120ms",
     transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
-    "@media (prefers-reduced-motion: reduce)": { transitionDuration: "0ms" },
+    "@media (prefers-reduced-motion: reduce)": { transitionDuration: "0ms", ":active": { transform: "none" } },
     ":hover": {
       boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
       ...shorthands.borderColor(tokens.colorNeutralStroke1Hover),
       color: tokens.colorNeutralForeground2,
     },
+    ":active": { transform: "translateY(1px)" },
     ":focus-visible": {
       outlineStyle: "solid",
       outlineWidth: "2px",
@@ -478,7 +531,7 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground1,
     border: `1px solid ${tokens.colorNeutralStroke2}`,
     fontSize: "11px",
-    fontFamily: "SF Mono, Cascadia Code, ui-monospace, monospace",
+    fontFamily: tokens.fontFamilyMonospace,
     color: tokens.colorNeutralForeground3,
   },
   shortcutList: {
@@ -510,6 +563,7 @@ const useStyles = makeStyles({
     alignItems: "center",
     gap: "8px",
     flexShrink: 0,
+    minWidth: "0px",
   },
   visuallyHidden: {
     position: "absolute",
@@ -664,6 +718,8 @@ function WorkspaceShell() {
   const [pendingDraft, setPendingDraft] = useState<string | null>(null);
 
   const [health, setHealth] = useState<HealthDetailed | null>(null);
+  // Ref mirror for refreshData's owner gate (state may lag the in-flight fetch).
+  const healthRef = useRef<HealthDetailed | null>(null);
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [projects, setProjects] = useState<ProjectContext[]>([]);
   // Shared project selection: Projects, Kanban, and Knowledge pages all act
@@ -783,50 +839,72 @@ function WorkspaceShell() {
 
   const refreshData = useCallback(
     async (targets?: ReadonlySet<RefreshTarget>) => {
-      const wanted: RefreshTarget[] = targets ? [...targets] : ["health", "agents", "projects", "approvals", "audit"];
+      // Audit is owner-only server-side: once health has told us the role,
+      // non-owners skip the audit target entirely instead of failing every
+      // refresh with a 403 (which also poisoned the shell error banner).
+      const knownNonOwner =
+        healthRef.current?.principal?.role !== undefined && healthRef.current.principal.role !== "owner";
+      const wanted: RefreshTarget[] = (
+        targets ? [...targets] : (["health", "agents", "projects", "approvals", "audit"] as RefreshTarget[])
+      ).filter((t) => !(t === "audit" && knownNonOwner));
       const gens = new Map<RefreshTarget, number>();
       for (const t of wanted) gens.set(t, ++refreshGenRef.current[t]);
       const current = (t: RefreshTarget) => refreshGenRef.current[t] === gens.get(t);
       try {
-        const jobs: Promise<unknown>[] = [];
+        const jobs: Array<{ target: RefreshTarget; promise: Promise<unknown> }> = [];
         if (wanted.includes("health"))
-          jobs.push(
-            api.getHealth().then((h) => {
-              if (current("health")) setHealth(h);
+          jobs.push({
+            target: "health",
+            promise: api.getHealth().then((h) => {
+              if (current("health")) {
+                healthRef.current = h;
+                setHealth(h);
+              }
             }),
-          );
+          });
         if (wanted.includes("agents"))
-          jobs.push(
-            api.listAgents().then((a) => {
+          jobs.push({
+            target: "agents",
+            promise: api.listAgents().then((a) => {
               if (current("agents")) setAgents(a);
             }),
-          );
+          });
         if (wanted.includes("projects"))
-          jobs.push(
-            api.listProjects().then((pr) => {
+          jobs.push({
+            target: "projects",
+            promise: api.listProjects().then((pr) => {
               if (current("projects")) setProjects(pr);
             }),
-          );
+          });
         if (wanted.includes("approvals"))
-          jobs.push(
-            api.listApprovals().then((ap) => {
+          jobs.push({
+            target: "approvals",
+            promise: api.listApprovals().then((ap) => {
               if (current("approvals")) setApprovals(ap);
             }),
-          );
+          });
         if (wanted.includes("audit"))
-          jobs.push(
-            api.listAuditEvents().then((au) => {
+          jobs.push({
+            target: "audit",
+            promise: api.listAuditEvents().then((au) => {
               if (current("audit")) setAuditEvents(au);
             }),
-          );
-        await Promise.all(jobs);
-        if (wanted.some(current)) setDataError(null);
-      } catch (err) {
-        if (!wanted.some(current)) return;
-        setDataError({
-          message: err instanceof Error ? err.message : "Could not load workspace data.",
-          status: err instanceof ApiError ? err.status : undefined,
-        });
+          });
+        // Per-target settle: one failing target (e.g. audit 403 before the
+        // role is known) must not discard the others' successes or surface
+        // a shell-wide error banner for a non-core target.
+        const results = await Promise.allSettled(jobs.map((j) => j.promise));
+        const coreFailure = results.find((r, i) => r.status === "rejected" && jobs[i]?.target !== "audit");
+        if (coreFailure?.status === "rejected") {
+          if (!wanted.some(current)) return;
+          const err = coreFailure.reason;
+          setDataError({
+            message: err instanceof Error ? err.message : "Could not load workspace data.",
+            status: err instanceof ApiError ? err.status : undefined,
+          });
+        } else if (wanted.some(current)) {
+          setDataError(null);
+        }
       } finally {
         // Only a full refresh completes initial load; partial SSE refreshes
         // must not flip the shell out of its loading state early.
@@ -866,23 +944,31 @@ function WorkspaceShell() {
 
   const [isNarrow, setIsNarrow] = useState(false);
   const [isVeryNarrow, setIsVeryNarrow] = useState(false);
+  // ≤640px: rail restyles to a bottom tab bar (see styles.rail media query);
+  // labels must stay visible there even though the ≤900px rule collapsed
+  // the rail to icons (touch users cannot hover for tooltips).
+  const [isMobileBar, setIsMobileBar] = useState(false);
   // Collapse the rail and compact the topbar automatically on narrow Teams
   // panes / mobile widths (below 900px the expanded rail + title + search
   // cannot coexist without clipping).
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 900px)");
     const mqVery = window.matchMedia("(max-width: 560px)");
+    const mqMobile = window.matchMedia("(max-width: 640px)");
     const apply = () => {
       setRailCollapsed(mq.matches);
       setIsNarrow(mq.matches);
       setIsVeryNarrow(mqVery.matches);
+      setIsMobileBar(mqMobile.matches);
     };
     apply();
     mq.addEventListener?.("change", apply);
     mqVery.addEventListener?.("change", apply);
+    mqMobile.addEventListener?.("change", apply);
     return () => {
       mq.removeEventListener?.("change", apply);
       mqVery.removeEventListener?.("change", apply);
+      mqMobile.removeEventListener?.("change", apply);
     };
   }, []);
 
@@ -1074,7 +1160,10 @@ function WorkspaceShell() {
       subtitle: p.slug,
       group: "Projects",
       keywords: [p.slug, p.description ?? ""],
-      onSelect: () => setActiveView("projects"),
+      onSelect: () => {
+        setSelectedProjectId(p.id);
+        setActiveView("projects");
+      },
     }));
     const actionItems: CommandItem[] = [
       { id: "action-chief", label: "Ask Chief of Staff", group: "Actions", onSelect: () => setActiveView("chief") },
@@ -1127,11 +1216,12 @@ function WorkspaceShell() {
   );
 
   // Teams card deep links: /app/approvals/<id>
+  // biome-ignore lint/correctness/useExhaustiveDependencies: activeView is an intentional recompute trigger so a Home approval row that pushes /approvals/<id> before navigating resolves as a deep link; the path is read imperatively
   const approvalLinkId = useMemo(() => {
     if (typeof window === "undefined") return null;
     const match = window.location.pathname.match(/\/approvals\/([^/?#]+)/);
     return match?.[1] ? safeDecodeURIComponent(match[1]) : null;
-  }, []);
+  }, [activeView]);
 
   // Teams card deep links: /app/runs/<id>?profile=<slug>
   const runLink = useMemo(() => {
@@ -1190,6 +1280,9 @@ function WorkspaceShell() {
   const runningAgentCount = agents.filter((a) => a.activeRunCount > 0).length;
   const waitingApprovalCount = approvals.length;
 
+  // Bottom-bar mode (≤640px) always shows labels + badges (no tooltips).
+  const navCollapsed = railCollapsed && !isMobileBar;
+
   const renderNavItem = (item: NavDef) => {
     const isActive = activeView === item.id;
     // Collapsed rail hides count/badge visuals; carry them in the accessible
@@ -1205,10 +1298,10 @@ function WorkspaceShell() {
         key={item.id}
         type="button"
         aria-current={isActive ? "page" : undefined}
-        aria-label={railCollapsed ? collapsedLabel : undefined}
+        aria-label={navCollapsed ? collapsedLabel : undefined}
         className={mergeClasses(
           styles.navItem,
-          railCollapsed && styles.navItemCollapsed,
+          navCollapsed && styles.navItemCollapsed,
           isActive && styles.navItemActive,
         )}
         onClick={() => setActiveView(item.id)}
@@ -1216,24 +1309,24 @@ function WorkspaceShell() {
         <span className={mergeClasses(styles.navIcon, isActive && styles.navIconActive)} aria-hidden="true">
           {isActive ? item.activeIcon : item.icon}
         </span>
-        {railCollapsed && item.dangerBadge !== undefined && item.dangerBadge > 0 && (
+        {navCollapsed && item.dangerBadge !== undefined && item.dangerBadge > 0 && (
           <span className={styles.navCollapsedBadge} aria-hidden="true">
             {item.dangerBadge}
           </span>
         )}
-        {!railCollapsed && <span className={styles.navLabel}>{item.label}</span>}
-        {!railCollapsed && item.dangerBadge !== undefined && item.dangerBadge > 0 && (
+        {!navCollapsed && <span className={styles.navLabel}>{item.label}</span>}
+        {!navCollapsed && item.dangerBadge !== undefined && item.dangerBadge > 0 && (
           <Badge appearance="filled" color="danger" size="small">
             {item.dangerBadge}
           </Badge>
         )}
-        {!railCollapsed && item.count !== undefined && item.count > 0 && (
+        {!navCollapsed && item.count !== undefined && item.count > 0 && (
           <span className={mergeClasses(styles.navCount, isActive && styles.navCountActive)}>{item.count}</span>
         )}
       </button>
     );
 
-    return railCollapsed ? (
+    return navCollapsed ? (
       <Tooltip key={item.id} content={collapsedLabel} relationship="label" positioning="after">
         {button}
       </Tooltip>
@@ -1253,11 +1346,11 @@ function WorkspaceShell() {
         </div>
         {!tabMode && (
           <nav
-            className={mergeClasses(styles.rail, railCollapsed && styles.railCollapsed)}
+            className={mergeClasses(styles.rail, navCollapsed && styles.railCollapsed)}
             aria-label="Primary navigation"
           >
-            <div className={styles.brandRow}>
-              {!railCollapsed && (
+            <div className={mergeClasses(styles.brandRow, styles.mobileHidden)}>
+              {!navCollapsed && (
                 <div className={styles.brandMark}>
                   <span className={styles.brandBadge} aria-hidden="true">
                     h
@@ -1267,41 +1360,61 @@ function WorkspaceShell() {
                   </Text>
                 </div>
               )}
-              <Tooltip content={railCollapsed ? "Expand navigation" : "Collapse navigation"} relationship="label">
+              <Tooltip content={navCollapsed ? "Expand navigation" : "Collapse navigation"} relationship="label">
                 <Button
                   size="small"
                   appearance="subtle"
-                  icon={railCollapsed ? <PanelLeftExpandRegular /> : <PanelLeftContractRegular />}
-                  aria-label={railCollapsed ? "Expand navigation" : "Collapse navigation"}
-                  style={{ minWidth: "36px", minHeight: "36px" }}
+                  icon={navCollapsed ? <PanelLeftExpandRegular /> : <PanelLeftContractRegular />}
+                  aria-label={navCollapsed ? "Expand navigation" : "Collapse navigation"}
+                  style={{ minWidth: "40px", minHeight: "40px" }}
                   onClick={() => setRailCollapsed((c) => !c)}
                 />
               </Tooltip>
             </div>
 
-            {!railCollapsed && (
-              <div className={styles.navEyebrow} aria-hidden="true">
+            {!navCollapsed && (
+              <div className={mergeClasses(styles.navEyebrow, styles.mobileHidden)} aria-hidden="true">
                 Workspace
               </div>
             )}
             <div className={styles.navGroup}>{primaryNav.map(renderNavItem)}</div>
-            <hr className={styles.navSep} />
-            {!railCollapsed && (
-              <div className={styles.navEyebrow} aria-hidden="true">
+            <hr className={mergeClasses(styles.navSep, styles.mobileHidden)} />
+            {!navCollapsed && (
+              <div className={mergeClasses(styles.navEyebrow, styles.mobileHidden)} aria-hidden="true">
                 Organization
               </div>
             )}
-            <div className={styles.navGroup}>{orgNav.map(renderNavItem)}</div>
-            <hr className={styles.navSep} />
-            {!railCollapsed && (
-              <div className={styles.navEyebrow} aria-hidden="true">
+            <div className={mergeClasses(styles.navGroup, styles.mobileHidden)}>{orgNav.map(renderNavItem)}</div>
+            <hr className={mergeClasses(styles.navSep, styles.mobileHidden)} />
+            {!navCollapsed && (
+              <div className={mergeClasses(styles.navEyebrow, styles.mobileHidden)} aria-hidden="true">
                 Operations
               </div>
             )}
-            <div className={styles.navGroup}>{opsNav.map(renderNavItem)}</div>
+            <div className={mergeClasses(styles.navGroup, styles.mobileHidden)}>{opsNav.map(renderNavItem)}</div>
+            {/* ≤640px bottom bar extras: Approvals (danger badge) + More.
+                All other views remain reachable via the palette (⌘K). */}
+            <div className={styles.mobileRailExtras}>
+              {orgNav.filter((i) => i.id === "approvals").map(renderNavItem)}
+              <button
+                type="button"
+                className={styles.navItem}
+                aria-haspopup="dialog"
+                aria-label="More views — open search"
+                onClick={(e) => {
+                  paletteInvokerRef.current = e.currentTarget;
+                  setPaletteOpen(true);
+                }}
+              >
+                <span className={styles.navIcon} aria-hidden="true">
+                  <MoreHorizontalRegular />
+                </span>
+                <span className={styles.navLabel}>More</span>
+              </button>
+            </div>
 
-            {!railCollapsed && health && (
-              <div className={styles.railFooter}>
+            {!navCollapsed && health && (
+              <div className={mergeClasses(styles.railFooter, styles.mobileHidden)}>
                 <Caption1 style={{ color: tokens.colorNeutralForeground3, paddingLeft: "10px" }}>
                   Hermes{health.hermes.hermesVersion ? ` ${health.hermes.hermesVersion}` : ""} ·{" "}
                   {health.tunnel.connected ? "Connected through Teams" : "Working locally"}
@@ -1310,7 +1423,6 @@ function WorkspaceShell() {
                   <span
                     style={{
                       fontFamily: tokens.fontFamilyBase,
-                      fontStyle: "italic",
                       fontSize: "15px",
                       color: tokens.colorNeutralForeground1,
                     }}
@@ -1321,7 +1433,6 @@ function WorkspaceShell() {
                   <span
                     style={{
                       fontFamily: tokens.fontFamilyBase,
-                      fontStyle: "italic",
                       fontSize: "15px",
                       color: tokens.colorNeutralForeground1,
                     }}
@@ -1341,6 +1452,7 @@ function WorkspaceShell() {
               <Text
                 weight="semibold"
                 size={300}
+                title={activeView === "conversation" ? selectedAgent.displayName : VIEW_TITLES[activeView]}
                 style={{
                   flexShrink: 1,
                   minWidth: 0,
@@ -1361,7 +1473,8 @@ function WorkspaceShell() {
                   setPaletteOpen(true);
                 }}
                 aria-label={isNarrow ? "Open command palette" : undefined}
-                style={isNarrow ? { flex: "0 0 auto", padding: "0 10px", minWidth: "36px" } : undefined}
+                aria-haspopup="dialog"
+                style={isNarrow ? { flex: "0 0 auto", padding: "0 10px", minWidth: "40px" } : undefined}
               >
                 <SearchRegular aria-hidden="true" style={{ flexShrink: 0 }} />
                 {!isNarrow && (
@@ -1378,7 +1491,20 @@ function WorkspaceShell() {
 
               <div className={styles.topActions}>
                 {systemActionError && (
-                  <Text size={200} role="alert" style={{ color: tokens.colorPaletteRedForeground1 }}>
+                  <Text
+                    size={200}
+                    role="alert"
+                    title={systemActionError}
+                    style={{
+                      color: tokens.colorPaletteRedForeground1,
+                      flexShrink: 1,
+                      minWidth: 0,
+                      maxWidth: "32vw",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
                     {systemActionError}
                   </Text>
                 )}
@@ -1387,7 +1513,8 @@ function WorkspaceShell() {
                   size="small"
                   icon={<KeyboardRegular />}
                   aria-label="Keyboard shortcuts"
-                  style={{ minHeight: "36px", minWidth: isNarrow ? "36px" : undefined }}
+                  aria-haspopup="dialog"
+                  style={{ minHeight: "40px", minWidth: isNarrow ? "40px" : undefined }}
                   onClick={() => setShortcutsOpen(true)}
                 >
                   {!isNarrow && "Shortcuts"}
@@ -1396,8 +1523,8 @@ function WorkspaceShell() {
                   appearance={systemPaused ? "primary" : "subtle"}
                   size="small"
                   icon={systemPaused ? <PlayRegular /> : <PauseRegular />}
-                  aria-label={isVeryNarrow ? (systemPaused ? "Resume all agents" : "Pause all agents") : undefined}
-                  style={{ minHeight: "36px", minWidth: isVeryNarrow ? "36px" : undefined }}
+                  aria-label={systemPaused ? "Resume all agents" : "Pause all agents"}
+                  style={{ minHeight: "40px", minWidth: isVeryNarrow ? "40px" : undefined }}
                   onClick={() => void togglePause()}
                 >
                   {!isVeryNarrow && (systemPaused ? "Resume" : "Pause")}
@@ -1408,9 +1535,13 @@ function WorkspaceShell() {
                   </Caption1>
                 )}
                 {isVeryNarrow ? (
-                  <span className={styles.visuallyHidden} role="status">
-                    {health ? (health.hermes.gatewayReachable ? "Gateway Online" : "Gateway Offline") : "Connecting"}
-                  </span>
+                  <>
+                    <span className={styles.visuallyHidden}>Gateway </span>
+                    <StatusPill
+                      state={health ? health.status : "degraded"}
+                      label={health ? (health.hermes.gatewayReachable ? "Online" : "Offline") : "Connecting"}
+                    />
+                  </>
                 ) : health ? (
                   <StatusPill
                     state={health.status}
@@ -1436,6 +1567,7 @@ function WorkspaceShell() {
                     <Button
                       size="small"
                       appearance="primary"
+                      style={{ minHeight: "40px" }}
                       onClick={() =>
                         void authClient.signIn().then((ok) => {
                           if (ok) void refreshData();
@@ -1445,7 +1577,7 @@ function WorkspaceShell() {
                       Sign in
                     </Button>
                   )}
-                  <Button size="small" onClick={() => void refreshData()}>
+                  <Button size="small" style={{ minHeight: "40px" }} onClick={() => void refreshData()}>
                     Retry
                   </Button>
                 </div>
@@ -1508,7 +1640,7 @@ function WorkspaceShell() {
                         onOpenProjects={() => setActiveView("projects")}
                         selectedProjectId={selectedProjectId}
                         onSelectProject={setSelectedProjectId}
-                        canManageBoard={health?.principal ? health.principal.role === "owner" : true}
+                        canManageBoard={health?.principal ? health.principal.role === "owner" : false}
                         onProjectsChanged={() => void refreshData()}
                       />
                     )}
@@ -1565,7 +1697,7 @@ function WorkspaceShell() {
                         api={api}
                         selectedProjectId={selectedProjectId}
                         onSelectProject={setSelectedProjectId}
-                        canWriteM365={health?.principal ? health.principal.role === "owner" : true}
+                        canWriteM365={health?.principal ? health.principal.role === "owner" : false}
                         onConnectMicrosoft365={() =>
                           void authClient
                             .acquireGraphTokenInteractive([
@@ -1583,7 +1715,12 @@ function WorkspaceShell() {
                     )}
                     {activeView === "automations" && <AutomationsView api={api} />}
                     {activeView === "notifications" && (
-                      <NotificationsView events={auditEvents} api={api} loading={!initialLoaded} />
+                      <NotificationsView
+                        events={auditEvents}
+                        api={api}
+                        loading={!initialLoaded}
+                        restricted={health?.principal?.role !== "owner"}
+                      />
                     )}
                     {activeView === "channel-config" && (
                       <ChannelConfigView
@@ -1656,7 +1793,7 @@ function WorkspaceShell() {
               </div>
             </DialogContent>
             <DialogActions>
-              <Button appearance="primary" onClick={() => setShortcutsOpen(false)}>
+              <Button appearance="primary" style={{ minHeight: "40px" }} onClick={() => setShortcutsOpen(false)}>
                 Done
               </Button>
             </DialogActions>

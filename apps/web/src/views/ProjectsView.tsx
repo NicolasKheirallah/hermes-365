@@ -108,6 +108,7 @@ const useStyles = makeStyles({
     transitionProperty: "transform, opacity",
     transitionDuration: "160ms",
     transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+    "@media (prefers-reduced-motion: reduce)": { transitionProperty: "none" },
     ":hover": {
       boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
     },
@@ -284,7 +285,7 @@ const useStyles = makeStyles({
     background: "transparent",
     color: "inherit",
     padding: "4px 2px",
-    minHeight: "36px",
+    minHeight: "44px",
     display: "block",
     fontFamily: tokens.fontFamilyBase,
     textAlign: "left",
@@ -300,7 +301,7 @@ const useStyles = makeStyles({
     },
   },
   taskActionButton: {
-    minHeight: "36px",
+    minHeight: "44px",
   },
   subtle: {
     color: tokens.colorNeutralForeground3,
@@ -384,6 +385,8 @@ export function ProjectsView({
   const [editGitRepo, setEditGitRepo] = useState("");
   const [editBoard, setEditBoard] = useState("");
   const [kanbanBoards, setKanbanBoards] = useState<Array<{ slug: string; name: string }>>([]);
+  const selectedBoard = kanbanBoards.find((b) => b.slug === editBoard);
+  const selectedBoardLabel = editBoard ? (selectedBoard ? `${selectedBoard.name} (${editBoard})` : editBoard) : "";
   const [editSharePointSite, setEditSharePointSite] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editPolicy, setEditPolicy] = useState<"strict" | "standard" | "high_autonomy">("standard");
@@ -394,6 +397,8 @@ export function ProjectsView({
   const [topic, setTopic] = useState("");
   const [selectedAgents, setSelectedAgents] = useState<string[]>(agents.slice(0, 2).map((a) => a.slug));
   const [discussionTouched, setDiscussionTouched] = useState(false);
+  const [participantQuery, setParticipantQuery] = useState("");
+  const [projectQuery, setProjectQuery] = useState("");
   // Agents load async: preselect the first two once they arrive (only
   // until the user makes their own selection).
   useEffect(() => {
@@ -570,6 +575,8 @@ export function ProjectsView({
         <Button
           size="small"
           appearance="subtle"
+          className={styles.target44}
+          style={{ minHeight: "44px" }}
           disabled={spSitesStatus === "loading"}
           onClick={() => loadSharePointSites()}
         >
@@ -647,6 +654,18 @@ export function ProjectsView({
   };
 
   const agentDisplayName = (slug: string) => agents.find((a) => a.slug === slug)?.displayName ?? slug;
+  // Picker shows the first 14 by default (unchanged); a query searches all
+  // agents so participants beyond the first 14 stay reachable.
+  const participantQueryTrimmed = participantQuery.trim().toLowerCase();
+  const participantMatches = participantQueryTrimmed
+    ? agents.filter((a) =>
+        [a.displayName, a.slug, a.description ?? "", ...a.skills]
+          .join(" ")
+          .toLowerCase()
+          .includes(participantQueryTrimmed),
+      )
+    : agents;
+  const participantOptions = participantMatches.slice(0, 14);
   const formatProjectDate = (iso: string) => {
     const d = new Date(iso);
     return Number.isNaN(d.getTime())
@@ -680,7 +699,7 @@ export function ProjectsView({
       />
 
       <Dialog open={wizardOpen} onOpenChange={(_ev, d) => !d.open && setWizardOpen(false)}>
-        <DialogSurface style={{ maxWidth: "560px", width: "92vw" }}>
+        <DialogSurface style={{ maxWidth: "560px", width: "92vw", maxHeight: "calc(100dvh - 32px)" }}>
           <DialogBody>
             <DialogTitle>New Project</DialogTitle>
             <DialogContent style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
@@ -738,11 +757,12 @@ export function ProjectsView({
               )}
             </DialogContent>
             <DialogActions>
-              <Button appearance="secondary" onClick={() => setWizardOpen(false)}>
+              <Button appearance="secondary" className={styles.target44} onClick={() => setWizardOpen(false)}>
                 Cancel
               </Button>
               <Button
                 appearance="primary"
+                className={styles.target44}
                 disabled={!wizardName.trim()}
                 onClick={() => {
                   const slug =
@@ -793,64 +813,105 @@ export function ProjectsView({
           }
         />
       ) : (
-        <div className={styles.portfolioList}>
-          <div className={styles.portfolioHead} aria-hidden="true">
-            <Caption1 className={styles.subtle} style={{ fontWeight: 600 }}>
-              Project
+        <>
+          <Input
+            aria-label="Search projects"
+            placeholder="Search projects by name or slug…"
+            value={projectQuery}
+            onChange={(_ev, d) => setProjectQuery(d.value)}
+            style={{ maxWidth: "420px" }}
+          />
+          {projects.filter((p) =>
+            projectQuery.trim()
+              ? `${p.name} ${p.slug} ${p.description ?? ""}`.toLowerCase().includes(projectQuery.trim().toLowerCase())
+              : true,
+          ).length === 0 && (
+            <Caption1 className={styles.subtle} role="status">
+              No projects match “{projectQuery.trim()}”.{" "}
+              <button
+                type="button"
+                onClick={() => setProjectQuery("")}
+                style={{
+                  background: "none",
+                  border: "none",
+                  padding: 0,
+                  color: "inherit",
+                  font: "inherit",
+                  textDecoration: "underline",
+                  cursor: "pointer",
+                }}
+              >
+                Clear search
+              </button>
             </Caption1>
-            <Caption1 className={styles.subtle} style={{ fontWeight: 600 }}>
-              Chief agent
-            </Caption1>
-            <Caption1 className={styles.subtle} style={{ fontWeight: 600 }}>
-              Updated
-            </Caption1>
-            <Caption1 className={styles.subtle} style={{ fontWeight: 600 }}>
-              Status
-            </Caption1>
-          </div>
-          {projects.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className={`${styles.projectRow} ${selectedProject?.id === p.id ? styles.projectRowSelected : ""}`}
-              aria-current={selectedProject?.id === p.id ? "true" : undefined}
-              onClick={() => {
-                setConfirmingDeleteProject(false);
-                setSelectedId(p.id);
-              }}
-            >
-              <span className={styles.projectNameCell}>
-                <Text
-                  weight={selectedProject?.id === p.id ? "semibold" : "medium"}
-                  size={300}
-                  className={styles.ellipsisText}
-                  title={p.name}
+          )}
+          <div className={styles.portfolioList}>
+            <div className={styles.portfolioHead} aria-hidden="true">
+              <Caption1 className={styles.subtle} style={{ fontWeight: 600 }}>
+                Project
+              </Caption1>
+              <Caption1 className={styles.subtle} style={{ fontWeight: 600 }}>
+                Chief agent
+              </Caption1>
+              <Caption1 className={styles.subtle} style={{ fontWeight: 600 }}>
+                Updated
+              </Caption1>
+              <Caption1 className={styles.subtle} style={{ fontWeight: 600 }}>
+                Status
+              </Caption1>
+            </div>
+            {projects
+              .filter((p) =>
+                projectQuery.trim()
+                  ? `${p.name} ${p.slug} ${p.description ?? ""}`
+                      .toLowerCase()
+                      .includes(projectQuery.trim().toLowerCase())
+                  : true,
+              )
+              .map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`${styles.projectRow} ${selectedProject?.id === p.id ? styles.projectRowSelected : ""}`}
+                  aria-pressed={selectedProject?.id === p.id}
+                  onClick={() => {
+                    setConfirmingDeleteProject(false);
+                    setSelectedId(p.id);
+                  }}
                 >
-                  {p.name}
-                </Text>
-                <Caption1 className={`${styles.subtle} ${styles.ellipsisText}`} title={p.description || p.slug}>
-                  {p.description || p.slug}
-                </Caption1>
-                <Caption1 className={`${styles.subtle} ${styles.ellipsisText}`}>
-                  Board: {p.hermesKanbanBoard ?? "unbound"} · {p.approvalPolicy}
-                </Caption1>
-              </span>
-              <span className={styles.metaCell}>
-                <span className={styles.ellipsisText} title={agentDisplayName(p.chiefAgentSlug)}>
-                  {agentDisplayName(p.chiefAgentSlug)}
-                </span>
-              </span>
-              <span className={`${styles.metaCell} ${styles.tabular}`}>
-                <span className={styles.ellipsisText}>{formatProjectDate(p.updatedAt)}</span>
-              </span>
-              <span className={styles.statusCell}>
-                <Badge appearance="tint" size="small">
-                  {p.status}
-                </Badge>
-              </span>
-            </button>
-          ))}
-        </div>
+                  <span className={styles.projectNameCell}>
+                    <Text
+                      weight={selectedProject?.id === p.id ? "semibold" : "medium"}
+                      size={300}
+                      className={styles.ellipsisText}
+                      title={p.name}
+                    >
+                      {p.name}
+                    </Text>
+                    <Caption1 className={`${styles.subtle} ${styles.ellipsisText}`} title={p.description || p.slug}>
+                      {p.description || p.slug}
+                    </Caption1>
+                    <Caption1 className={`${styles.subtle} ${styles.ellipsisText}`}>
+                      Board: {p.hermesKanbanBoard ?? "unbound"} · {p.approvalPolicy}
+                    </Caption1>
+                  </span>
+                  <span className={styles.metaCell}>
+                    <span className={styles.ellipsisText} title={agentDisplayName(p.chiefAgentSlug)}>
+                      {agentDisplayName(p.chiefAgentSlug)}
+                    </span>
+                  </span>
+                  <span className={`${styles.metaCell} ${styles.tabular}`}>
+                    <span className={styles.ellipsisText}>{formatProjectDate(p.updatedAt)}</span>
+                  </span>
+                  <span className={styles.statusCell}>
+                    <Badge appearance="tint" size="small">
+                      {p.status}
+                    </Badge>
+                  </span>
+                </button>
+              ))}
+          </div>
+        </>
       )}
 
       {selectedProject && (
@@ -859,10 +920,21 @@ export function ProjectsView({
           <div className={styles.header}>
             <div className={styles.selectedTitleWrap}>
               <Caption1 className={styles.eyebrow}>Selected project</Caption1>
-              <Text weight="semibold" size={400}>
+              <Text
+                weight="semibold"
+                size={400}
+                title={selectedProject.name}
+                style={{
+                  display: "-webkit-box",
+                  WebkitLineClamp: 2,
+                  WebkitBoxOrient: "vertical",
+                  overflow: "hidden",
+                  overflowWrap: "anywhere",
+                }}
+              >
                 {selectedProject.name}
               </Text>
-              <Caption1 className={`${styles.subtle} ${styles.tabular}`}>
+              <Caption1 className={`${styles.subtle} ${styles.tabular}`} style={{ overflowWrap: "anywhere" }}>
                 {selectedProject.status} · Board: {selectedProject.hermesKanbanBoard ?? "unbound"} · Chief:{" "}
                 {agentDisplayName(selectedProject.chiefAgentSlug)} · Updated{" "}
                 {formatProjectDate(selectedProject.updatedAt)}
@@ -912,8 +984,17 @@ export function ProjectsView({
                   </Caption1>
                 </div>
               )}
+              {agents.length > 14 && (
+                <Input
+                  style={{ flex: "1 1 240px", minWidth: 0, minHeight: "44px", maxWidth: "420px" }}
+                  aria-label="Filter discussion agents"
+                  placeholder="Filter agents by name or skill…"
+                  value={participantQuery}
+                  onChange={(_ev, data) => setParticipantQuery(data.value)}
+                />
+              )}
               <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                {agents.slice(0, 14).map((a) => (
+                {participantOptions.map((a) => (
                   <Button
                     key={a.slug}
                     size="small"
@@ -929,6 +1010,10 @@ export function ProjectsView({
               <Caption1 className={`${styles.subtle} ${styles.tabular}`} role="status">
                 {selectedAgents.length} of 2–6 agents selected
                 {selectedAgents.length < 2 ? ". Pick at least one more to start." : "."}
+                {participantQueryTrimmed && participantMatches.length > 14
+                  ? ` Showing first 14 of ${participantMatches.length} matches.`
+                  : ""}
+                {participantQueryTrimmed && participantMatches.length === 0 ? " No agents match this filter." : ""}
               </Caption1>
               <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                 <Input
@@ -1101,11 +1186,16 @@ export function ProjectsView({
                   </Caption1>
                 </div>
               )}
-              {worktreeMsg && (
-                <div className={styles.noticeBanner} role="status">
-                  <Text size={300}>{worktreeMsg}</Text>
-                </div>
-              )}
+              {worktreeMsg &&
+                (worktreeMsg.startsWith("Worktree created at") ? (
+                  <div className={styles.noticeBanner} role="status">
+                    <Text size={300}>{worktreeMsg}</Text>
+                  </div>
+                ) : (
+                  <div className={styles.errorBanner} role="alert">
+                    <Text size={300}>{worktreeMsg}</Text>
+                  </div>
+                ))}
               {worktrees.length === 0 ? (
                 <EmptyState
                   eyebrow="Nothing here yet"
@@ -1156,7 +1246,12 @@ export function ProjectsView({
                         </Button>
                       </div>
                       {diffText !== undefined && (
-                        <pre className={styles.diffPre}>{diffText || "(no uncommitted changes)"}</pre>
+                        <>
+                          {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable diff region must be keyboard-focusable to scroll */}
+                          <section className={styles.diffPre} tabIndex={0} aria-label="Worktree diff">
+                            {diffText || "(no uncommitted changes)"}
+                          </section>
+                        </>
                       )}
                     </div>
                   );
@@ -1172,11 +1267,16 @@ export function ProjectsView({
                 What each worktree changes, at a glance. Open a diff to review the exact edits before anything is pushed
                 or merged.
               </Caption1>
-              {worktreeMsg && (
-                <div className={styles.noticeBanner} role="status">
-                  <Text size={300}>{worktreeMsg}</Text>
-                </div>
-              )}
+              {worktreeMsg &&
+                (worktreeMsg.startsWith("Worktree created at") ? (
+                  <div className={styles.noticeBanner} role="status">
+                    <Text size={300}>{worktreeMsg}</Text>
+                  </div>
+                ) : (
+                  <div className={styles.errorBanner} role="alert">
+                    <Text size={300}>{worktreeMsg}</Text>
+                  </div>
+                ))}
               {worktrees.length === 0 ? (
                 <EmptyState
                   eyebrow="Nothing here yet"
@@ -1248,8 +1348,22 @@ export function ProjectsView({
                       )}
                       {expanded && data && (
                         <>
-                          {data.stat && <pre className={styles.diffPre}>{data.stat}</pre>}
-                          {data.status && <pre className={styles.diffPre}>{data.status}</pre>}
+                          {data.stat && (
+                            <>
+                              {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable diff region must be keyboard-focusable to scroll */}
+                              <section className={styles.diffPre} tabIndex={0} aria-label="Change summary">
+                                {data.stat}
+                              </section>
+                            </>
+                          )}
+                          {data.status && (
+                            <>
+                              {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable diff region must be keyboard-focusable to scroll */}
+                              <section className={styles.diffPre} tabIndex={0} aria-label="Git status">
+                                {data.status}
+                              </section>
+                            </>
+                          )}
                           {files.length === 0 ? (
                             <Caption1 className={styles.subtle}>
                               {(data.diff || data.stat).trim()
@@ -1266,15 +1380,25 @@ export function ProjectsView({
                                     size="small"
                                     appearance="subtle"
                                     className={styles.target44}
+                                    style={{ maxWidth: "100%", height: "auto" }}
                                     aria-expanded={fileOpen}
                                     onClick={() =>
                                       setDeliverableFileOpen((prev) => ({ ...prev, [fileKey]: !prev[fileKey] }))
                                     }
                                   >
-                                    {fileOpen ? "Hide " : "Show "}
-                                    {f.header}
+                                    <span style={{ overflowWrap: "anywhere", minWidth: 0 }}>
+                                      {fileOpen ? "Hide " : "Show "}
+                                      {f.header}
+                                    </span>
                                   </Button>
-                                  {fileOpen && <pre className={styles.diffPre}>{f.body}</pre>}
+                                  {fileOpen && (
+                                    <>
+                                      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable diff region must be keyboard-focusable to scroll */}
+                                      <section className={styles.diffPre} tabIndex={0} aria-label={`Diff for ${f.header}`}>
+                                        {f.body}
+                                      </section>
+                                    </>
+                                  )}
                                 </div>
                               );
                             })
@@ -1294,6 +1418,7 @@ export function ProjectsView({
               <div>
                 <Caption1 className={styles.fieldLabel}>Description</Caption1>
                 <Textarea
+                  style={{ width: "100%" }}
                   placeholder="What is this project about?"
                   aria-label="Project description"
                   value={editDescription}
@@ -1303,7 +1428,7 @@ export function ProjectsView({
               <div>
                 <Caption1 className={styles.fieldLabel}>Git repository folder</Caption1>
                 <Input
-                  style={{ minHeight: "44px" }}
+                  style={{ width: "100%", minHeight: "44px" }}
                   placeholder="Folder on this computer, e.g. /Users/you/projects/atlas"
                   aria-label="Git repository path"
                   value={editGitRepo}
@@ -1318,11 +1443,11 @@ export function ProjectsView({
                 <Caption1 className={styles.fieldLabel}>Kanban board</Caption1>
                 <Dropdown
                   aria-label="Kanban board"
-                  value={editBoard}
+                  value={selectedBoardLabel}
                   selectedOptions={editBoard ? [editBoard] : []}
                   onOptionSelect={(_ev, data) => setEditBoard(String(data.optionValue ?? ""))}
                   placeholder="(No board bound)"
-                  style={{ width: "100%", maxWidth: "240px" }}
+                  style={{ width: "100%", maxWidth: "240px", minHeight: "44px" }}
                 >
                   <Option value="" text="(No board bound)">
                     (No board bound)
@@ -1355,11 +1480,16 @@ export function ProjectsView({
                   </Button>
                 ))}
               </div>
-              {settingsMsg && (
-                <div className={styles.noticeBanner} role="status">
-                  <Caption1>{settingsMsg}</Caption1>
-                </div>
-              )}
+              {settingsMsg &&
+                (settingsMsg.startsWith("Project settings saved.") ? (
+                  <div className={styles.noticeBanner} role="status">
+                    <Caption1>{settingsMsg}</Caption1>
+                  </div>
+                ) : (
+                  <div className={styles.errorBanner} role="alert">
+                    <Caption1 style={{ color: tokens.colorPaletteRedForeground1 }}>{settingsMsg}</Caption1>
+                  </div>
+                ))}
               <div style={{ display: "flex", gap: "8px", justifyContent: "space-between", flexWrap: "wrap" }}>
                 <Button
                   appearance="primary"

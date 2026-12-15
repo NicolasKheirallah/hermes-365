@@ -13,6 +13,8 @@ import {
   Input,
   makeStyles,
   Option,
+  Skeleton,
+  SkeletonItem,
   Text,
   Textarea,
   tokens,
@@ -54,6 +56,7 @@ const useStyles = makeStyles({
     },
     maxHeight: "62vh",
     overflowY: "auto",
+    scrollSnapAlign: "start",
     padding: "12px 4px",
     backgroundColor: "transparent",
     borderTop: `1px solid ${tokens.colorNeutralStroke1}`,
@@ -80,13 +83,21 @@ const useStyles = makeStyles({
     display: "flex",
     gap: "16px",
     overflowX: "auto",
-    maskImage: "linear-gradient(to right, black calc(100% - 24px), transparent)",
-    WebkitMaskImage: "linear-gradient(to right, black calc(100% - 24px), transparent)",
+    // No fade mask: the peek column stays fully legible and the scroll
+    // affordance is the scrollbar + snap stops, not a clipped gradient.
+    scrollSnapType: "x proximity",
     maxWidth: "100%",
+    minWidth: 0,
     boxSizing: "border-box",
     scrollbarGutter: "stable",
     paddingBottom: "8px",
     alignItems: "flex-start",
+    ":focus-visible": {
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+      outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "2px",
+    },
   },
   diffPre: {
     marginTop: "8px",
@@ -239,7 +250,9 @@ export function KanbanView({
   onOpenProjects,
   selectedProjectId,
   onSelectProject,
-  canManageBoard = true,
+  // Fail-closed default (Round 48): board admin UI only when the shell
+  // positively passes an owner's grant; the server still enforces.
+  canManageBoard = false,
   onProjectsChanged,
 }: KanbanViewProps) {
   const styles = useStyles();
@@ -296,6 +309,10 @@ export function KanbanView({
   const [pendingBatchAction, setPendingBatchAction] = useState<"complete" | "archive" | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
   const [assignees, setAssignees] = useState<KanbanAssigneeDto[]>([]);
+  // Assignee-load failure is distinct from "no agents": without this flag a
+  // failed load silently renders an empty filter (Round 50 truthfulness).
+  const [assigneesFailed, setAssigneesFailed] = useState(false);
+  const [assigneesRetry, setAssigneesRetry] = useState(0);
   const [diagnostics, setDiagnostics] = useState<unknown>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [boardBusy, setBoardBusy] = useState(false);
@@ -403,19 +420,23 @@ export function KanbanView({
         setBoardLoaded(true);
       });
     if (selectedProject.hermesKanbanBoard) {
+      setAssigneesFailed(false);
       void api
         .listKanbanAssignees(selectedProject.id)
         .then((list) => {
           if (!cancelled) setAssignees(list);
         })
         .catch(() => {
-          if (!cancelled) setAssignees([]);
+          if (!cancelled) {
+            setAssignees([]);
+            setAssigneesFailed(true);
+          }
         });
     }
     return () => {
       cancelled = true;
     };
-  }, [api, selectedProject?.id, selectedProject?.hermesKanbanBoard]);
+  }, [api, selectedProject?.id, selectedProject?.hermesKanbanBoard, assigneesRetry]);
 
   // Prefill the task edit fields whenever a different task is opened. Keyed
   // by task id (not object identity) so a board reload after saving does not
@@ -666,7 +687,14 @@ export function KanbanView({
           }
         });
       })
-      .catch(() => undefined);
+      .catch(() => {
+        // Callers invoke reloadBoard AFTER their mutation succeeded, then
+        // announce success. Swallowing the refresh error made them declare
+        // "Moved/Completed" over a stale board. Reject with a truthful
+        // message instead so the caller's catch says what happened; the
+        // board's own Retry banner remains the recovery path.
+        throw new Error("Your change was saved, but the board could not be refreshed — use Retry to reload it.");
+      });
   };
 
   const openTaskById = (taskId: string) => {
@@ -727,35 +755,86 @@ export function KanbanView({
     done: [],
   };
 
+  // Single dispatch for every manual-move action (dialog dropdown and the
+  // card keyboard model below share it so the two paths cannot drift).
+  const runKanbanMoveAction = (pid: string, tid: string, action: string): Promise<unknown> => {
+    switch (action) {
+      case "complete":
+        return api.completeKanbanTask(pid, tid);
+      case "complete-force":
+        return api.completeKanbanTask(pid, tid, { force: true });
+      case "block":
+      case "unblock":
+      case "request-review":
+        return api.transitionKanbanTask(pid, tid, action);
+      case "reclaim":
+        return api.reclaimKanbanTask(pid, tid);
+      case "schedule":
+      case "promote":
+      case "reopen-review":
+      case "specify":
+        return api.kanbanTaskAction(pid, tid, action, {});
+      default:
+        return Promise.reject(new Error(`Unsupported move: ${action}`));
+    }
+  };
+
   const executeMove = (action: string, label: string) => {
     if (!activeTask || !selectedProject || moveBusy) return;
     setMoveBusy(true);
     const pid = selectedProject.id;
     const tid = activeTask.id;
-    const run = (): Promise<unknown> => {
-      switch (action) {
-        case "complete":
-          return api.completeKanbanTask(pid, tid);
-        case "complete-force":
-          return api.completeKanbanTask(pid, tid, { force: true });
-        case "block":
-        case "unblock":
-        case "request-review":
-          return api.transitionKanbanTask(pid, tid, action);
-        case "reclaim":
-          return api.reclaimKanbanTask(pid, tid);
-        case "schedule":
-        case "promote":
-        case "reopen-review":
-        case "specify":
-          return api.kanbanTaskAction(pid, tid, action, {});
-        default:
-          return Promise.reject(new Error(`Unsupported move: ${action}`));
-      }
-    };
+    const run = (): Promise<unknown> => runKanbanMoveAction(pid, tid, action);
     void run()
       .then(() => reloadBoard())
       .then(() => setTaskActionMsg(`Moved to ${label}.`))
+      .catch((e) => setTaskActionMsg(e instanceof Error ? e.message : "Move failed"))
+      .finally(() => setMoveBusy(false));
+  };
+
+  /**
+   * Card keyboard model (the keyboard alternative to any future drag):
+   * ↑/↓ move focus between cards in the same column; Ctrl/⌘+←/→ moves the
+   * task to the adjacent column via the same MOVE_ACTIONS matrix the dialog
+   * dropdown uses (no direct action = honest message, never a silent no-op).
+   * Focus returns to the moved card's title button after the board reloads.
+   */
+  const handleCardTitleKeyDown = (
+    ev: React.KeyboardEvent<HTMLElement>,
+    task: { id: string; status: string },
+    status: string,
+  ) => {
+    const isNavigate = ev.key === "ArrowDown" || ev.key === "ArrowUp";
+    const isMove = (ev.ctrlKey || ev.metaKey) && (ev.key === "ArrowLeft" || ev.key === "ArrowRight");
+    if (!isNavigate && !isMove) return;
+    ev.preventDefault();
+    if (isNavigate) {
+      const col = ev.currentTarget.closest<HTMLElement>("[data-kanban-column]");
+      if (!col) return;
+      const titles = [...col.querySelectorAll<HTMLElement>("[data-kanban-task-title]")];
+      const idx = titles.indexOf(ev.currentTarget);
+      titles[idx + (ev.key === "ArrowDown" ? 1 : -1)]?.focus();
+      return;
+    }
+    if (!selectedProject || moveBusy) return;
+    const target = STATUSES[STATUSES.indexOf(status) + (ev.key === "ArrowRight" ? 1 : -1)];
+    if (!target) return;
+    const action = (MOVE_ACTIONS[status] ?? []).find((a) => a.to === target);
+    if (!action) {
+      setTaskActionMsg(
+        `No direct move from ${COLUMN_LABELS[status] ?? status} to ${COLUMN_LABELS[target] ?? target} — open the task to choose a destination.`,
+      );
+      return;
+    }
+    setMoveBusy(true);
+    void runKanbanMoveAction(selectedProject.id, task.id, action.action)
+      .then(() => reloadBoard())
+      .then(() => {
+        setTaskActionMsg(`Moved to ${COLUMN_LABELS[target] ?? target}.`);
+        requestAnimationFrame(() => {
+          document.querySelector<HTMLElement>(`[data-kanban-task-title="${CSS.escape(task.id)}"]`)?.focus();
+        });
+      })
       .catch((e) => setTaskActionMsg(e instanceof Error ? e.message : "Move failed"))
       .finally(() => setMoveBusy(false));
   };
@@ -826,7 +905,9 @@ export function KanbanView({
       .dispatchKanbanBoard(selectedProject.id, { dryRun: dispatchDryRun })
       .then((r) => {
         setDispatchOutput(JSON.stringify(r, null, 2));
-        return reloadBoard();
+        // Dispatch output above is the evidence; a failed board refresh
+        // must not overwrite it (the board Retry banner covers recovery).
+        return reloadBoard().catch(() => undefined);
       })
       .catch((e) => setDispatchOutput(e instanceof Error ? e.message : "Dispatch failed"))
       .finally(() => setBoardBusy(false));
@@ -906,7 +987,7 @@ export function KanbanView({
             selectedOptions={selectedProject ? [selectedProject.id] : []}
             onOptionSelect={(_ev, data) => setSelectedId(String(data.optionValue ?? "") || null)}
             placeholder="Select a project"
-            style={{ minWidth: "220px", minHeight: "44px" }}
+            style={{ minWidth: "min(220px, 100%)", maxWidth: "100%", minHeight: "44px" }}
           >
             {projects.map((p) => (
               <Option key={p.id} value={p.id} text={p.name}>
@@ -968,8 +1049,11 @@ export function KanbanView({
                   style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px", alignItems: "flex-end" }}
                 >
                   <div>
-                    <Caption1 className={styles.fieldLabel}>New board slug</Caption1>
+                    <label htmlFor="kb-new-board-slug" className={styles.fieldLabel}>
+                      New board slug
+                    </label>
                     <Input
+                      id="kb-new-board-slug"
                       style={{ width: "100%", minHeight: "44px" }}
                       aria-label="New board slug"
                       placeholder="e.g. hanterill"
@@ -978,8 +1062,11 @@ export function KanbanView({
                     />
                   </div>
                   <div>
-                    <Caption1 className={styles.fieldLabel}>Display name (optional)</Caption1>
+                    <label htmlFor="kb-board-display-name" className={styles.fieldLabel}>
+                      Display name (optional)
+                    </label>
                     <Input
+                      id="kb-board-display-name"
                       style={{ width: "100%", minHeight: "44px" }}
                       aria-label="New board display name"
                       placeholder="Hanterill"
@@ -1001,8 +1088,11 @@ export function KanbanView({
                   style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px", alignItems: "flex-end" }}
                 >
                   <div style={{ flex: "1 1 200px", minWidth: 0 }}>
-                    <Caption1 className={styles.fieldLabel}>Import path</Caption1>
+                    <label htmlFor="kb-import-path" className={styles.fieldLabel}>
+                      Import path
+                    </label>
                     <Input
+                      id="kb-import-path"
                       style={{ width: "100%", minHeight: "44px" }}
                       aria-label="Import board path"
                       placeholder="Import board path"
@@ -1011,8 +1101,11 @@ export function KanbanView({
                     />
                   </div>
                   <div style={{ flex: "1 1 160px", minWidth: 0 }}>
-                    <Caption1 className={styles.fieldLabel}>Import slug (optional)</Caption1>
+                    <label htmlFor="kb-import-slug" className={styles.fieldLabel}>
+                      Import slug (optional)
+                    </label>
                     <Input
+                      id="kb-import-slug"
                       style={{ width: "100%", minHeight: "44px" }}
                       aria-label="Import board slug (optional)"
                       placeholder="Import slug (optional)"
@@ -1034,9 +1127,18 @@ export function KanbanView({
             )}
           </div>
         ) : !boardLoaded ? (
-          <Caption1 role="status" className={styles.subtle}>
-            Loading this board…
-          </Caption1>
+          <div
+            role="status"
+            aria-label="Loading Kanban board"
+            style={{ display: "flex", flexDirection: "column", gap: "8px" }}
+          >
+            {[0, 1, 2].map((n) => (
+              <Skeleton key={`kanban-board-skeleton-${n}`} aria-hidden="true">
+                <SkeletonItem style={{ height: "44px", width: "100%" }} />
+              </Skeleton>
+            ))}
+            <Caption1 className={styles.subtle}>Loading this board…</Caption1>
+          </div>
         ) : (
           <>
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
@@ -1071,6 +1173,36 @@ export function KanbanView({
                   </Option>
                 ))}
               </Dropdown>
+              {filtering && (
+                <Button
+                  appearance="subtle"
+                  size="small"
+                  className={styles.target44}
+                  aria-label="Clear search and assignee filter"
+                  onClick={() => {
+                    setTaskSearch("");
+                    setAssigneeFilter("");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              )}
+              {assigneesFailed && (
+                <>
+                  <Caption1 role="alert" style={{ color: tokens.colorPaletteRedForeground1 }}>
+                    Agent list unavailable — the assignee filter may be incomplete. Board tasks still show.
+                  </Caption1>
+                  <Button
+                    appearance="outline"
+                    size="small"
+                    className={styles.target44}
+                    style={{ flexShrink: 0 }}
+                    onClick={() => setAssigneesRetry((n) => n + 1)}
+                  >
+                    Retry agent list
+                  </Button>
+                </>
+              )}
             </div>
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
               <Button
@@ -1189,8 +1321,11 @@ export function KanbanView({
               <>
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
                   <div style={{ flex: "1 1 200px", minWidth: 0 }}>
-                    <Caption1 className={styles.fieldLabel}>New display name</Caption1>
+                    <label htmlFor="kb-rename-value" className={styles.fieldLabel}>
+                      New display name
+                    </label>
                     <Input
+                      id="kb-rename-value"
                       style={{ width: "100%", minHeight: "44px" }}
                       aria-label="Board display name"
                       placeholder="Board display name"
@@ -1223,8 +1358,11 @@ export function KanbanView({
                 </div>
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
                   <div style={{ flex: "1 1 200px", minWidth: 0 }}>
-                    <Caption1 className={styles.fieldLabel}>Default workdir</Caption1>
+                    <label htmlFor="kb-default-workdir" className={styles.fieldLabel}>
+                      Default workdir
+                    </label>
                     <Input
+                      id="kb-default-workdir"
                       style={{ width: "100%", minHeight: "44px" }}
                       aria-label="Board default workdir"
                       placeholder="Default workdir"
@@ -1255,8 +1393,11 @@ export function KanbanView({
                 </div>
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
                   <div style={{ flex: "1 1 200px", minWidth: 0 }}>
-                    <Caption1 className={styles.fieldLabel}>Export path</Caption1>
+                    <label htmlFor="kb-export-path" className={styles.fieldLabel}>
+                      Export path
+                    </label>
                     <Input
+                      id="kb-export-path"
                       style={{ width: "100%", minHeight: "44px" }}
                       aria-label="Export path"
                       placeholder="Export path"
@@ -1330,9 +1471,9 @@ export function KanbanView({
                   <Caption1 className={styles.subtle}> Loading diagnostics…</Caption1>
                 ) : (
                   // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable output region must be keyboard-focusable to scroll
-                  <pre className={styles.diffPre} tabIndex={0}>
+                  <section className={styles.diffPre} tabIndex={0} aria-label="Task diagnostics">
                     {JSON.stringify(diagnostics, null, 2)}
-                  </pre>
+                  </section>
                 )}
               </div>
             )}
@@ -1462,8 +1603,11 @@ export function KanbanView({
                 />
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
                   <div style={{ flex: "1 1 200px", minWidth: 0 }}>
-                    <Caption1 className={styles.fieldLabel}>Assign to</Caption1>
+                    <label htmlFor="kb-new-assignee" className={styles.fieldLabel}>
+                      Assign to
+                    </label>
                     <Dropdown
+                      id="kb-new-assignee"
                       aria-label="New task assignee"
                       disabled={!!loadError}
                       placeholder="Unassigned"
@@ -1487,8 +1631,11 @@ export function KanbanView({
                     </Dropdown>
                   </div>
                   <div style={{ flex: "0 1 180px", minWidth: 0 }}>
-                    <Caption1 className={styles.fieldLabel}>Priority</Caption1>
+                    <label htmlFor="kb-new-priority" className={styles.fieldLabel}>
+                      Priority
+                    </label>
                     <Dropdown
+                      id="kb-new-priority"
                       aria-label="New task priority"
                       disabled={!!loadError}
                       placeholder="Not set"
@@ -1522,8 +1669,11 @@ export function KanbanView({
                 </div>
                 <div style={{ display: "flex", gap: "16px", flexWrap: "wrap", alignItems: "flex-end" }}>
                   <div style={{ flex: "1 1 220px", minWidth: 0 }}>
-                    <Caption1 className={styles.fieldLabel}>Depends on (parents)</Caption1>
+                    <label htmlFor="kb-new-parents" className={styles.fieldLabel}>
+                      Depends on (parents)
+                    </label>
                     <Dropdown
+                      id="kb-new-parents"
                       aria-label="New task parents"
                       disabled={!!loadError}
                       multiselect
@@ -1541,8 +1691,11 @@ export function KanbanView({
                     </Dropdown>
                   </div>
                   <div style={{ flex: "0 1 180px", minWidth: 0 }}>
-                    <Caption1 className={styles.fieldLabel}>Workspace</Caption1>
+                    <label htmlFor="kb-new-workspace" className={styles.fieldLabel}>
+                      Workspace
+                    </label>
                     <Dropdown
+                      id="kb-new-workspace"
                       aria-label="New task workspace"
                       disabled={!!loadError}
                       placeholder="Board default"
@@ -1620,6 +1773,31 @@ export function KanbanView({
                 </Button>
               </div>
             )}
+            {filtering && visibleTasks.length === 0 && tasks.length > 0 && (
+              <div
+                className={styles.noticeBanner}
+                role="status"
+                style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}
+              >
+                <Caption1>
+                  No tasks match the current search and assignee filter. Clear the filters to see all {tasks.length}{" "}
+                  task{tasks.length === 1 ? "" : "s"} again.
+                </Caption1>
+                <Button
+                  appearance="outline"
+                  size="small"
+                  className={styles.target44}
+                  style={{ flexShrink: 0 }}
+                  aria-label="Clear search and assignee filter"
+                  onClick={() => {
+                    setTaskSearch("");
+                    setAssigneeFilter("");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              </div>
+            )}
             {/* biome-ignore lint/a11y/noNoninteractiveTabindex: horizontally scrollable columns region must be keyboard-focusable to scroll */}
             <section className={styles.columns} tabIndex={0} aria-label="Kanban columns">
               {statuses.map((st) => {
@@ -1630,16 +1808,23 @@ export function KanbanView({
                 const columnExpanded = Boolean(expandedColumns[st]);
                 const cappedTasks = columnExpanded ? colTasks : colTasks.slice(0, COLUMN_CAP);
                 return (
-                  <div key={st} className={styles.col}>
+                  <div key={st} className={styles.col} data-kanban-column={st}>
                     <h2 className={styles.colHeader}>
                       <Text weight="semibold" size={200}>
                         {columnLabels[st] ?? st}
                       </Text>
                       <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{colTasks.length}</Caption1>
+                      {colTasks.length > COLUMN_CAP && !columnExpanded && (
+                        <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{COLUMN_CAP} shown</Caption1>
+                      )}
                     </h2>
                     {colTasks.length === 0 ? (
                       <div className={styles.colEmpty}>
-                        <Caption1 className={styles.subtle}>{columnEmptyCopy[st] ?? "Nothing here yet."}</Caption1>
+                        <Caption1 className={styles.subtle}>
+                          {filtering
+                            ? "No tasks match the current filter in this column."
+                            : (columnEmptyCopy[st] ?? "Nothing here yet.")}
+                        </Caption1>
                       </div>
                     ) : (
                       <>
@@ -1677,6 +1862,8 @@ export function KanbanView({
                                   className={styles.taskTitleButton}
                                   title={t.title}
                                   data-kanban-task-title={t.id}
+                                  aria-keyshortcuts="Control+ArrowLeft Control+ArrowRight"
+                                  onKeyDown={(ev) => handleCardTitleKeyDown(ev, t, st)}
                                   onClick={() => {
                                     setActiveTask(t);
                                     setTaskAssignee(t.assignee ?? "");
@@ -1704,6 +1891,7 @@ export function KanbanView({
                                     size="small"
                                     appearance="outline"
                                     className={styles.taskActionButton}
+                                    aria-label={`Mark done: ${ariaTitle}`}
                                     disabled={transitioningTaskId === t.id}
                                     onClick={() => {
                                       if (transitioningTaskId) return;
@@ -1726,6 +1914,7 @@ export function KanbanView({
                                     size="small"
                                     appearance="outline"
                                     className={styles.taskActionButton}
+                                    aria-label={`Request review: ${ariaTitle}`}
                                     disabled={transitioningTaskId === t.id}
                                     onClick={() => {
                                       if (transitioningTaskId) return;
@@ -1781,9 +1970,9 @@ export function KanbanView({
           if (!d.open) closeTaskDialog();
         }}
       >
-        <DialogSurface style={{ maxWidth: "560px", width: "92vw" }}>
+        <DialogSurface style={{ maxWidth: "560px", width: "92vw", maxHeight: "calc(100dvh - 32px)" }}>
           <DialogBody>
-            <DialogTitle>{activeTask?.title}</DialogTitle>
+            <DialogTitle style={{ overflowWrap: "anywhere" }}>{activeTask?.title}</DialogTitle>
             <DialogContent style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <Caption1 className={styles.subtle}>
                 Status: {activeTask?.status} · Task ID: {activeTask?.id}
@@ -1868,8 +2057,11 @@ export function KanbanView({
                 </div>
               )}
               <div>
-                <Caption1 className={styles.fieldLabel}>Title</Caption1>
+                <label htmlFor="kb-edit-title" className={styles.fieldLabel}>
+                  Title
+                </label>
                 <Input
+                  id="kb-edit-title"
                   style={{ width: "100%", minHeight: "44px" }}
                   aria-label="Task title"
                   placeholder="Task title"
@@ -1878,8 +2070,11 @@ export function KanbanView({
                 />
               </div>
               <div>
-                <Caption1 className={styles.fieldLabel}>Body</Caption1>
+                <label htmlFor="kb-edit-body" className={styles.fieldLabel}>
+                  Body
+                </label>
                 <Textarea
+                  id="kb-edit-body"
                   style={{ width: "100%" }}
                   aria-label="Task body"
                   placeholder="Task body"
@@ -1889,8 +2084,11 @@ export function KanbanView({
               </div>
               {showTaskPriority && (
                 <div>
-                  <Caption1 className={styles.fieldLabel}>Priority</Caption1>
+                  <label htmlFor="kb-edit-priority" className={styles.fieldLabel}>
+                    Priority
+                  </label>
                   <Input
+                    id="kb-edit-priority"
                     style={{ width: "100%", minHeight: "44px" }}
                     aria-label="Task priority"
                     placeholder="Task priority"
@@ -1902,8 +2100,11 @@ export function KanbanView({
               {activeTask?.status === "done" && (
                 <>
                   <div>
-                    <Caption1 className={styles.fieldLabel}>Result (backfill for a completed task)</Caption1>
+                    <label htmlFor="kb-task-result" className={styles.fieldLabel}>
+                      Result (backfill for a completed task)
+                    </label>
                     <Textarea
+                      id="kb-task-result"
                       style={{ width: "100%" }}
                       aria-label="Task result"
                       placeholder="Result text"
@@ -1912,8 +2113,11 @@ export function KanbanView({
                     />
                   </div>
                   <div>
-                    <Caption1 className={styles.fieldLabel}>Summary (structured handoff)</Caption1>
+                    <label htmlFor="kb-task-summary" className={styles.fieldLabel}>
+                      Summary (structured handoff)
+                    </label>
                     <Textarea
+                      id="kb-task-summary"
                       style={{ width: "100%" }}
                       aria-label="Task summary"
                       placeholder="Handoff summary for downstream tasks"
@@ -1961,8 +2165,11 @@ export function KanbanView({
               {(MOVE_ACTIONS[activeTask?.status ?? ""] ?? []).length > 0 && (
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
                   <div style={{ flex: "1 1 200px", minWidth: 0 }}>
-                    <Caption1 className={styles.fieldLabel}>Move to</Caption1>
+                    <label htmlFor="kb-move-to" className={styles.fieldLabel}>
+                      Move to
+                    </label>
                     <Dropdown
+                      id="kb-move-to"
                       aria-label="Move task to status"
                       placeholder="Move to…"
                       disabled={moveBusy}
@@ -2346,9 +2553,9 @@ export function KanbanView({
                   ) : (
                     <>
                       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable detail region must be keyboard-focusable to scroll */}
-                      <pre className={styles.diffPre} style={{ marginTop: "8px" }} tabIndex={0}>
+                      <section className={styles.diffPre} tabIndex={0} style={{ marginTop: "8px" }} aria-label="Task details">
                         {taskDetailText || "(no details returned)"}
-                      </pre>
+                      </section>
                     </>
                   ))}
               </div>
@@ -2648,15 +2855,15 @@ export function KanbanView({
               </div>
               {taskLogText !== null && (
                 // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable log region must be keyboard-focusable to scroll
-                <pre className={styles.diffPre} tabIndex={0}>
+                <section className={styles.diffPre} tabIndex={0} aria-label="Worker log">
                   {taskLogText || "(no worker log output)"}
-                </pre>
+                </section>
               )}
               {taskContextText !== null && (
                 // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable context region must be keyboard-focusable to scroll
-                <pre className={styles.diffPre} tabIndex={0}>
+                <section className={styles.diffPre} tabIndex={0} aria-label="Worker context">
                   {taskContextText || "(no context output)"}
-                </pre>
+                </section>
               )}
               <div>
                 <Caption1 className={styles.fieldLabel}>Notifications for this task</Caption1>
@@ -2758,8 +2965,11 @@ export function KanbanView({
               <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                 {plannerPlans.length > 0 ? (
                   <div style={{ flex: "1 1 160px", minWidth: 0 }}>
-                    <Caption1 className={styles.fieldLabel}>Planner plan</Caption1>
+                    <label htmlFor="kb-planner-plan" className={styles.fieldLabel}>
+                      Planner plan
+                    </label>
                     <Dropdown
+                      id="kb-planner-plan"
                       aria-label="Planner plan"
                       placeholder="Select a plan"
                       value={plannerPlans.find((p) => p.id === plannerPlanId)?.title ?? ""}
@@ -2803,8 +3013,11 @@ export function KanbanView({
                 )}
                 {plannerBucketsForSelectedPlan && plannerBuckets.length > 0 ? (
                   <div style={{ flex: "1 1 160px", minWidth: 0 }}>
-                    <Caption1 className={styles.fieldLabel}>Planner bucket</Caption1>
+                    <label htmlFor="kb-planner-bucket" className={styles.fieldLabel}>
+                      Planner bucket
+                    </label>
                     <Dropdown
+                      id="kb-planner-bucket"
                       aria-label="Planner bucket"
                       placeholder="Select a bucket"
                       value={plannerBuckets.find((b) => b.id === plannerBucketId)?.name ?? ""}
@@ -2881,7 +3094,7 @@ export function KanbanView({
           if (!d.open) setDispatchOpen(false);
         }}
       >
-        <DialogSurface style={{ maxWidth: "560px", width: "92vw" }}>
+        <DialogSurface style={{ maxWidth: "560px", width: "92vw", maxHeight: "calc(100dvh - 32px)" }}>
           <DialogBody>
             <DialogTitle>Dispatch board workers</DialogTitle>
             <DialogContent style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
@@ -2896,16 +3109,16 @@ export function KanbanView({
               />
               {dispatchOutput !== null && (
                 // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable output region must be keyboard-focusable to scroll
-                <pre className={styles.diffPre} tabIndex={0}>
+                <section className={styles.diffPre} tabIndex={0} aria-label="Dispatch output">
                   {dispatchOutput}
-                </pre>
+                </section>
               )}
             </DialogContent>
             <DialogActions>
-              <Button appearance="subtle" onClick={() => setDispatchOpen(false)}>
+              <Button appearance="subtle" className={styles.target44} onClick={() => setDispatchOpen(false)}>
                 Close
               </Button>
-              <Button appearance="primary" disabled={boardBusy} onClick={handleDispatch}>
+              <Button appearance="primary" className={styles.target44} disabled={boardBusy} onClick={handleDispatch}>
                 {boardBusy ? "Dispatching…" : dispatchDryRun ? "Preview dispatch" : "Dispatch now"}
               </Button>
             </DialogActions>

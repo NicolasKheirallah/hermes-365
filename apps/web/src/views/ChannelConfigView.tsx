@@ -28,6 +28,7 @@ const useStyles = makeStyles({
     transitionProperty: "opacity, background-color",
     transitionDuration: "150ms",
     transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+    "@media (prefers-reduced-motion: reduce)": { transitionDuration: "0ms" },
     ":hover": {
       boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
     },
@@ -68,6 +69,10 @@ const useStyles = makeStyles({
     alignItems: "center",
     gap: "8px",
     flexWrap: "wrap",
+    minWidth: 0,
+  },
+  breakAnywhere: {
+    overflowWrap: "anywhere",
   },
   selectedLabel: {
     color: tokens.colorBrandForeground1,
@@ -108,25 +113,34 @@ export function ChannelConfigView({ projects, channelId, teamId, api, onSaved }:
     try {
       teamsJs.pages.config.setValidityState(Boolean(selected));
       teamsJs.pages.config.registerOnSaveHandler(async (saveEvent) => {
-        if (!selected) {
-          saveEvent.notifyFailure("Select a project first.");
-          return;
-        }
-        if (channelId) {
-          await api.upsertProject({
-            ...selected,
-            teamsChannelId: channelId,
-            teamsTeamId: teamId,
+        // The whole handler body belongs inside the guard: an awaited
+        // upsert/setConfig rejection without notifyFailure leaves the
+        // Teams save dialog spinning forever with no error shown.
+        try {
+          if (!selected) {
+            saveEvent.notifyFailure("Select a project first.");
+            return;
+          }
+          if (channelId) {
+            await api.upsertProject({
+              ...selected,
+              teamsChannelId: channelId,
+              teamsTeamId: teamId,
+            });
+          }
+          await teamsJs.pages.config.setConfig({
+            entityId: `hermes365-project-${selected.slug}`,
+            contentUrl: `${window.location.origin}/app/?project=${encodeURIComponent(selected.slug)}`,
+            websiteUrl: `${window.location.origin}/app/?project=${encodeURIComponent(selected.slug)}`,
+            suggestedDisplayName: `${selected.name} — Hermes 365`,
           });
+          onSaved();
+          saveEvent.notifySuccess();
+        } catch (err) {
+          saveEvent.notifyFailure(
+            err instanceof Error ? err.message : "Could not save the Hermes 365 channel binding.",
+          );
         }
-        await teamsJs.pages.config.setConfig({
-          entityId: `hermes365-project-${selected.slug}`,
-          contentUrl: `${window.location.origin}/app/?project=${encodeURIComponent(selected.slug)}`,
-          websiteUrl: `${window.location.origin}/app/?project=${encodeURIComponent(selected.slug)}`,
-          suggestedDisplayName: `${selected.name} — Hermes 365`,
-        });
-        onSaved();
-        saveEvent.notifySuccess();
       });
     } catch {
       // Running outside Teams channel tab config dialog
@@ -138,45 +152,54 @@ export function ChannelConfigView({ projects, channelId, teamId, api, onSaved }:
       <PageHeader
         eyebrow="Teams channel setup"
         title="Bind Teams Channel to Hermes Project"
+        titleAccent="Hermes Project"
         subtitle="Select the Hermes 365 project this Teams channel should route to. Channel isolation prevents cross-project context leakage."
       />
 
       {projects.length === 0 && (
-        <Text role="alert" size={300}>
+        <Text role="status" size={300}>
           No projects are available yet. Import or create a project in the Hermes 365 Projects tab, then reopen this
           channel configuration.
         </Text>
       )}
 
-      <fieldset className={styles.group}>
-        <legend className={styles.visuallyHidden}>Hermes project</legend>
-        {projects.map((p) => {
-          const selected = selectedId === p.id;
-          return (
-            <label key={p.id} className={`${styles.option} ${selected ? styles.selected : ""}`}>
-              <input
-                type="radio"
-                name="hermes365-project"
-                value={p.id}
-                checked={selected}
-                onChange={() => setSelectedId(p.id)}
-                className={styles.visuallyHidden}
-              />
-              <span className={styles.nameRow}>
-                <Text weight="semibold" size={300}>
-                  {p.name}
-                </Text>
-                {selected && <Caption1 className={styles.selectedLabel}>Selected</Caption1>}
-              </span>
-              <span style={{ display: "block" }}>
-                <Caption1 className={`${styles.subtle} ${styles.nums}`}>
-                  Slug: {p.slug} · Board: {p.hermesKanbanBoard ?? "unbound"}
-                </Caption1>
-              </span>
-            </label>
-          );
-        })}
-      </fieldset>
+      {projects.length > 0 && (
+        <fieldset className={styles.group}>
+          <legend className={styles.visuallyHidden}>Hermes project</legend>
+          {projects.map((p) => {
+            const selected = selectedId === p.id;
+            return (
+              <label key={p.id} className={`${styles.option} ${selected ? styles.selected : ""}`}>
+                <input
+                  type="radio"
+                  name="hermes365-project"
+                  value={p.id}
+                  checked={selected}
+                  onChange={() => setSelectedId(p.id)}
+                  className={styles.visuallyHidden}
+                />
+                <span className={styles.nameRow}>
+                  <Text weight="semibold" size={300} className={styles.breakAnywhere}>
+                    {p.name}
+                  </Text>
+                  {selected && <Caption1 className={styles.selectedLabel}>Selected</Caption1>}
+                </span>
+                <span style={{ display: "block" }}>
+                  <Caption1 className={`${styles.subtle} ${styles.nums} ${styles.breakAnywhere}`}>
+                    Slug: {p.slug} · Board: {p.hermesKanbanBoard ?? "unbound"}
+                  </Caption1>
+                </span>
+              </label>
+            );
+          })}
+        </fieldset>
+      )}
+
+      {channelId && projects.length > 0 && (
+        <Caption1 className={styles.subtle}>
+          When ready, choose Save in the Teams dialog to bind this channel to the selected project.
+        </Caption1>
+      )}
 
       {!channelId && (
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>

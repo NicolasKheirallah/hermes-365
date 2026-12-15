@@ -47,7 +47,7 @@ const useStyles = makeStyles({
     padding: "6px",
   },
   groupHeading: {
-    padding: "10px 10px 4px",
+    padding: "8px 10px 4px",
     color: tokens.colorNeutralForeground3,
     fontWeight: tokens.fontWeightSemibold,
     letterSpacing: "0.08em",
@@ -79,8 +79,13 @@ const useStyles = makeStyles({
       outlineOffset: "-2px",
     },
   },
+  // Deliberately NOT colorNeutralBackground1Selected: in the Teams
+  // high-contrast theme that token is cyan (#1aebff), so white
+  // Foreground1 text on it fails WCAG AA badly. Background2 + a brand
+  // inset bar reads as "selected" in light, dark, and HC alike.
   itemActive: {
-    backgroundColor: tokens.colorNeutralBackground1Selected,
+    backgroundColor: tokens.colorNeutralBackground2,
+    boxShadow: `inset 3px 0 0 0 ${tokens.colorBrandStroke1}, inset 0 0 0 1px ${tokens.colorNeutralStroke2}`,
   },
   itemLeft: {
     display: "flex",
@@ -90,12 +95,24 @@ const useStyles = makeStyles({
     flex: 1,
   },
   subtle: {
-    color: tokens.colorNeutralForeground3,
+    color: tokens.colorNeutralForeground2,
+  },
+  truncate: {
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    minWidth: 0,
+    maxWidth: "100%",
   },
   groupTag: {
     color: tokens.colorNeutralForeground3,
     flexShrink: 0,
     fontVariantNumeric: "tabular-nums",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    maxWidth: "38%",
+    textAlign: "right",
   },
   empty: {
     padding: "32px 16px 24px",
@@ -112,7 +129,7 @@ const useStyles = makeStyles({
     gap: "16px",
     padding: "8px 14px",
     borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
-    color: tokens.colorNeutralForeground3,
+    color: tokens.colorNeutralForeground2,
   },
   kbd: {
     fontFamily: tokens.fontFamilyMonospace,
@@ -193,6 +210,12 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const keyboardNavRef = useRef(false);
   const invokerRef = useRef<Element | null>(null);
+  // Set when the palette closes by selecting an item (Enter/click). The
+  // shell moves focus to the destination view on selection, so neither
+  // restore path may refocus the invoker. This must also override the
+  // owner-supplied external ref, which the owner only ever sets before
+  // opening and never clears on selection.
+  const suppressRestoreRef = useRef(false);
 
   // Recents show only for an empty query; any typed query hides them
   // entirely and the list behaves exactly as the plain filtered list.
@@ -219,11 +242,21 @@ export function CommandPalette({
 
   useEffect(() => {
     if (open) {
+      suppressRestoreRef.current = false;
       setQuery("");
       setSelectedIndex(0);
       setTimeout(() => inputRef.current?.focus(), 0);
     }
   }, [open]);
+
+  // The flat list can shrink under a stale selectedIndex (items replaced
+  // while open); clamp so aria-activedescendant never points at a
+  // non-rendered option and Enter stays live.
+  useEffect(() => {
+    if (selectedIndex >= flatItems.length) {
+      setSelectedIndex(Math.max(0, flatItems.length - 1));
+    }
+  }, [flatItems.length, selectedIndex]);
 
   // Remember the last focused element while closed so Escape/backdrop close
   // can return focus there instead of dropping it on <body> (measured
@@ -238,7 +271,14 @@ export function CommandPalette({
     return () => document.removeEventListener("focusin", onFocusIn);
   }, [open]);
 
+  const markSelectionClose = () => {
+    suppressRestoreRef.current = true;
+    invokerRef.current = null;
+    if (externalInvokerRef) externalInvokerRef.current = null;
+  };
+
   const restoreInvokerFocus = () => {
+    if (suppressRestoreRef.current) return;
     // Deliberately does not clear invokerRef: the open→closed effect below
     // re-applies focus after Fluent teardown and clears it there. Selection
     // paths (Enter/click) clear it themselves before closing.
@@ -255,7 +295,9 @@ export function CommandPalette({
     const wasOpen = prevOpenRef.current;
     prevOpenRef.current = open;
     if (wasOpen && !open) {
-      const invoker = externalInvokerRef?.current ?? invokerRef.current;
+      const suppressed = suppressRestoreRef.current;
+      suppressRestoreRef.current = false;
+      const invoker = suppressed ? null : (externalInvokerRef?.current ?? invokerRef.current);
       invokerRef.current = null;
       if (invoker instanceof HTMLElement && invoker.isConnected) {
         requestAnimationFrame(() => invoker.focus());
@@ -271,12 +313,33 @@ export function CommandPalette({
     keyboardNavRef.current = false;
     const active = flatItems[selectedIndex];
     if (active) {
-      document.getElementById(`palette-option-${active.id}`)?.scrollIntoView?.({ block: "nearest" });
+      // Prior call omitted `behavior` (auto/instant, never smooth); keep
+      // instant arrow-step scrolling rather than introducing smooth motion,
+      // and name the reduced-motion case explicitly as "auto".
+      const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      document.getElementById(`palette-option-${active.id}`)?.scrollIntoView?.({
+        block: "nearest",
+        behavior: reducedMotion ? "auto" : "instant",
+      });
     }
   }, [open, selectedIndex, flatItems]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown") {
+    if (e.key === "Escape") {
+      // Explicit close + focus restore; do not rely solely on Fluent's
+      // dialog Escape handling. Idempotent with onOpenChange(false).
+      e.preventDefault();
+      restoreInvokerFocus();
+      onOpenChange(false);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      keyboardNavRef.current = true;
+      setSelectedIndex(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      keyboardNavRef.current = true;
+      setSelectedIndex(Math.max(0, flatItems.length - 1));
+    } else if (e.key === "ArrowDown") {
       e.preventDefault();
       keyboardNavRef.current = true;
       setSelectedIndex((idx) => (flatItems.length === 0 ? 0 : (idx + 1) % flatItems.length));
@@ -284,13 +347,21 @@ export function CommandPalette({
       e.preventDefault();
       keyboardNavRef.current = true;
       setSelectedIndex((idx) => (flatItems.length === 0 ? 0 : (idx - 1 + flatItems.length) % flatItems.length));
+    } else if (e.key === "PageDown") {
+      e.preventDefault();
+      keyboardNavRef.current = true;
+      setSelectedIndex((idx) => Math.min(Math.max(0, flatItems.length - 1), idx + 10));
+    } else if (e.key === "PageUp") {
+      e.preventDefault();
+      keyboardNavRef.current = true;
+      setSelectedIndex((idx) => Math.max(0, idx - 10));
     } else if (e.key === "Enter" && flatItems[selectedIndex]) {
       e.preventDefault();
       onItemExecuted?.(flatItems[selectedIndex].id);
       flatItems[selectedIndex].onSelect();
       // Selection navigates; the shell moves focus to <main>. Do not restore
       // focus to the invoker here, since that would fight the view-change focus.
-      invokerRef.current = null;
+      markSelectionClose();
       onOpenChange(false);
     }
   };
@@ -311,17 +382,23 @@ export function CommandPalette({
       onClick={() => {
         onItemExecuted?.(item.id);
         item.onSelect();
-        invokerRef.current = null;
+        markSelectionClose();
         onOpenChange(false);
       }}
     >
       <div className={styles.itemLeft}>
-        <Text weight="medium" size={300}>
+        <Text weight="medium" size={300} className={styles.truncate} title={item.label}>
           {item.label}
         </Text>
-        {item.subtitle && <Caption1 className={styles.subtle}>{item.subtitle}</Caption1>}
+        {item.subtitle && (
+          <Caption1 className={`${styles.subtle} ${styles.truncate}`} title={item.subtitle}>
+            {item.subtitle}
+          </Caption1>
+        )}
       </div>
-      <Caption1 className={styles.groupTag}>{item.group}</Caption1>
+      <Caption1 className={styles.groupTag} title={item.group}>
+        {item.group}
+      </Caption1>
     </button>
   );
 
@@ -344,7 +421,7 @@ export function CommandPalette({
                 className={styles.input}
                 appearance="underline"
                 contentBefore={<SearchRegular />}
-                placeholder="Jump to agent, view, or action..."
+                placeholder="Jump to agent, view, or action"
                 aria-label="Command palette search"
                 role="combobox"
                 aria-expanded={flatItems.length > 0}
@@ -365,7 +442,7 @@ export function CommandPalette({
                   <Text size={300} weight="semibold" style={{ color: tokens.colorNeutralForeground1 }}>
                     Nothing matches{query.trim() ? ` “${query.trim()}”` : ""}
                   </Text>
-                  <Caption1>Try an agent name, a skill, or a view.</Caption1>
+                  <Caption1 className={styles.subtle}>Try an agent name, a skill, or a view.</Caption1>
                 </div>
               ) : (
                 <>

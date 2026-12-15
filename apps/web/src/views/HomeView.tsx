@@ -200,6 +200,9 @@ const useStyles = makeStyles({
       ":hover": {
         transform: "none",
       },
+      ":active": {
+        transform: "none",
+      },
     },
     ":hover": {
       boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
@@ -207,6 +210,7 @@ const useStyles = makeStyles({
       ...shorthands.borderColor(tokens.colorNeutralStroke1Hover),
       transform: "translateY(-1px)",
     },
+    ":active": { transform: "translateY(0px)" },
     ":focus-visible": {
       outlineStyle: "solid",
       outlineWidth: "2px",
@@ -263,8 +267,7 @@ const useStyles = makeStyles({
   },
   statusValue: {
     fontFamily: tokens.fontFamilyBase,
-    fontStyle: "italic",
-    fontWeight: tokens.fontWeightMedium,
+    fontWeight: tokens.fontWeightSemibold,
     color: tokens.colorNeutralForeground1,
     fontSize: "22px",
     lineHeight: "24px",
@@ -345,11 +348,13 @@ const useStyles = makeStyles({
     "@media (prefers-reduced-motion: reduce)": {
       transitionDuration: "0ms",
       ":hover": { transform: "none" },
+      ":active": { transform: "none" },
     },
     ":hover": {
       boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
       transform: "translateY(-1px)",
     },
+    ":active": { transform: "translateY(0px)" },
     ":focus-visible": {
       outlineStyle: "solid",
       outlineWidth: "2px",
@@ -380,11 +385,15 @@ const useStyles = makeStyles({
       ":hover": {
         transform: "none",
       },
+      ":active": {
+        transform: "none",
+      },
     },
     ":hover": {
       boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
       transform: "translateY(-1px)",
     },
+    ":active": { transform: "translateY(0px)" },
     ":focus-visible": {
       outlineStyle: "solid",
       outlineWidth: "2px",
@@ -402,6 +411,17 @@ const useStyles = makeStyles({
   },
   subtle: {
     color: tokens.colorNeutralForeground3,
+  },
+  visuallyHidden: {
+    position: "absolute",
+    width: "1px",
+    height: "1px",
+    margin: "-1px",
+    padding: "0px",
+    overflow: "hidden",
+    clipPath: "inset(50%)",
+    whiteSpace: "nowrap",
+    border: "0px",
   },
   mono: {
     fontFamily: tokens.fontFamilyMonospace,
@@ -561,6 +581,18 @@ export function HomeView({
     onQuickPromptChief(trimmed);
   };
 
+  // Reuse the Teams-card deep-link path (/approvals/<id>): ApprovalsView
+  // expands, highlights, and scrolls to that approval on arrival. App
+  // recomputes its deep-link id when the active view changes, so pushing
+  // the path before navigating is enough; no prop contract changes.
+  const openApproval = (id: string) => {
+    if (typeof window !== "undefined") {
+      const base = window.location.pathname.replace(/\/+$/, "").replace(/\/approvals\/[^/]+$/, "");
+      window.history.pushState(null, "", `${base}/approvals/${encodeURIComponent(id)}`);
+    }
+    onNavigate("approvals");
+  };
+
   const measuredAgents = health?.discoveredAgentsCount.value ?? null;
   const measuredRuns = health?.activeRunsCount.value ?? null;
   const hasUnmeasuredCounts = measuredAgents === null || measuredRuns === null || !skillsLoaded;
@@ -602,6 +634,7 @@ export function HomeView({
                 aria-label="Ask Chief of Staff"
                 aria-describedby={noAgentsDiscovered ? "home-no-agents-hint" : undefined}
                 role="combobox"
+                aria-haspopup="listbox"
                 aria-expanded={matchingSkills !== null && matchingSkills.length > 0}
                 aria-controls="home-skill-listbox"
                 aria-activedescendant={
@@ -691,6 +724,7 @@ export function HomeView({
                 size="small"
                 icon={<SendRegular />}
                 disabled={noAgentsDiscovered}
+                aria-label={chief ? `Brief ${chief.displayName}` : "Brief Chief of Staff"}
                 aria-describedby={noAgentsDiscovered ? "home-no-agents-hint" : undefined}
                 style={{
                   minHeight: "44px",
@@ -704,7 +738,15 @@ export function HomeView({
 
             {matchingSkills !== null && (
               <div className={styles.skillMenu} role="listbox" id="home-skill-listbox" aria-label="Hermes skills">
-                <div style={{ padding: "2px 8px 4px", display: "flex", justifyContent: "space-between" }}>
+                <div
+                  style={{
+                    padding: "2px 8px 4px",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "4px 12px",
+                  }}
+                >
                   <Caption1 className={styles.subtle}>Skills: Enter to add, Tab to move on</Caption1>
                   {skillsLoaded || matchingSkills.length > 0 ? (
                     <Caption1 className={styles.subtle}>{matchingSkills.length} shown</Caption1>
@@ -733,14 +775,14 @@ export function HomeView({
                       }}
                     >
                       <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-                        <Text weight="semibold" size={200}>
+                        <Text weight="semibold" size={200} block truncate wrap={false} title={`/${skill.slug}`}>
                           /{skill.slug}
                         </Text>
                         <Caption1 className={styles.subtle} truncate wrap={false}>
                           {skill.description || skill.name}
                         </Caption1>
                       </div>
-                      <Badge appearance="tint" size="small">
+                      <Badge appearance="tint" size="small" style={{ flexShrink: 0 }}>
                         {skill.scope}
                       </Badge>
                     </button>
@@ -818,6 +860,7 @@ export function HomeView({
                     ·
                   </span>
                   <span className={styles.statusItem} title="Distinct skills available to your Chief of Staff">
+                    <span className={styles.visuallyHidden}>Distinct skills available to your Chief of Staff:</span>
                     <span className={styles.statusValue}>{skillsLoaded ? skillCount : "—"}</span>
                     <Caption1 className={styles.subtle}>
                       {skillsLoaded && skillCount === 1 ? "skill" : "skills"}
@@ -870,23 +913,30 @@ export function HomeView({
                     key={item.id}
                     type="button"
                     className={styles.clickableRow}
-                    onClick={() => onNavigate("approvals")}
+                    onClick={() => openApproval(item.id)}
                   >
                     <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
                       <ShieldCheckmarkRegular
+                        aria-hidden="true"
                         style={{ color: tokens.colorPaletteMarigoldForeground1, flexShrink: 0 }}
                       />
                       <div style={{ minWidth: 0 }}>
                         <Text weight="medium" size={300} block truncate wrap={false} title={item.summary}>
                           {item.summary}
                         </Text>
-                        <Caption1 className={styles.subtle}>
+                        <Caption1
+                          className={styles.subtle}
+                          truncate
+                          wrap={false}
+                          title={`${item.profileSlug} · ${item.resourceTarget}`}
+                        >
                           {item.profileSlug} · {item.resourceTarget}
                         </Caption1>
                       </div>
                     </div>
                     <Badge
                       appearance="tint"
+                      style={{ flexShrink: 0 }}
                       color={item.riskLevel === "high" || item.riskLevel === "critical" ? "danger" : "warning"}
                     >
                       {item.riskLevel}
@@ -950,7 +1000,10 @@ export function HomeView({
               {projects.slice(0, 6).map((p) => (
                 <button key={p.id} type="button" className={styles.clickableRow} onClick={() => onNavigate("projects")}>
                   <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
-                    <FolderRegular style={{ color: tokens.colorNeutralForeground2, flexShrink: 0 }} />
+                    <FolderRegular
+                      aria-hidden="true"
+                      style={{ color: tokens.colorNeutralForeground2, flexShrink: 0 }}
+                    />
                     <div style={{ minWidth: 0 }}>
                       <Text weight="medium" size={300} block truncate wrap={false} title={p.name}>
                         {p.name}
@@ -963,13 +1016,14 @@ export function HomeView({
                           WebkitLineClamp: 3,
                           WebkitBoxOrient: "vertical",
                           overflow: "hidden",
+                          overflowWrap: "anywhere",
                         }}
                       >
                         {p.description || p.slug}
                       </Caption1>
                     </div>
                   </div>
-                  <Badge appearance="tint" size="small">
+                  <Badge appearance="tint" size="small" style={{ flexShrink: 0 }}>
                     {p.status}
                   </Badge>
                 </button>
@@ -1070,7 +1124,10 @@ export function HomeView({
                       <Caption1 className={styles.sectionSub}>
                         {agent.activeRunCount > 0 ? `${agent.activeRunCount} running` : "Running"}
                       </Caption1>
-                      <ArrowRightRegular style={{ color: tokens.colorNeutralForeground3, flexShrink: 0 }} />
+                      <ArrowRightRegular
+                        aria-hidden="true"
+                        style={{ color: tokens.colorNeutralForeground3, flexShrink: 0 }}
+                      />
                     </span>
                   </button>
                 ))}

@@ -6,8 +6,6 @@ import {
   makeStyles,
   Skeleton,
   SkeletonItem,
-  Tab,
-  TabList,
   Text,
   tokens,
 } from "@fluentui/react-components";
@@ -80,15 +78,15 @@ const useStyles = makeStyles({
     maxWidth: "380px",
     width: "100%",
     minWidth: 0,
-    minHeight: "36px",
-    "& input": { minHeight: "36px" },
+    minHeight: "44px",
+    "& input": { minHeight: "44px" },
   },
   tab: {
-    minHeight: "36px",
+    minHeight: "44px",
   },
   detailsSummary: {
-    minHeight: "36px",
-    lineHeight: "36px",
+    minHeight: "44px",
+    lineHeight: "44px",
     cursor: "pointer",
   },
   nums: {
@@ -125,9 +123,11 @@ export interface NotificationsViewProps {
   events: AuditEventDto[];
   api?: Hermes365ApiClient;
   loading?: boolean;
+  /** Audit feed is owner-only server-side; non-owners see a restricted notice, not a false empty state. */
+  restricted?: boolean;
 }
 
-export function NotificationsView({ events, api, loading = false }: NotificationsViewProps) {
+export function NotificationsView({ events, api, loading = false, restricted = false }: NotificationsViewProps) {
   const [exportMsg, setExportMsg] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [outcomeFilter, setOutcomeFilter] = useState<string>("all");
@@ -228,6 +228,12 @@ export function NotificationsView({ events, api, loading = false }: Notification
           ))}
           <Caption1 className={styles.subtle}>Loading notifications…</Caption1>
         </div>
+      ) : restricted ? (
+        <EmptyState
+          icon={<AlertRegular />}
+          title="Activity is visible to owners only"
+          description="Your role can run agents and review work, but the audit feed is restricted to workspace owners. Ask an owner to show you this history."
+        />
       ) : events.length === 0 ? (
         <EmptyState
           icon={<AlertRegular />}
@@ -237,24 +243,38 @@ export function NotificationsView({ events, api, loading = false }: Notification
       ) : (
         <>
           <div className={styles.controls}>
-            <TabList
-              size="small"
-              selectedValue={activeOutcome}
-              onTabSelect={(_ev, data) => {
-                setOutcomeFilter(String(data.value));
-                setShowAllEvents(false);
-              }}
-              aria-label="Filter by outcome"
-            >
-              <Tab value="all" className={styles.tab}>
+            {/* Outcome FILTER (one list, re-filtered in place) — pressed-
+                button group, not tabs: no per-outcome tabpanel exists. */}
+            {/* biome-ignore lint/a11y/useSemanticElements: filter button group — fieldset would imply form semantics these toggles don't carry */}
+            <div role="group" aria-label="Filter by outcome" style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+              <Button
+                size="small"
+                appearance={activeOutcome === "all" ? "primary" : "outline"}
+                aria-pressed={activeOutcome === "all"}
+                className={styles.tab}
+                onClick={() => {
+                  setOutcomeFilter("all");
+                  setShowAllEvents(false);
+                }}
+              >
                 All
-              </Tab>
+              </Button>
               {outcomes.map((outcome) => (
-                <Tab key={outcome} value={outcome} className={styles.tab}>
+                <Button
+                  key={outcome}
+                  size="small"
+                  appearance={activeOutcome === outcome ? "primary" : "outline"}
+                  aria-pressed={activeOutcome === outcome}
+                  className={styles.tab}
+                  onClick={() => {
+                    setOutcomeFilter(outcome);
+                    setShowAllEvents(false);
+                  }}
+                >
                   {outcome.charAt(0).toUpperCase() + outcome.slice(1)}
-                </Tab>
+                </Button>
               ))}
-            </TabList>
+            </div>
             <Input
               className={styles.filterInput}
               aria-label="Filter notifications"
@@ -293,7 +313,7 @@ export function NotificationsView({ events, api, loading = false }: Notification
               }
             />
           ) : (
-            <div className={styles.list}>
+            <div className={styles.list} id="notifications-event-list">
               {visibleEvents.map((ev, index) => (
                 <div key={ev.id} className={`${styles.row} ${styles.mountIn} ${mountStagger[index % 4]}`}>
                   <div style={{ minWidth: 0 }}>
@@ -301,8 +321,12 @@ export function NotificationsView({ events, api, loading = false }: Notification
                       {ev.action}
                     </Text>
                     <div>
-                      <Caption1 className={styles.subtle} style={{ overflowWrap: "anywhere" }}>
-                        {ev.target} · actor {ev.actorOid.slice(0, 8)} · {ev.correlationId.slice(0, 8)}
+                      <Caption1
+                        className={styles.subtle}
+                        style={{ overflowWrap: "anywhere" }}
+                        title={`Actor ${ev.actorOid} · Correlation ${ev.correlationId}`}
+                      >
+                        {ev.target} · actor {ev.actorOid.slice(0, 8)} · correlation {ev.correlationId.slice(0, 8)}
                       </Caption1>
                     </div>
                   </div>
@@ -325,6 +349,7 @@ export function NotificationsView({ events, api, loading = false }: Notification
                   size="small"
                   className={styles.actionBtn}
                   aria-expanded={showAllEvents}
+                  aria-controls="notifications-event-list"
                   onClick={() => setShowAllEvents((v) => !v)}
                 >
                   {showAllEvents

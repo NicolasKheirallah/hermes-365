@@ -1,5 +1,5 @@
 import { Badge, Button, Caption1, makeStyles, Spinner, Text, tokens } from "@fluentui/react-components";
-import { MarkdownContent, PageHeader, SERIF_ACCENT_FONT } from "@hermes365/ui";
+import { MarkdownContent, PageHeader } from "@hermes365/ui";
 import { useEffect, useState } from "react";
 import type { Hermes365ApiClient } from "../api/client.js";
 
@@ -37,15 +37,19 @@ const useStyles = makeStyles({
     gap: "8px",
   },
   retryBtn: {
-    minHeight: "36px",
+    minHeight: "44px",
   },
   nums: {
     fontVariantNumeric: "tabular-nums",
   },
+  // Token counts are data, not the editorial accent: stay in the UI font
+  // with tabular numerals (DESIGN.md reserves italic for Hermes's voice).
   usageNumeral: {
-    fontFamily: SERIF_ACCENT_FONT,
-    fontStyle: "italic",
-    fontWeight: tokens.fontWeightMedium,
+    fontWeight: tokens.fontWeightSemibold,
+    fontVariantNumeric: "tabular-nums",
+  },
+  breakAnywhere: {
+    overflowWrap: "anywhere",
   },
 });
 
@@ -72,6 +76,14 @@ function formatTime(v: unknown): string | null {
     return Number.isNaN(d.getTime()) ? v : d.toLocaleString();
   }
   return null;
+}
+
+function humanizeStatus(status: string): string {
+  const known: Record<string, string> = {
+    awaiting_approval: "Awaiting approval",
+    awaiting_clarification: "Awaiting clarification",
+  };
+  return known[status] ?? status.replace(/_/g, " ");
 }
 
 function statusColor(status: string | null): "success" | "danger" | "warning" | "brand" {
@@ -143,6 +155,11 @@ export function RunView({ api, runId, profileSlug, defaultProfileSlug }: RunView
   const usageCacheReadTokens = usage && typeof usage.cacheReadTokens === "number" ? usage.cacheReadTokens : null;
   const usageCacheWriteTokens = usage && typeof usage.cacheWriteTokens === "number" ? usage.cacheWriteTokens : null;
   const usageReasoningTokens = usage && typeof usage.reasoningTokens === "number" ? usage.reasoningTokens : null;
+  // Gateway payloads may tag provenance; only relay values we can label
+  // honestly (measured/estimated) — never invent one for untagged counts.
+  const usageProvenanceRaw = usage && typeof usage.provenance === "string" ? usage.provenance : null;
+  const usageProvenance =
+    usageProvenanceRaw === "measured" || usageProvenanceRaw === "estimated" ? usageProvenanceRaw : null;
   const usageParts = [
     ...(usageInputTokens !== null ? [{ value: usageInputTokens, label: "input" }] : []),
     ...(usageOutputTokens !== null ? [{ value: usageOutputTokens, label: "output" }] : []),
@@ -177,9 +194,9 @@ export function RunView({ api, runId, profileSlug, defaultProfileSlug }: RunView
       )}
 
       {runId && loading && (
-        <Caption1 role="status" aria-live="polite">
+        <div role="status" aria-live="polite">
           <Spinner size="tiny" label="Loading run…" />
-        </Caption1>
+        </div>
       )}
 
       {runId && !loading && error && (
@@ -206,16 +223,16 @@ export function RunView({ api, runId, profileSlug, defaultProfileSlug }: RunView
           <div className={styles.metaRow}>
             {status && (
               <Badge appearance="tint" color={statusColor(status)} size="medium">
-                {status}
+                {humanizeStatus(status)}
               </Badge>
             )}
             {profile && (
-              <Caption1>
+              <Caption1 className={styles.breakAnywhere}>
                 Agent <Text weight="semibold">{profile}</Text>
               </Caption1>
             )}
             {sessionId && (
-              <Caption1>
+              <Caption1 className={styles.breakAnywhere}>
                 Session <Text weight="semibold">{sessionId}</Text>
               </Caption1>
             )}
@@ -242,6 +259,7 @@ export function RunView({ api, runId, profileSlug, defaultProfileSlug }: RunView
                   </span>
                 ))}
                 {" tokens"}
+                {usageProvenance ? ` (${usageProvenance})` : ""}
               </Caption1>
             )}
           </div>
@@ -259,7 +277,11 @@ export function RunView({ api, runId, profileSlug, defaultProfileSlug }: RunView
             {output ? (
               <MarkdownContent text={output} />
             ) : (
-              <Caption1>{status === "completed" ? "(No output returned)" : "No output yet."}</Caption1>
+              <Caption1>
+                {status === "completed" || status === "failed" || status === "cancelled"
+                  ? "No output returned."
+                  : "No output yet."}
+              </Caption1>
             )}
           </div>
           <div>

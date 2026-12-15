@@ -1,17 +1,44 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0a0a0b" />
     <meta name="description" content="Hermes 365 Setup: a guided deployment wizard" />
     <title>Hermes 365 Setup</title>
+    <!-- Pre-mount theme: resolve the saved choice (same localStorage key as
+         App.tsx) else the OS scheme, before the style below paints the
+         background. server.mjs sends no CSP header, so this inline script
+         is allowed in this static-serving context. -->
+    <script>
+      try {
+        var saved = localStorage.getItem("h365-setup-theme");
+        var theme =
+          saved === "dark" || saved === "light"
+            ? saved
+            : window.matchMedia("(prefers-color-scheme: light)").matches
+              ? "light"
+              : "dark";
+        document.documentElement.dataset.theme = theme;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", theme === "light" ? "#f4f4f2" : "#0a0a0b");
+      } catch (e) {
+        // Storage/OS query unavailable: keep the dark pre-mount paint.
+      }
+    </script>
     <style>
       html {
         background: #0a0a0b;
       }
       html[data-theme="light"] {
         background: #f4f4f2;
+      }
+      /* No-script fallback: follow the OS scheme unless the inline script
+         (or a saved choice) already pinned a theme. */
+      @media (prefers-color-scheme: light) {
+        html:not([data-theme="dark"]) {
+          background: #f4f4f2;
+        }
       }
       body {
         margin: 0;

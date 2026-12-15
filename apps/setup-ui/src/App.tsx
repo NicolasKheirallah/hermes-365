@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   fetchState,
   initialToken,
@@ -10,7 +10,6 @@ import {
 } from "./api.js";
 import {
   IconAlert,
-  IconArrowUpRight,
   IconCheck,
   IconChevron,
   IconCopy,
@@ -82,24 +81,30 @@ function SwitchRow({
   sub?: string;
   disabled?: boolean;
 }) {
+  const labelId = useId();
   return (
-    <div className="switch-row">
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        className={`switch${checked ? " on" : ""}`}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-      >
-        <span className="switch-knob" />
-      </button>
-      <span className="switch-label">
+    // The whole row is the switch: one native <button> makes Enter/Space
+    // activation, visible focus, and the disabled state browser-provided
+    // instead of re-implemented on a clickable <div> around a button.
+    // The 24px track (.switch) is visual only; .switch-row's min-height
+    // gives the row its >=36px hit area (see index.css).
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-labelledby={labelId}
+      className="switch-row"
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+    >
+      <span className={`switch${checked ? " on" : ""}`} aria-hidden="true">
+        <span className="switch-knob" aria-hidden="true" />
+      </span>
+      <span className="switch-label" id={labelId}>
         {label}
         {sub ? <small>{sub}</small> : null}
       </span>
-    </div>
+    </button>
   );
 }
 
@@ -160,10 +165,16 @@ export default function App() {
   const [dark, setDark] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem("h365-setup-theme");
-      return saved ? saved === "dark" : true;
+      if (saved) return saved === "dark";
     } catch {
-      return true;
+      // storage unavailable; fall through to the OS preference
     }
+    // First visit: honor the OS color scheme instead of always forcing
+    // dark. index.html's pre-mount inline script applies this same
+    // saved-choice/OS-scheme resolution before first paint.
+    return typeof window.matchMedia === "function"
+      ? !window.matchMedia("(prefers-color-scheme: light)").matches
+      : true;
   });
   const [state, setState] = useState<SetupState | null>(null);
   const [stateError, setStateError] = useState<string | null>(null);
@@ -185,6 +196,10 @@ export default function App() {
   const [region, setRegion] = useState("");
   const [selectedStages, setSelectedStages] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const [copyDomainFailed, setCopyDomainFailed] = useState(false);
+  const modalRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const consoleRef = useRef<HTMLDivElement | null>(null);
   const consoleCardRef = useRef<HTMLDivElement | null>(null);
@@ -202,12 +217,36 @@ export default function App() {
 
   useEffect(() => {
     if (!confirmUninstall) return;
+    // Remember the invoker before moving focus in, so closing (Esc,
+    // Cancel, or confirming) returns focus to it instead of <body>.
+    const invoker = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     cancelRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setConfirmUninstall(false);
+      if (e.key === "Escape") {
+        setConfirmUninstall(false);
+        return;
+      }
+      if (e.key !== "Tab") return;
+      // Simple trap: keep Tab cycling inside the dialog.
+      const focusables = Array.from(
+        modalRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [],
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last?.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first?.focus();
+      }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (invoker && invoker.isConnected) invoker.focus();
+    };
   }, [confirmUninstall]);
 
   const loadState = useCallback(async (fresh = false) => {
@@ -303,15 +342,24 @@ export default function App() {
     return scope === "verify" ? { only: ["verify"], dryRun, ...extras } : { mode, dryRun, force, ...extras };
   };
 
-  const copyText = useCallback(async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // clipboard unavailable (permissions); selection still works manually
-    }
-  }, []);
+  // Per-control feedback: the console Copy button and the domain copy
+  // icon each pass their own setter, so they never light each other up.
+  const copyText = useCallback(
+    async (text: string, setDone: (done: boolean) => void, setFailed: (failed: boolean) => void) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        setFailed(false);
+        setDone(true);
+        setTimeout(() => setDone(false), 2000);
+      } catch {
+        // Clipboard unavailable (permissions): say so on the button instead
+        // of silently doing nothing; manual selection still works.
+        setFailed(true);
+        setTimeout(() => setFailed(false), 3000);
+      }
+    },
+    [],
+  );
 
   const toggleStage = useCallback((id: string, checked: boolean) => {
     setSelectedStages((prev) => (checked ? [...prev, id] : prev.filter((s) => s !== id)));
@@ -387,6 +435,11 @@ export default function App() {
                 ? "The access token is missing or stale. Re-launch with pnpm setup:ui and open the fresh URL it prints."
                 : (stateError ?? "unknown error")}
             </div>
+            {stateError !== "unauthorized" ? (
+              <button type="button" className="btn btn-sm" onClick={() => void loadState(true)}>
+                Try again
+              </button>
+            ) : null}
           </div>
         ) : (
           <main className="layout">
@@ -442,11 +495,22 @@ export default function App() {
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
-                          style={{ padding: 5 }}
-                          aria-label="Copy public domain"
-                          onClick={() => void copyText(`https://${detectedDomain.replace(/^https?:\/\//, "")}`)}
+                          aria-label={
+                            copiedDomain
+                              ? "Copied public domain"
+                              : copyDomainFailed
+                                ? "Copy failed — select the domain text manually"
+                                : "Copy public domain"
+                          }
+                          onClick={() =>
+                            void copyText(
+                              `https://${detectedDomain.replace(/^https?:\/\//, "")}`,
+                              setCopiedDomain,
+                              setCopyDomainFailed,
+                            )
+                          }
                         >
-                          <IconCopy size={14} />
+                          {copiedDomain ? <IconCheck size={14} /> : <IconCopy size={14} />}
                         </button>
                       ) : null}
                     </span>
@@ -597,7 +661,7 @@ export default function App() {
                       onClick={() => setStagesOpen((o) => !o)}
                     >
                       <span>Run specific stages (advanced)</span>
-                      <span className="chev" style={{ transform: stagesOpen ? "rotate(180deg)" : undefined, display: "inline-flex" }}>
+                      <span className="chev" aria-hidden="true">
                         <IconChevron size={17} />
                       </span>
                     </button>
@@ -771,9 +835,9 @@ export default function App() {
                       type="button"
                       className="btn btn-ghost btn-sm"
                       disabled={lines.length === 0}
-                      onClick={() => void copyText(lines.join("\n"))}
+                      onClick={() => void copyText(lines.join("\n"), setCopied, setCopyFailed)}
                     >
-                      <IconCopy size={14} /> {copied ? "Copied" : "Copy"}
+                      <IconCopy size={14} /> {copied ? "Copied" : copyFailed ? "Copy failed" : "Copy"}
                     </button>
                     <button type="button" className="btn btn-ghost btn-sm" disabled={running} onClick={() => setLines([])}>
                       Clear
@@ -785,7 +849,7 @@ export default function App() {
                   className="console"
                   ref={consoleRef}
                   role="log"
-                  aria-live="polite"
+                  aria-live="off"
                   aria-label="Wizard output"
                   onScroll={(e) => {
                     const el = e.currentTarget;
@@ -815,9 +879,11 @@ export default function App() {
           <div className="scrim" onClick={() => setConfirmUninstall(false)}>
             <div
               className="card modal"
+              ref={modalRef}
               role="dialog"
               aria-modal="true"
               aria-labelledby="uninstall-title"
+              aria-describedby="uninstall-desc"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="card-head">
@@ -826,7 +892,7 @@ export default function App() {
                   <IconX size={17} />
                 </button>
               </div>
-              <p className="muted" style={{ marginTop: 0, lineHeight: 1.55 }}>
+              <p className="muted" id="uninstall-desc" style={{ marginTop: 0, lineHeight: 1.55 }}>
                 This stops and removes the background service and turns off Tailscale Funnel
                 {purgeData
                   ? ", and permanently deletes ~/.hermes365 (database, backups, tokens)"
@@ -836,12 +902,7 @@ export default function App() {
                 <button type="button" className="btn" ref={cancelRef} onClick={() => setConfirmUninstall(false)}>
                   Cancel
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  style={{ background: "linear-gradient(135deg,#f43f5e,#fb7185)", boxShadow: "0 8px 24px rgba(244,63,94,.35)" }}
-                  onClick={doUninstall}
-                >
+                <button type="button" className="btn btn-danger-solid" onClick={doUninstall}>
                   <IconTrash size={15} /> Uninstall
                 </button>
               </div>

@@ -8,13 +8,13 @@ const useStyles = makeStyles({
     justifyContent: "space-between",
     gap: "16px",
     flexWrap: "wrap",
-    paddingBottom: "20px",
+    paddingBottom: "16px",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
   },
   titleGroup: {
     display: "flex",
     flexDirection: "column",
-    gap: "6px",
+    gap: "4px",
     minWidth: 0,
     maxWidth: "720px",
   },
@@ -34,13 +34,13 @@ const useStyles = makeStyles({
     "@media (max-width: 560px)": { fontSize: "20px", lineHeight: "26px" },
   },
   accent: {
-    fontFamily: "tokens.fontFamilyBase",
+    fontFamily: tokens.fontFamilyBase,
     fontStyle: "italic",
     fontWeight: tokens.fontWeightRegular,
     letterSpacing: "0",
   },
   subtitle: {
-    color: tokens.colorNeutralForeground3,
+    color: tokens.colorNeutralForeground2,
     maxWidth: "640px",
     lineHeight: "20px",
   },
@@ -56,16 +56,22 @@ const useStyles = makeStyles({
   },
 });
 
-/** Local serif stack for the one editorial accent word (editorial italic accent). */
-export const SERIF_ACCENT_FONT = "tokens.fontFamilyBase";
+/**
+ * Font for the one italic accent device. Legacy export name kept for API
+ * compatibility; per DESIGN.md this is the Fluent base stack (no serif,
+ * no webfont). Resolves through the Fluent CSS variable, so it tracks the
+ * active Teams theme instead of naming a nonexistent font family.
+ */
+export const SERIF_ACCENT_FONT = tokens.fontFamilyBase;
 
 export interface PageHeaderProps {
   title: string;
-  /** Quiet numbered/preamble label above the title, e.g. "02 · Organization". */
+  /** Quiet group label above the title, e.g. "Workspace" or "Organization". */
   eyebrow?: string;
   /**
-   * A word/phrase inside `title` rendered in local serif italic (the single
-   * signature accent). Accessible name is unchanged, since text content is identical.
+   * A word/phrase inside `title` rendered in italic (the single signature
+   * accent, in the Fluent base font). Accessible name is unchanged, since
+   * text content is identical.
    */
   titleAccent?: string;
   subtitle?: string;
@@ -77,7 +83,14 @@ export function PageHeader({ title, eyebrow, titleAccent, subtitle, actions }: P
   const renderTitle = (): ReactNode => {
     if (!titleAccent) return title;
     const idx = title.indexOf(titleAccent);
-    if (idx < 0) return title;
+    if (idx < 0) {
+      const message = `PageHeader titleAccent "${titleAccent}" is not a substring of title "${title}".`;
+      if (process.env.NODE_ENV !== "production") {
+        throw new Error(message);
+      }
+      console.error(message);
+      return title;
+    }
     return (
       <>
         {title.slice(0, idx)}
@@ -87,7 +100,7 @@ export function PageHeader({ title, eyebrow, titleAccent, subtitle, actions }: P
     );
   };
   return (
-    <div className={styles.header}>
+    <header className={styles.header}>
       <div className={styles.titleGroup}>
         {eyebrow && (
           <Caption1 className={styles.eyebrow} aria-hidden="true">
@@ -100,6 +113,6 @@ export function PageHeader({ title, eyebrow, titleAccent, subtitle, actions }: P
         {subtitle && <Body1 className={styles.subtitle}>{subtitle}</Body1>}
       </div>
       {actions && <div className={styles.actions}>{actions}</div>}
-    </div>
+    </header>
   );
 }

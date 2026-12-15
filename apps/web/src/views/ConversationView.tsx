@@ -76,6 +76,9 @@ const useStyles = makeStyles({
       boxShadow: tokens.shadow16,
       borderRight: `1px solid ${tokens.colorNeutralStroke1}`,
     },
+    "@media (prefers-reduced-motion: reduce)": {
+      transitionDuration: "0ms",
+    },
   },
   sessionsHeader: {
     display: "flex",
@@ -195,8 +198,8 @@ const useStyles = makeStyles({
     fontVariantNumeric: "tabular-nums",
   },
   sessionAction: {
-    minHeight: "36px",
-    minWidth: "36px",
+    minHeight: "44px",
+    minWidth: "44px",
     flexShrink: 0,
   },
   dangerText: {
@@ -325,6 +328,14 @@ const useStyles = makeStyles({
     overflowY: "auto",
     overscrollBehavior: "contain",
     scrollbarGutter: "stable",
+    // Keyboard-scrollable region (tabIndex 0): sighted keyboard users must be
+    // able to tab in and scroll earlier turns without a pointer.
+    ":focus-visible": {
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+      outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "-2px",
+    },
     padding: "32px 24px 16px",
     "@media (max-width: 640px)": {
       padding: "20px 16px 12px",
@@ -380,9 +391,9 @@ const useStyles = makeStyles({
     },
   },
   agentNameDisplay: {
+    // An agent's name is data, not Hermes's voice: no italic accent here
+    // (the accent is reserved; see DESIGN.md "Accent = Hermes's Voice").
     letterSpacing: "-0.01em",
-    fontFamily: SERIF_ACCENT_FONT,
-    fontStyle: "italic",
     fontWeight: tokens.fontWeightRegular,
   },
   // Mount animation for chat turns: fade + 6px rise, transform/opacity
@@ -617,6 +628,9 @@ const useStyles = makeStyles({
       boxShadow: tokens.shadow16,
       borderLeft: `1px solid ${tokens.colorNeutralStroke1}`,
     },
+    "@media (prefers-reduced-motion: reduce)": {
+      transitionDuration: "0ms",
+    },
   },
   inspectorHeader: {
     display: "flex",
@@ -685,11 +699,16 @@ export function ConversationView({
   // preserved via user-driven expansion, never by silent truncation).
   const [visibleTurnCount, setVisibleTurnCount] = useState(50);
   const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
+  // Only follow the stream when the reader is already at (near) the bottom;
+  // scrolling up to read earlier turns must not be yanked back on each delta.
+  const stickToBottomRef = useRef(true);
   // biome-ignore lint/correctness/useExhaustiveDependencies: trigger-only dependency, reset window when the agent changes; slug not read in body
   useEffect(() => {
     setVisibleTurnCount(50);
   }, [agent.slug]);
   const [sessions, setSessions] = useState<Array<{ id: string; title: string; updatedAt?: string }>>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsLoadFailed, setSessionsLoadFailed] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   // Profile token rollup from the durable ledger (owner endpoint; hidden on
   // any failure — supplementary context, never blocks the pane).
@@ -792,6 +811,8 @@ export function ConversationView({
   const [attachedFiles, setAttachedFiles] = useState<Array<{ name: string; content: string }>>([]);
   const [prompt, setPrompt] = useState("");
   const [skills, setSkills] = useState<SkillDto[]>([]);
+  const [skillsLoaded, setSkillsLoaded] = useState(false);
+  const [skillsFailed, setSkillsFailed] = useState(false);
   const [skillMenuDismissed, setSkillMenuDismissed] = useState(false);
   const [activeSkillIndex, setActiveSkillIndex] = useState(0);
   const [steerText, setSteerText] = useState("");
@@ -832,10 +853,13 @@ export function ConversationView({
   const sessionsGenRef = useRef(0);
   const loadSessions = useCallback(() => {
     const gen = ++sessionsGenRef.current;
+    setSessionsLoading(true);
+    setSessionsLoadFailed(false);
     void api
       .listSessions(agent.slug)
       .then((raw) => {
         if (gen !== sessionsGenRef.current) return;
+        setSessionsLoading(false);
         setSessions(
           raw
             .map((s) => ({
@@ -854,6 +878,8 @@ export function ConversationView({
       .catch((e) => {
         if (gen !== sessionsGenRef.current) return;
         setSessions([]);
+        setSessionsLoading(false);
+        setSessionsLoadFailed(true);
         onActionFail("Could not load sessions")(e);
       });
   }, [api, agent.slug, onActionFail]);
@@ -872,14 +898,26 @@ export function ConversationView({
     setEditingSessionId(null);
     setSessionCreateNotice(null);
     loadSessions();
+    stickToBottomRef.current = true;
+    setSkillsLoaded(false);
+    setSkillsFailed(false);
     let cancelled = false;
     void api
       .listSkills(agent.slug)
       .then((res) => {
-        if (!cancelled) setSkills(res);
+        if (!cancelled) {
+          setSkills(res);
+          setSkillsLoaded(true);
+        }
       })
       .catch(() => {
-        if (!cancelled) setSkills([]);
+        if (!cancelled) {
+          // Failure is NOT "loaded with zero skills": keep skillsLoaded false
+          // and flag the failure so the slash menu says so instead of both a
+          // false empty state and an endless "Loading skills…".
+          setSkills([]);
+          setSkillsFailed(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -916,6 +954,7 @@ export function ConversationView({
     try {
       const msgs = await api.getSessionMessages(slug, sessionId);
       if (gen !== openSessionGenRef.current) return;
+      stickToBottomRef.current = true;
       setTurns(
         msgs
           .filter(
@@ -983,12 +1022,23 @@ export function ConversationView({
   const handleFilePick = async (files: FileList | null) => {
     if (!files) return;
     const added: Array<{ name: string; content: string }> = [];
+    const skipped: string[] = Array.from(files)
+      .slice(3)
+      .map((f) => f.name);
     for (const f of Array.from(files).slice(0, 3)) {
-      if (f.size > 100_000) continue;
+      if (f.size > 100_000) {
+        skipped.push(f.name);
+        continue;
+      }
       const text = await f.text().catch(() => "");
       if (text) added.push({ name: f.name, content: text });
     }
     if (added.length > 0) setAttachedFiles((prev) => [...prev, ...added]);
+    if (skipped.length > 0) {
+      setActionError(
+        `Not attached: ${skipped.join(", ")}. Only the first 3 files picked are attached, and each must be no larger than 100 KB.`,
+      );
+    }
   };
 
   useEffect(() => {
@@ -1001,12 +1051,44 @@ export function ConversationView({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: trigger-only dependency, to scroll when turns change; turns is not read in the body
   useEffect(() => {
+    if (!stickToBottomRef.current) return;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     endRef.current?.scrollIntoView?.({ behavior: reduced ? "auto" : "smooth" });
   }, [turns]);
 
   const visibleTurns = turns.length > visibleTurnCount ? turns.slice(turns.length - visibleTurnCount) : turns;
   const hiddenTurnCount = turns.length - visibleTurns.length;
+
+  // Failed turns keep their prompt in the preceding user turn; strip the
+  // "[Attached: …]" suffix handleSend adds so "Send again" retries the text
+  // the user actually typed (attachments are not re-sent).
+  const retryTextByTurnId = useMemo(() => {
+    const map = new Map<string, string>();
+    let lastUserText: string | null = null;
+    for (const turn of turns) {
+      if (turn.role === "user") {
+        lastUserText = turn.text.replace(/\n\[Attached:[^\]]*\]$/, "");
+      } else if (turn.error && lastUserText) {
+        map.set(turn.id, lastUserText);
+      }
+    }
+    return map;
+  }, [turns]);
+
+  // Error turns whose retry drops attachments (stripped above) must say so in
+  // the UI — "Send again" otherwise implies a faithful re-send.
+  const retryDroppedAttachmentsByTurnId = useMemo(() => {
+    const dropped = new Set<string>();
+    let lastUserHadAttachments = false;
+    for (const turn of turns) {
+      if (turn.role === "user") {
+        lastUserHadAttachments = /\n\[Attached:[^\]]*\]$/.test(turn.text);
+      } else if (turn.error && lastUserHadAttachments) {
+        dropped.add(turn.id);
+      }
+    }
+    return dropped;
+  }, [turns]);
 
   const showEarlierTurns = () => {
     const el = transcriptScrollRef.current;
@@ -1070,6 +1152,7 @@ export function ConversationView({
       timestamp: now,
     };
     const agentTurnId = `a-${Date.now()}`;
+    stickToBottomRef.current = true;
     setTurns((prev) => [
       ...prev,
       userTurn,
@@ -1177,7 +1260,7 @@ export function ConversationView({
   return (
     <div className={styles.shell}>
       {sessionsOpen && (
-        <aside className={styles.sessionsPane} aria-label="Session history">
+        <aside id="conv-sessions-pane" className={styles.sessionsPane} aria-label="Session history">
           <div className={styles.sessionsHeader}>
             <div className={styles.headerTextWrap}>
               <Caption1 className={styles.eyebrow}>History</Caption1>
@@ -1200,6 +1283,7 @@ export function ConversationView({
                 appearance="subtle"
                 className={styles.target44}
                 icon={<AddRegular />}
+                aria-label="New session"
                 onClick={() => void startNewSession()}
               >
                 New
@@ -1208,7 +1292,7 @@ export function ConversationView({
                 size="small"
                 appearance="transparent"
                 className={styles.target44}
-                style={{ minWidth: "36px" }}
+                style={{ minWidth: "44px" }}
                 icon={<DismissRegular />}
                 aria-label="Close sessions"
                 onClick={() => setSessionsOpen(false)}
@@ -1219,7 +1303,7 @@ export function ConversationView({
             <input
               type="text"
               className={styles.textInput}
-              placeholder="Filter sessions..."
+              placeholder="Filter sessions…"
               aria-label="Filter sessions"
               value={sessionFilter}
               onChange={(e) => setSessionFilter(e.target.value)}
@@ -1321,6 +1405,7 @@ export function ConversationView({
                         <button
                           type="button"
                           className={styles.sessionTitleButton}
+                          aria-current={activeSessionKey === s.id ? true : undefined}
                           onClick={() => void openSession(s.id)}
                         >
                           <span className={styles.sessionTitleText} title={s.title}>
@@ -1400,7 +1485,32 @@ export function ConversationView({
                   </div>
                 </div>
               ))}
-            {sessions.length === 0 && (
+            {sessionsLoading && sessions.length === 0 && (
+              <Caption1 className={styles.subtle} role="status" style={{ padding: "8px" }}>
+                Loading sessions…
+              </Caption1>
+            )}
+            {sessions.length === 0 && !sessionsLoading && sessionsLoadFailed && (
+              <div className={styles.sessionsEmpty}>
+                <Text size={200} weight="semibold">
+                  Couldn’t load sessions
+                </Text>
+                <Caption1 className={styles.subtle}>
+                  Your saved sessions may still exist — this list just didn’t load. You can keep chatting below, or try
+                  again.
+                </Caption1>
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  className={styles.target44}
+                  style={{ alignSelf: "flex-start" }}
+                  onClick={loadSessions}
+                >
+                  Try again
+                </Button>
+              </div>
+            )}
+            {sessions.length === 0 && !sessionsLoading && !sessionsLoadFailed && (
               <div className={styles.sessionsEmpty}>
                 <Text size={200} weight="semibold">
                   No saved sessions yet
@@ -1415,9 +1525,20 @@ export function ConversationView({
               sessionFilter.trim() &&
               sessions.filter((s) => s.title.toLowerCase().includes(sessionFilter.trim().toLowerCase())).length ===
                 0 && (
-                <Caption1 className={styles.subtle} role="status" style={{ padding: "8px" }}>
-                  No session titles match “{sessionFilter.trim()}”. Clear the filter to see every saved session.
-                </Caption1>
+                <div style={{ padding: "8px" }}>
+                  <Caption1 className={styles.subtle} role="status" style={{ display: "block" }}>
+                    No session titles match “{sessionFilter.trim()}”.
+                  </Caption1>
+                  <Button
+                    size="small"
+                    appearance="subtle"
+                    className={styles.target44}
+                    style={{ marginTop: "4px" }}
+                    onClick={() => setSessionFilter("")}
+                  >
+                    Clear filter
+                  </Button>
+                </div>
               )}
             {sessionFilter.trim() && (
               <div style={{ padding: "4px 8px 8px" }}>
@@ -1460,6 +1581,7 @@ export function ConversationView({
             <Button
               appearance={sessionsOpen ? "subtle" : "transparent"}
               aria-pressed={sessionsOpen}
+              aria-controls={sessionsOpen ? "conv-sessions-pane" : undefined}
               className={styles.target44}
               size="small"
               icon={<HistoryRegular />}
@@ -1483,6 +1605,7 @@ export function ConversationView({
               size="small"
               className={styles.target44}
               icon={<SettingsRegular />}
+              aria-label={`Change model for ${agent.displayName}, current: ${agent.model ?? "none selected"}`}
               onClick={() => onChangeModel(agent)}
             >
               {agent.model ?? "Select model"}
@@ -1490,6 +1613,7 @@ export function ConversationView({
             <Button
               appearance={inspectorOpen ? "subtle" : "transparent"}
               aria-pressed={inspectorOpen}
+              aria-controls={inspectorOpen ? "conv-inspector" : undefined}
               aria-label={events.length > 0 ? `Inspector, ${events.length} events` : "Inspector"}
               className={styles.target44}
               size="small"
@@ -1509,12 +1633,14 @@ export function ConversationView({
         {/* B10: one stable h1 for this view, never swapped by transcript state.
             The visible name in the empty state below is plain text, not a heading. */}
         <h1 className={styles.srOnly}>{agent.displayName} conversation</h1>
-        <div
-          ref={transcriptScrollRef}
-          tabIndex={-1}
-          className={styles.transcriptScroll}
+        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable transcript region must be keyboard-focusable to scroll earlier turns */}
+        <div ref={transcriptScrollRef} tabIndex={0} className={styles.transcriptScroll}
           role="log"
           aria-label="Conversation transcript"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+          }}
         >
           <div className={styles.transcriptInner}>
             {turns.length === 0 ? (
@@ -1542,6 +1668,7 @@ export function ConversationView({
                         onClick={() => {
                           if (s.startsWith("/")) {
                             setPrompt(s);
+                            composerRef.current?.focus({ preventScroll: true });
                           } else {
                             void handleSend(s);
                           }
@@ -1627,6 +1754,7 @@ export function ConversationView({
                   <Button
                     appearance="outline"
                     size="small"
+                    className={styles.target44}
                     aria-label={`Show ${hiddenTurnCount} earlier turns`}
                     onClick={showEarlierTurns}
                   >
@@ -1667,6 +1795,27 @@ export function ConversationView({
                               Nothing was sent further. Check the Inspector for the events leading up to this, then send
                               your message again.
                             </Caption1>
+                            {retryTextByTurnId.get(turn.id) && (
+                              <Button
+                                size="small"
+                                appearance="secondary"
+                                className={styles.target44}
+                                style={{ alignSelf: "flex-start", marginTop: "4px" }}
+                                disabled={streaming}
+                                onClick={() => {
+                                  const retryText = retryTextByTurnId.get(turn.id);
+                                  if (retryText) void handleSend(retryText);
+                                }}
+                              >
+                                Send again
+                              </Button>
+                            )}
+                            {retryDroppedAttachmentsByTurnId.has(turn.id) && (
+                              <Caption1 style={{ color: tokens.colorPaletteRedForeground1 }}>
+                                Attachments from the original message won’t be re-sent — attach them again if you
+                                still need them.
+                              </Caption1>
+                            )}
                           </div>
                         ) : turn.text ? (
                           <MarkdownContent text={turn.text} />
@@ -1678,7 +1827,7 @@ export function ConversationView({
                             <>
                               <Spinner size="tiny" />
                               <Caption1 className={styles.subtle}>
-                                {turn.text ? "Streaming…" : "Working locally in Hermes..."}
+                                {turn.text ? "Streaming…" : "Working locally in Hermes…"}
                               </Caption1>
                             </>
                           )}
@@ -1698,14 +1847,14 @@ export function ConversationView({
             <div className={styles.clarifyBar}>
               <div className={styles.clarifyTextWrap}>
                 <Caption1 className={styles.eyebrow}>Agent question</Caption1>
-                <Text size={300} weight="semibold">
+                <Text size={300} weight="semibold" role="status">
                   {clarifyQuestion}
                 </Text>
               </div>
               <Textarea
                 style={{ flex: "1 1 220px", minWidth: 0 }}
                 aria-label="Reply to agent clarification"
-                placeholder="Reply to agent..."
+                placeholder="Reply to agent…"
                 value={clarifyAnswer}
                 onChange={(_ev, d) => setClarifyAnswer(d.value)}
               />
@@ -1787,12 +1936,24 @@ export function ConversationView({
               </div>
             )}
 
+            {slashMatch && slashMatch.length === 0 && (
+              <div className={styles.skillMenu} role="status">
+                <Caption1 className={styles.subtle} style={{ padding: "4px 8px" }}>
+                  {skillsFailed
+                    ? "Skills couldn't be loaded. Press Escape, then type / to try again."
+                    : skillsLoaded
+                      ? "No skills match. Keep typing to narrow the list, or press Escape to dismiss."
+                      : "Loading skills…"}
+                </Caption1>
+              </div>
+            )}
+
             <div className={styles.composerCard}>
               {streaming && activeRunId ? (
                 <>
                   <textarea
                     className={styles.composerInput}
-                    placeholder="Steer active run mid-execution..."
+                    placeholder="Steer active run mid-execution…"
                     aria-label="Steer active run"
                     value={steerText}
                     onChange={(e) => setSteerText(e.target.value)}
@@ -1842,7 +2003,7 @@ export function ConversationView({
                     <textarea
                       ref={composerRef}
                       className={styles.composerInput}
-                      placeholder={`Message ${agent.displayName}...`}
+                      placeholder={`Message ${agent.displayName}…`}
                       aria-label={`Message ${agent.displayName}`}
                       aria-autocomplete="list"
                       aria-activedescendant={
@@ -1856,11 +2017,20 @@ export function ConversationView({
                         if (e.target.value.includes("/") && skills.length === 0) {
                           void api
                             .listSkills(agent.slug)
-                            .then(setSkills)
-                            .catch(() => undefined);
+                            .then((res) => {
+                              setSkills(res);
+                              setSkillsLoaded(true);
+                              setSkillsFailed(false);
+                            })
+                            .catch(() => setSkillsFailed(true));
                         }
                       }}
                       onKeyDown={(e) => {
+                        if (e.key === "Escape" && slashMatch && slashMatch.length === 0) {
+                          e.preventDefault();
+                          setSkillMenuDismissed(true);
+                          return;
+                        }
                         if (slashMatch && slashMatch.length > 0) {
                           if (e.key === "ArrowDown") {
                             e.preventDefault();
@@ -1901,8 +2071,13 @@ export function ConversationView({
                         className={styles.target44}
                         icon={<AppsRegular />}
                         onClick={() => {
-                          setPrompt("/");
+                          setPrompt((prev) =>
+                            /(?:^|\s)\/[\w.-]*$/.test(prev)
+                              ? prev
+                              : `${prev}${prev === "" || prev.endsWith(" ") ? "/" : " /"}`,
+                          );
                           setSkillMenuDismissed(false);
+                          composerRef.current?.focus({ preventScroll: true });
                         }}
                       >
                         Skills ({skills.length})
@@ -1925,10 +2100,24 @@ export function ConversationView({
                         style={{ display: "none" }}
                         onChange={(e) => void handleFilePick(e.target.files)}
                       />
-                      {attachedFiles.map((f) => (
-                        <Badge key={`${f.name}-${f.content.length}`} appearance="tint" size="small">
-                          {f.name}
-                        </Badge>
+                      {attachedFiles.map((f, idx) => (
+                        <span
+                          key={`${f.name}-${f.content.length}`}
+                          style={{ display: "inline-flex", alignItems: "center", gap: "2px" }}
+                        >
+                          <Badge appearance="tint" size="small">
+                            {f.name}
+                          </Badge>
+                          <Button
+                            size="small"
+                            appearance="transparent"
+                            className={styles.target44}
+                            style={{ minWidth: "44px" }}
+                            icon={<DismissRegular />}
+                            aria-label={`Remove attachment ${f.name}`}
+                            onClick={() => setAttachedFiles((prev) => prev.filter((_, i) => i !== idx))}
+                          />
+                        </span>
                       ))}
                     </div>
                     <Button
@@ -1951,10 +2140,10 @@ export function ConversationView({
       </div>
 
       {inspectorOpen && (
-        <aside className={styles.inspector} aria-label="Execution Inspector">
+        <aside id="conv-inspector" className={styles.inspector} aria-label="Execution Inspector">
           <div className={styles.inspectorHeader}>
             <div className={styles.headerTextWrap}>
-              <Caption1 className={styles.eyebrow}>Execution</Caption1>
+              <Caption1 className={styles.eyebrow}>{agent.displayName}</Caption1>
               <Text weight="semibold" size={300}>
                 Execution <span className={styles.serifAccent}>Inspector</span>
               </Text>

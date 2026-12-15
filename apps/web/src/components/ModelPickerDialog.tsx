@@ -39,7 +39,7 @@ const useStyles = makeStyles({
     alignItems: "flex-start",
   },
   actionBtn: {
-    minHeight: "36px",
+    minHeight: "44px",
   },
 });
 
@@ -142,19 +142,19 @@ export function ModelPickerDialog({ agent, api, onClose, onSaved }: ModelPickerD
     <Dialog open={Boolean(agent)} onOpenChange={(_ev, d) => !d.open && handleClose()}>
       <DialogSurface className={styles.surface}>
         <DialogBody>
-          <DialogTitle>Change Model: {agent?.displayName}</DialogTitle>
+          <DialogTitle style={{ overflowWrap: "anywhere" }}>Change Model: {agent?.displayName}</DialogTitle>
           <DialogContent>
             <Caption1 className={styles.subtle} style={{ display: "block", marginBottom: "12px" }}>
-              Registered &amp; authenticated Hermes providers ({providers.length}) · Selected:{" "}
+              Registered &amp; authenticated Hermes providers
+              {!loading && !loadFailed ? ` (${providers.length})` : ""} · Selected:{" "}
               <strong>{selectedModel || "none"}</strong>
             </Caption1>
 
             {loading ? (
               <div role="status" style={{ display: "flex", alignItems: "center", gap: "8px", padding: "16px 0" }}>
                 <Spinner size="tiny" label="Loading registered providers and models" />
-                <Caption1>Loading registered providers &amp; models...</Caption1>
               </div>
-            ) : providers.length === 0 ? (
+            ) : providers.length === 0 && !loadFailed ? (
               <Caption1 className={styles.subtle} style={{ display: "block", marginBottom: "14px" }}>
                 No registered providers found. Hermes providers need to be authenticated before their models can be
                 listed. Connect or authenticate a provider in Hermes, then reopen this picker.

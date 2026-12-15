@@ -7,12 +7,20 @@
    installer intentionally uses native-feeling platform styles instead. */
 
 :root {
-  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  --accent: #2f6fed;
-  --accent-solid: #1d4ed8;
-  --accent-solid-hover: #1e40af;
-  --accent-tint: rgba(47, 111, 237, 0.1);
+  /* Single mono source per DESIGN.md (SF Mono, Cascadia Code, ui-monospace).
+     UI stack mirrors the main app's Segoe-first system stack. */
+  --font-ui: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "SF Mono", "Cascadia Code", ui-monospace, monospace;
+  /* Accent aligned to the Teams brand indigo (DESIGN.md #5B5FC7 /
+     hover #4F52B2) so this installer reads as the same product family
+     as the Fluent app, instead of an unrelated blue. White on
+     #5B5FC7 is ~5.3:1 (AA for the primary button label). */
+  --accent: #5b5fc7;
+  --accent-solid: #5b5fc7;
+  --accent-solid-hover: #4f52b2;
+  --accent-tint: rgba(91, 95, 199, 0.12);
+  --bad-solid: #c50f1f;
+  --bad-solid-hover: #a4262c;
   --ok: #4ade80;
   --ok-text: #86efac;
   --ok-tint: rgba(74, 222, 128, 0.1);
@@ -38,7 +46,11 @@
   --text: #ededed;
   --text-2: #a1a1aa;
   --text-3: #8a8a94;
-  --accent-text: #8ab4ff;
+  --accent-text: #7f85f5;
+  --accent-border: rgba(127, 133, 245, 0.4);
+  --ok-border: rgba(74, 222, 128, 0.35);
+  --warn-border: rgba(251, 191, 36, 0.35);
+  --bad-border: rgba(248, 113, 113, 0.4);
   --input-bg: #0e0e10;
   --switch-off: #3f3f46;
   color-scheme: dark;
@@ -53,11 +65,20 @@
   --text: #18181b;
   --text-2: #52525b;
   --text-3: #65656e;
-  --accent-text: #2456d6;
+  --accent-text: #444791;
+  --accent-border: rgba(91, 95, 199, 0.45);
+  --ok-border: rgba(16, 124, 16, 0.4);
+  --warn-border: rgba(160, 100, 0, 0.4);
+  --bad-border: rgba(197, 15, 31, 0.4);
   --input-bg: #ffffff;
   --switch-off: #d4d4d8;
-  --accent: #2456d6;
-  --accent-tint: rgba(29, 78, 216, 0.07);
+  --accent: #5b5fc7;
+  --accent-tint: rgba(91, 95, 199, 0.08);
+  /* DESIGN.md semantic status hues in light, where the bright dark-theme
+     variants fall below non-text contrast on white. */
+  --ok: #107c10;
+  --warn: #c57a00;
+  --bad: #c50f1f;
   --ok-text: #047857;
   --ok-tint: rgba(4, 120, 87, 0.08);
   --warn-text: #b45309;
@@ -85,15 +106,15 @@ body {
   font-family: var(--font-ui);
   background: var(--bg);
   color: var(--text);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  transition: background-color 0.25s ease, color 0.25s ease;
 }
 
 ::selection {
-  background: rgba(47, 111, 237, 0.3);
+  background: var(--accent);
+  color: #ffffff;
 }
 
 :focus-visible {
@@ -141,7 +162,7 @@ code {
   min-height: 420px;
 }
 .deploy-card {
-  border-color: rgba(47, 111, 237, 0.45);
+  border-color: var(--accent);
 }
 .topology {
   font-family: var(--font-mono);
@@ -178,15 +199,16 @@ code {
   border-bottom: 1px solid var(--stroke);
 }
 .topbar h1 {
-  font-size: 21px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 30px;
+  letter-spacing: -0.015em;
   margin: 0;
 }
 .topbar .sub {
   margin: 5px 0 0;
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: 14px;
   max-width: 560px;
 }
 .top-actions {
@@ -211,9 +233,9 @@ code {
   margin-bottom: 14px;
 }
 .card h2 {
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   margin: 0;
 }
 .stack {
@@ -249,7 +271,7 @@ code {
 /* ── badges: status only, always with a text label ──────────────────── */
 .badge {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   padding: 2px 9px;
   border-radius: 999px;
@@ -261,10 +283,11 @@ code {
   align-items: center;
   gap: 5px;
 }
-.badge-ok { color: var(--ok-text); background: var(--ok-tint); border-color: rgba(74, 222, 128, 0.3); }
-.badge-warn { color: var(--warn-text); background: var(--warn-tint); border-color: rgba(251, 191, 36, 0.3); }
-.badge-bad { color: var(--bad-text); background: var(--bad-tint); border-color: rgba(248, 113, 113, 0.3); }
-.badge-brand { color: var(--accent-text); background: var(--accent-tint); border-color: rgba(47, 111, 237, 0.35); }
+.badge-ok { color: var(--ok-text); background: var(--ok-tint); border-color: var(--ok-border); }
+.badge-warn { color: var(--warn-text); background: var(--warn-tint); border-color: var(--warn-border); }
+.badge-bad { color: var(--bad-text); background: var(--bad-tint); border-color: var(--bad-border); }
+.badge-brand { color: var(--accent-text); background: var(--accent-tint); border-color: var(--accent-border); }
+.badge-muted { color: var(--text-3); }
 
 /* ── buttons ────────────────────────────────────────────────────────── */
 .btn {
@@ -276,13 +299,14 @@ code {
   font-size: 14px;
   font-weight: 600;
   line-height: 1;
+  min-height: 36px;
   padding: 9px 16px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--stroke-2);
   background: var(--surface);
   color: var(--text);
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1), opacity 150ms cubic-bezier(0.2, 0, 0, 1);
 }
 .btn:hover:not(:disabled) {
   background: var(--surface-2);
@@ -317,7 +341,7 @@ code {
   border-color: var(--stroke);
 }
 .btn-danger {
-  border-color: rgba(248, 113, 113, 0.45);
+  border-color: var(--bad-border);
   color: var(--bad-text);
   background: transparent;
 }
@@ -325,8 +349,24 @@ code {
   background: var(--bad-tint);
   border-color: var(--bad);
 }
-.btn-sm { padding: 6px 11px; font-size: 13px; }
-.btn-icon { padding: 8px; }
+/* Solid destructive treatment for the uninstall confirm: flat DESIGN
+   danger token, white label (~5.9:1), no gradient or shadow glow. */
+.btn-danger-solid {
+  background: var(--bad-solid);
+  border-color: var(--bad-solid);
+  color: #ffffff;
+}
+.btn-danger-solid:hover:not(:disabled) {
+  background: var(--bad-solid-hover);
+  border-color: var(--bad-solid-hover);
+}
+/* Hit-area floors: the visual padding stays compact, but min-height/min-width
+   grow the target (ghost buttons show it on hover). 36px is the floor for
+   dense/embedded controls (.btn-sm, incl. the copy-domain icon sitting in the
+   detected-config row, where 44px would inflate that one row); standalone
+   icon buttons (.btn-icon: theme toggle, dialog close) get 44px. */
+.btn-sm { min-height: 36px; min-width: 36px; padding: 6px 11px; font-size: 13px; }
+.btn-icon { min-height: 44px; min-width: 44px; padding: 8px; }
 
 /* ── fields & controls ──────────────────────────────────────────────── */
 .field { display: flex; flex-direction: column; }
@@ -337,6 +377,7 @@ code {
 }
 .input {
   width: 100%;
+  min-height: 44px;
   font-family: var(--font-ui);
   font-size: 16px; /* ≥16px stops iOS focus zoom */
   color: var(--text);
@@ -344,7 +385,7 @@ code {
   border: 1px solid var(--stroke-2);
   border-radius: var(--radius-sm);
   padding: 9px 12px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 150ms cubic-bezier(0.2, 0, 0, 1), box-shadow 150ms cubic-bezier(0.2, 0, 0, 1);
 }
 .input::placeholder { color: var(--text-3); }
 .input:hover:not(:disabled) { border-color: var(--text-3); }
@@ -367,11 +408,12 @@ code {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  min-height: 36px;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--stroke);
   background: var(--surface-2);
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 150ms cubic-bezier(0.2, 0, 0, 1), background-color 150ms cubic-bezier(0.2, 0, 0, 1);
 }
 .radio:hover .radio-face { border-color: var(--stroke-2); }
 .radio input:focus-visible + .radio-face {
@@ -399,7 +441,7 @@ code {
   border-radius: 50%;
   background: var(--accent);
   transform: scale(0);
-  transition: transform 0.15s ease;
+  transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
 }
 .radio input:checked + .radio-face .radio-dot { border-color: var(--accent); }
 .radio input:checked + .radio-face .radio-dot::after { transform: scale(1); }
@@ -407,8 +449,26 @@ code {
 .radio-title { font-weight: 600; font-size: 13.5px; }
 .radio-desc { font-size: 12.5px; color: var(--text-3); line-height: 1.45; }
 
-.switch-row { display: flex; align-items: center; gap: 11px; }
+/* .switch-row is the switch <button> itself (see App.tsx SwitchRow): reset
+   the UA button chrome, then give the whole row a >=36px hit area (44px
+   here) while the .switch track below stays a 24px visual. */
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 2px;
+  background: none;
+  border: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.switch-row:disabled { cursor: not-allowed; }
 .switch {
+  display: inline-flex;
   width: 44px;
   height: 24px;
   border-radius: 999px;
@@ -417,16 +477,16 @@ code {
   padding: 2px;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.2s ease;
+  transition: background-color 180ms cubic-bezier(0.2, 0, 0, 1);
 }
-.switch:disabled { opacity: 0.45; cursor: not-allowed; }
+.switch-row:disabled .switch { opacity: 0.45; }
 .switch-knob {
   display: block;
   width: 18px;
   height: 18px;
   border-radius: 50%;
   background: #fff;
-  transition: transform 0.2s ease;
+  transition: transform 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 .switch.on {
   background: var(--accent-solid);
@@ -440,9 +500,10 @@ code {
   display: flex;
   align-items: center;
   gap: 9px;
+  min-height: 36px;
   font-size: 13.5px;
   cursor: pointer;
-  padding: 5px 0;
+  padding: 8px 0;
 }
 .check input {
   width: 17px;
@@ -466,16 +527,17 @@ code {
   font-family: var(--font-ui);
   font-size: 13.5px;
   font-weight: 600;
-  padding: 6px 0;
+  min-height: 44px;
+  padding: 8px 0;
   cursor: pointer;
 }
 .acc-btn:hover { color: var(--text); }
-.acc-btn .chev { transition: transform 0.25s ease; display: inline-flex; }
+.acc-btn .chev { transition: transform 180ms cubic-bezier(0.2, 0, 0, 1); display: inline-flex; }
 .acc-btn[aria-expanded="true"] .chev { transform: rotate(180deg); }
 .acc-panel {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 0.3s ease;
+  transition: grid-template-rows 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 .acc-panel.open { grid-template-rows: 1fr; }
 .acc-inner { overflow: hidden; min-height: 0; }
@@ -501,7 +563,7 @@ code {
 .progress-fill {
   height: 100%;
   background: var(--accent-solid);
-  transition: width 0.5s ease;
+  transition: width 240ms cubic-bezier(0.2, 0, 0, 1);
 }
 .stepper {
   list-style: none;
@@ -561,7 +623,7 @@ code {
   background: var(--ok);
   transform-origin: top;
   transform: scaleY(0);
-  transition: transform 0.4s ease;
+  transition: transform 240ms cubic-bezier(0.2, 0, 0, 1);
 }
 .step.is-done .step-connector::after { transform: scaleY(1); }
 .step-body {
@@ -597,13 +659,13 @@ code {
   line-height: 1.5;
 }
 .banner strong { display: block; margin-bottom: 2px; }
-.banner-ok { background: var(--ok-tint); border-color: rgba(74, 222, 128, 0.35); }
+.banner-ok { background: var(--ok-tint); border-color: var(--ok-border); }
 .banner-ok .banner-ico { color: var(--ok); }
-.banner-err { background: var(--bad-tint); border-color: rgba(248, 113, 113, 0.35); }
+.banner-err { background: var(--bad-tint); border-color: var(--bad-border); }
 .banner-err .banner-ico { color: var(--bad); }
-.banner-info { background: var(--accent-tint); border-color: rgba(47, 111, 237, 0.35); }
+.banner-info { background: var(--accent-tint); border-color: var(--accent-border); }
 .banner-info .banner-ico { color: var(--accent); }
-.banner-warn { background: var(--warn-tint); border-color: rgba(251, 191, 36, 0.35); }
+.banner-warn { background: var(--warn-tint); border-color: var(--warn-border); }
 .banner-warn .banner-ico { color: var(--warn); }
 .banner-ico { flex-shrink: 0; margin-top: 1px; }
 
@@ -696,6 +758,52 @@ code {
   margin: 0;
 }
 
+/* Windows high-contrast / forced-colors: translucent tints and alpha
+   borders collapse, so re-stated borders and fills use system colors. */
+@media (forced-colors: active) {
+  :focus-visible,
+  .input:focus,
+  .radio input:focus-visible + .radio-face {
+    outline-color: Highlight;
+  }
+  .card,
+  .btn,
+  .input,
+  .radio-face,
+  .badge,
+  .banner,
+  .console,
+  .switch {
+    border-color: ButtonText;
+  }
+  .deploy-card {
+    border-color: Highlight;
+  }
+  .btn-primary,
+  .btn-danger-solid,
+  .switch.on,
+  .progress-fill {
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+  .switch.on .switch-knob {
+    background: HighlightText;
+  }
+  .radio input:checked + .radio-face .radio-dot::after {
+    background: Highlight;
+  }
+  .step.is-done .step-connector::after {
+    background: Highlight;
+  }
+  .c-ok,
+  .c-warn,
+  .c-err,
+  .c-stage {
+    color: CanvasText;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -704,5 +812,8 @@ code {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  .btn:active:not(:disabled) {
+    transform: none;
   }
 }

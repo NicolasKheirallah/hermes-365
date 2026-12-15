@@ -4,7 +4,7 @@ Rounds 1–2 baseline (2026-12-15); per-round evidence appended in-place and log
 
 Tests (latest rounds): `pnpm build` ✓. Vitest 227/227 ✓. Playwright e2e 32/32 ✓ (axe serious/critical = [] on every view, light/dark/HC, 400px pane; live-region announcements + focus management; density persistence; SharePoint folder flow with seeded MSAL cache). Biome lint/format clean; typecheck clean. Swift companion builds + tests pass (runtime launchd behavior needs-live-check — see Round 11 log). Perf measured (localhost + CDP-emulated, labelled): Brotli wire 69KB; Fast3G data-ready 2.52s with Brotli vs 6.49s identity (round 11). Real-network timings still estimated/unavailable.
 
-**Mean: ≈8.8/10 (211.6/240). Target ≥9.5 on every metric: NOT met.** Remaining blockers are evidence/frontier items, not known defects: real assistive-technology walkthrough (#10/#21), live Teams-host validation incl. TeamsJS gate on desktop/mobile (#18), real-network perf timings (#17), full 200%-zoom walkthrough sweep (#11). Design-judgment ceilings: #14 density default (compact shipped as opt-in), #15 specificity (Teams-native mandate cap), #16 delight (deliberate quiet per DESIGN.md), #2 sparse-data voids inherent to fixture-scale data.
+**Mean: ≈8.6/10 (Round 49/50 adopted; reviewers 8.1–8.83 across R49/R50, prior ≈8.8 on web-only evidence). Target ≥9.5 on every metric: NOT met.** Remaining blockers: live evidence frontier (real AT walkthrough #10/#21, live Teams host #18, real-network perf #17, all-view true-zoom sweep #11 — 375px + single 200%-emulation shell test now e2e-proven), setup-ui intentionally separate system (#4/#5/#24, dense 36px buttons above AA floor), Fluent-internal 36px tab sizing (#22). Round-48/49 residues closed: setup switch semantics + a11y tests, field floors, EmptyState error caller, PageHeader loud mismatch, silent-load/copy-failure honesty. Design-judgment ceilings: #14 density default (compact shipped as opt-in), #15 specificity (Teams-native mandate cap), #16 delight (deliberate quiet per DESIGN.md), #2 sparse-data voids inherent to fixture-scale data.
 
 > Reconstruction note (2026-12-15): this file was overwritten by a parallel session at 11:56 CET, leaving only the last appended paragraph. It was reconstructed the same day from the lead session's authored round entries and score-update scripts. Round 1–8 log entries below are summarized from those records; Round 9+ entries are verbatim. Metric scores are the lead's adopted (reviewer-converged) values.
 
@@ -415,3 +415,213 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   despite scrollable overflow; accepted. Unit gate 269/269 at HEAD.
   Committed and pushed. Goal remains ACTIVE: AT walkthrough, live Teams
   host, real-network perf frontier unchanged.
+- Round 48 (2026-12-15, user-directed Ekko-inspired pass): six parallel
+  agents on disjoint files (shell/Home, conversation/approvals,
+  kanban/projects/directory, packages/ui + setup-ui, remaining views) plus a
+  read-only Ekko research agent (ekko.studio principles translated Fluent-
+  legal: hairlines, whitespace-as-structure, color scarcity, motion
+  restraint; display-type/webfont/gradient/dark-only moves explicitly
+  refused per DESIGN.md). Real defects closed: SERIF_ACCENT_FONT literal-
+  string bug (now resolves var(--fontFamilyBase), regression test added);
+  setup-ui pink gradient+glow uninstall -> solid #C50F1F, accent aligned to
+  Teams indigo, OS scheme honored; palette selected row HC cyan (#1aebff)
+  fill -> Background2 + brand bar; fail-open capability gates closed at all
+  three layers (App canManageBoard/canWriteM365/restricted, Kanban/Knowledge
+  component defaults false; e2e fixture now models owner principal honestly);
+  Kanban filtered-empty honesty (Clear filters in toolbar AND banner,
+  skeleton loading, per-card aria names, gradient masks removed in Kanban +
+  Directory); Conversation stick-to-bottom scroll, Send-again recovery with
+  attachment-drop disclosure, honest sessions/slash states, keyboard-
+  tabbable transcript; Diagnostics backups-unavailable≠empty, provenance-
+  gated breakdowns, two-step principal removal; ChannelConfig titleAccent +
+  reduced-motion guard; italic-accent discipline (data numerals/agent name
+  de-italicised, one accent = Hermes's voice). New permanent e2e proof:
+  375px pane (Home+Kanban overflow/axe), 1920px, HC with palette open.
+  Fresh-eyes re-scores: A 8.71, B 8.28 (B docks setup-ui's separate system +
+  live-evidence gaps harder); adopted mean ≈8.5. No metric ≥9.5: blockers
+  unchanged and now narrower — live AT walkthrough, live Teams host,
+  real-network timings, 200%-zoom sweep beyond the new 375px proof, setup-ui
+  small controls/clickable-div switch (no a11y test home), 36px field/tab
+  targets (above 24px AA floor, below 44px house target), PageHeader silent
+  titleAccent drop, EmptyState error variant still caller-less, plus
+  mandate ceilings (#14 comfortable zoom-compact, #15 Segoe-only specificity,
+  #16 deliberate quiet). Gates: build ✓ vitest 279/279 ✓ e2e 35/35 ✓
+  typecheck+lint clean (mocked fixtures; one transient parallel-rebuild
+  dist race re-ran green). Goal remains ACTIVE at ≈8.5, target ≥9.5 NOT met —
+  remaining gap is live-environment evidence plus the setup-ui/field-target
+  residues above, recorded honestly rather than scored away.
+- Round 49 (2026-12-15): the four named R48 residues closed by three
+  parallel agents + central fixes. PageHeader titleAccent mismatch now
+  throws in dev/test (prod console.error; all 13 call sites verified) with
+  regression test; EmptyState variant="error" wired at Diagnostics backups-
+  unavailable; 44px field floors across Diagnostics/Automations/Notifications/
+  Knowledge/Capabilities/provider-select/Projects (residue: Fluent-internal
+  36px tabs + one inline link); setup-ui switch rebuilt as native
+  <button role="switch"> with 36/44px hit floors, pre-mount OS-scheme script
+  (index.html), and 9 new DOM a11y tests (tests/setup-ui-a11y.test.tsx —
+  real switch/focus/script coverage, jsdom-honest limits declared).
+  Fresh re-scores: A 8.83, B 8.08 (evidence-strict). Gates: build ✓
+  vitest 291/291 ✓ e2e 35/35 ✓ lint/typecheck clean.
+- Round 50 (2026-12-15): B's defect batch closed centrally. Silent-load
+  truthfulness: Conversation skills catch no longer fakes loaded (+ explicit
+  skillsFailed menu line with retry path), Kanban assignees-failure alert
+  with inline Retry; all scrollable diff/output <pre tabIndex> converted to
+  labelled <section> regions (Projects x4, Kanban x5, Capabilities x2,
+  markdown code x1); Kanban dispatch-dialog buttons floored; setup .input
+  44px; copy-failure feedback on all three copy buttons incl. Clipboard-API-
+  absent path; setup console aria-live off (per-line SR flood ended);
+  sessionAction minWidth 36->44px. New e2e: 200%-zoom emulation (960px@2x),
+  Diagnostics added to the 375px sweep. Final fresh re-score 8.66 (all R50
+  claims verified except Capabilities/markdown pre residue, then closed
+  above). Gates: build ✓ vitest 296/296 ✓ e2e 36/36 ✓ lint/typecheck
+  clean (one 375px load-timing flake hardened with documented 15s expect;
+  parallel-session worktree e2e shared-tree races noted, reruns green).
+  Adopted mean ≈8.6 (band 8.1-8.83). Goal remains ACTIVE: ≥9.5 awaits
+  live AT walkthrough, live Teams host, real-network timings, all-view
+  true-zoom sweep, and user mandate decisions on #14/#15/#16 — in-repo
+  defect space is now exhausted at residue level; nothing remaining is
+  scored away.
+- Round 51 (2026-12-15): final-scorer residues closed same-day. Skills-load
+  failure now distinct from both empty and loading (skillsFailed menu line
+  with retype-/ retry); Kanban assignees alert gained inline Retry;
+  Capabilities skill/artifact <pre>s and markdown code <pre> converted to
+  labelled keyboard-focusable <section>s; Clipboard-API-absent copy now
+  surfaces "Copy failed" (was silent return). Gates on final tree: build ✓
+  vitest 296/296 ✓ e2e 36/36 ✓ (full run green in a port-clear window;
+  parallel-session audit-fix worktree e2e caused two shared-port/CPU
+  collision runs — 23F/4F timeouts — documented, rerun isolated green)
+  lint 145 files clean ✓ typecheck ✓. Adopted mean unchanged ≈8.6 —
+  R51 closures remove execution defects, they do not manufacture the live
+  evidence (AT walkthrough, Teams host, real-network) or mandate changes
+  that ≥9.5 requires. Those two inputs are now explicitly the user's:
+  (1) run/commission the live walkthroughs, (2) decide #14/#15/#16 mandate
+  relaxations in DESIGN.md if absolute 9.5 outranks Teams-native quiet.
+- Round 52 (2026-12-15, live testing executed): scratch real-stack server
+  (built dist, real Hermes gateway :8642, real profile discovery,
+  throwaway DB; env sourced silently, values never printed) + Playwright
+  Chromium browser probe, read-only. MEASURED live: /local/diagnostics
+  token-authed = healthy v0.3.0, gatewayReachable true (runsApi,
+  multiplexing, kanbanCli, projectsCli all true), 80 profiles discovered
+  (measured), 0 active runs/approvals at probe time; SPA entry Brotli
+  273,972B -> 71,777B wire (3.8x, gzip 83,098B) from the real server;
+  browser cold load DOMContentLoaded 1,189ms, warm heading ~110ms;
+  Fast3G-throttled (150ms RTT/1.6Mbps over loopback, labelled emulated
+  transport on the real stack) heading 1,980ms, CLS 0.048; axe ALL
+  severities = 0 violations (tabster-dummy false positive identified and
+  excluded per e2e helper) at dark/light/forced-colors/375px/200%-emulation;
+  screenshots inspected: forced-colors legible (outlined controls,
+  underlined links), 375px bottom-tab navigation clean, no overflow;
+  keyboard walk Tab order exact (skip link -> collapse -> 11 nav items ->
+  search), palette Ctrl+K opens and Escape restores focus to invoker;
+  reduced-motion computed probe: hero 0.22s no-preference -> ~0s reduce;
+  aria tree landmarks/names clean on live DOM. Available-evidence limits,
+  recorded honestly: browser session unauthenticated (fresh profile, no
+  Entra login) so data views show the real 401/sign-in first-run state —
+  live data-rich views require the user's own signed-in session; INP/event
+  timing unavailable in headless shell (empty entries); LCP entries not
+  emitted headless (unavailable); Teams host itself not testable from this
+  environment (no Teams client/tenant session) and a human AT walkthrough
+  (NVDA/VoiceOver) remains user-owned — Chromium a11y-tree + keyboard
+  journeys are the strongest available proxy and are scored as such.
+  Net effect: #10/#11/#12/#17/#18/#21 evidence upgraded from mocked-only
+  to live-stack measured (localhost + emulated transport, labelled);
+  adopted mean unchanged ≈8.6 because live-Teams/AT/real-WAN inputs above
+  still cap those metrics below 9.5. Probe scripts deleted after use;
+  screenshots/report retained in the session tmp dir, not the repo.
+- Round 49 (2026-12-15, concurrent 4-agent audit + fresh-eyes verifier):
+  P0 closed — web-originated `approval_required` now mirrors a decidable
+  local approval row (nonce + payload hash) in the runs SSE loop, and the
+  store insert is collision-safe (`ON CONFLICT DO NOTHING` returns the
+  existing row), fixing both the web wedge (leaked concurrency slots) and
+  the bot-path orphan-on-re-emit. Security: delegated Graph tokens are now
+  RS256+issuer-verified against the tenant JWKS before claim binding (was
+  unverified base64 claims); `approval.*` SSE events scoped to owner OIDs;
+  JWT error detail genericized; HSTS behind TLS ingress; config fails fast
+  on non-GUID/all-zeros identity values (loopback-placeholder exception
+  scoped to TUNNEL_PROVIDER=none), tenant/issuer mismatch, diag-port
+  collision, http public URL behind tunnel, malformed bot identity.
+  Production: shutdown drains SSE via closeAllConnections grace (normal
+  SIGTERM exits 0; throwing stopWatcher no longer aborts the drain; crash
+  mid-drain upgrades exit code), backup stop + timers cleared,
+  uncaughtException routed through the drain; startup reconcile no longer
+  blocks listen(). Data: project import single-flight + transactional
+  merge (concurrent PATCH values survive the snapshot window) +
+  updatedAt only on change; atomic memory writes (tmp+rename); decisions
+  FK now JSON 404; token-dedupe memory bounded; health ledger aggregates
+  TTL-cached (10s). API: /system/metrics telemetry block + observedAt on
+  unavailable tokenUsage, client DTO drift fixed (tokenUsageRecent,
+  unhandledRejections, telemetry); OpenAPI method-level bidirectional
+  parity test (caught and fixed undocumented GET /jobs/{jobId}; diag
+  surface pinned by allowlist test). Frontend/a11y: ChannelConfig Teams
+  save handler now notifyFailure on throw (dialog no longer spins);
+  Kanban reloadBoard rejects truthfully ("saved, but refresh failed")
+  instead of announcing success over a stale board; non-owner refresh no
+  longer poisoned by owner-only audit 403 (allSettled + role gate,
+  Notifications restricted notice ≠ false-empty); EmptyState title is a
+  real h2; Knowledge + Capabilities panes are true tablists/tabpanels;
+  forced-colors CSS + color-scheme meta; client fetch 120s timeout.
+  DX/docs: SERVICE_VERSION single-sourced in contracts (parity-tested vs
+  root package.json; health/OpenAPI consume it), manifest retargeted to
+  schema 1.25 (measured 0 strict-validation errors per ADR-0001; live
+  Admin Center acceptance still pending — the production gate), .env.example
+  completed, pnpm format/format:check/check/test:coverage scripts,
+  Biome lint scope extended to scripts/** + setup-ui server (formatter
+  stays off there, documented), CONTRIBUTING quickstart, CHANGELOG,
+  RUNBOOK, PR/issue templates, CODE_OF_CONDUCT, .editorconfig, DESIGN.md
+  keyboard claim corrected to shipped reality, SECURITY.md wizard
+  provisioning exception + SSE scoping + Keychain-scope corrections,
+  ARCHITECTURE version/cost-designation truth. Coverage floors raised
+  (global 57/50/55/59 vs measured 61.3/54.0/59.8/63.2) and green.
+  Verifier (fresh-eyes, adversarial probes): Graph verification, SSE
+  scoping, web-approval mirroring, telemetry/DTO, version single-source
+  CONFIRMED; config/shutdown/project-import/OpenAPI-parity PARTIALs all
+  fixed and re-tested this round (bot zero-GUID hole, stopWatcher guard,
+  crash upgrade, snapshot-merge, diag allowlist). Gates: build ✓
+  typecheck ✓ lint ✓ (145 files) vitest 296/296 ✓ coverage ✓ e2e 36/36 ✓
+  (isolated port 4188; 4178 held by the live service). Mocked/live honesty
+  preserved: e2e + unit are mocked-fixture evidence; test:live renamed in
+  docs to smoke scope with labelled opt-in token check. Mean unchanged
+  (≈8.5 adopted R48; this round closes server/security/data defects, not
+  the live-evidence frontier). Goal remains ACTIVE: ≥9.5 on every metric
+  still requires real AT walkthrough (#10/#21), live Teams host incl.
+  tab-mode (#18), real-network perf (#17), and 200%-zoom sweep (#11) —
+  none fabricable in-repo; mandate ceilings (#14/#15/#16) unchanged.
+- Round 51 (2026-12-15, deferred-item closure; numbered after the parallel
+  session's concurrent R49/R50): the four deferred in-repo items from the
+  R49 audit are now implemented. (1) Mobile navigation: ≤640px the rail
+  becomes a fixed bottom tab bar (Home/Chief/Projects/Kanban/Approvals with
+  danger badge + More→palette; remaining views one tap away in search),
+  labels forced visible (no hover tooltips on touch), safe-area padding,
+  content clears the bar, shell height 100dvh; 375px e2e updated to the
+  palette path and green. (2) Filter-tab semantics: AgentDirectory section
+  filter, Approvals risk filter, and Notifications outcome filter are now
+  pressed-button groups (aria-pressed, house pattern) instead of fake
+  tablists promising nonexistent tabpanels; Knowledge/Capabilities panes
+  (R49) remain true tabpanel tablists. (3) Kanban keyboard model: ↑/↓
+  moves between cards in a column, Ctrl/⌘+←/→ moves the task to the
+  adjacent column through the shared MOVE_ACTIONS dispatch (extracted
+  `runKanbanMoveAction` so dialog and keyboard paths cannot drift), focus
+  restored to the moved card, unavailable direct moves announced honestly;
+  e2e-proven (stateful fixture status). Palette gained PageUp/PageDown
+  (±10) alongside existing Home/End/arrows, unit-tested. (4) Programmatic
+  form labels: htmlFor/id association + required semantics on the decision
+  form (Knowledge), approval deny reason (Approvals), manual-OID/display-
+  name (Diagnostics), and 19 Kanban dialog/admin fields (board create/
+  import/rename/workdir/export, task create assign/priority/parents/
+  workspace, task edit title/body/priority/result/summary, move-to,
+  Planner plan/bucket); provider-model-select already associates via
+  aria-labelledby (verified). Plus Projects search (name/slug/description
+  filter + clear) and Knowledge decision search (title/rationale filter +
+  no-match state), and project-row selection semantics
+  aria-current→aria-pressed. DESIGN.md keyboard claim updated to the
+  shipped model. Gates: build ✓ typecheck ✓ lint ✓ (145 files) vitest
+  296/296 ✓ coverage ✓ (floors held after palette keyboard tests) e2e
+  37/37 ✓ (incl. 375px bottom-bar proof + Kanban keyboard move; isolated
+  port 4188). Mean unchanged (≈8.6 adopted header; this round closes the
+  deferred defect list, not the live-evidence frontier). Goal remains
+  ACTIVE: ≥9.5 still requires the user-only evidence (real AT walkthrough
+  #10/#21, live Teams host #18, real-network perf #17, all-view 200%-zoom
+  #11) — stated plainly, not scored away. Backend/docs/config paths
+  committed with this round; shared frontend/UI/e2e files (mobile bar,
+  filter groups, Kanban keyboard, labels) carry both sessions' hunks and
+  land with the parallel session's commit — this scorecard file likewise.

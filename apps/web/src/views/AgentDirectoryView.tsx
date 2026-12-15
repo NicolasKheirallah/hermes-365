@@ -10,8 +10,6 @@ import {
   Skeleton,
   SkeletonItem,
   Subtitle2,
-  Tab,
-  TabList,
   tokens,
 } from "@fluentui/react-components";
 import { ChatRegular, PeopleTeamRegular, SearchRegular, SettingsRegular } from "@fluentui/react-icons";
@@ -33,31 +31,41 @@ const useStyles = makeStyles({
       gap: "16px",
     },
     margin: "0 auto",
+    width: "100%",
+    boxSizing: "border-box",
   },
   tabsWrap: {
     overflowX: "auto",
     maxWidth: "100%",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
-    maskImage: "linear-gradient(to right, black calc(100% - 48px), transparent)",
-    WebkitMaskImage: "linear-gradient(to right, black calc(100% - 48px), transparent)",
-    // Narrow panes: wrap tabs to two rows instead of clipping the last tab
-    // mid-word behind a scroll fade (measured at 375px).
-    "& [role='tab']": { minHeight: "41px" },
-    "@media (max-width: 560px)": {
-      // Scrollable tabs with fade cue: full labels stay reachable without
-      // equal-flex ellipsis or orphan wraps (measured R40/R44).
-      overflowX: "auto",
-      maskImage: "linear-gradient(to right, black calc(100% - 32px), transparent)",
-      WebkitMaskImage: "linear-gradient(to right, black calc(100% - 32px), transparent)",
-      "& [role='tab']": { flex: "0 0 auto" },
-    },
+    paddingBottom: "8px",
+    // No fade mask (DESIGN.md: no decorative gradients; consistent with the
+    // Kanban scroller). Overflow is cued by the scrollbar + proximity snap;
+    // the partially visible next filter stays fully legible, never clipped
+    // mid-word behind a gradient.
+    scrollSnapType: "x proximity",
+  },
+  // Section FILTER (not tabs): pressed-button group. The grid below is one
+  // list re-filtered in place — there is no tabpanel per section, so tab
+  // semantics would promise panes that do not exist.
+  filterRow: {
+    display: "flex",
+    gap: "6px",
+    flexWrap: "nowrap",
+    width: "max-content",
+    minWidth: "100%",
+  },
+  filterBtn: {
+    minHeight: "36px",
+    flex: "0 0 auto",
+    scrollSnapAlign: "start",
   },
   search: {
     minWidth: 0,
     maxWidth: "380px",
     width: "100%",
     flex: "1 1 180px",
-    minHeight: "41px",
+    minHeight: "44px",
     "@media (max-width: 560px)": {
       flex: "1 1 100%",
       maxWidth: "none",
@@ -83,6 +91,7 @@ const useStyles = makeStyles({
     transitionProperty: "opacity",
     transitionDuration: "150ms",
     transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+    "@media (prefers-reduced-motion: reduce)": { transitionProperty: "none" },
     ":hover": {
       boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
     },
@@ -148,8 +157,8 @@ const useStyles = makeStyles({
   sortDropdown: {
     flex: "0 1 200px",
     minWidth: 0,
-    minHeight: "41px",
-    "& button": { minHeight: "41px" },
+    minHeight: "44px",
+    "& button": { minHeight: "44px" },
     "@media (max-width: 560px)": {
       flex: "1 1 100%",
       maxWidth: "none",
@@ -250,6 +259,17 @@ export function AgentDirectoryView({
                 value={query}
                 onChange={(_ev, data) => setQuery(data.value)}
               />
+              {query && (
+                <Button
+                  appearance="subtle"
+                  size="small"
+                  className={styles.actionBtn}
+                  aria-label="Clear agent search"
+                  onClick={() => setQuery("")}
+                >
+                  Clear search
+                </Button>
+              )}
             </>
           ) : undefined
         }
@@ -264,18 +284,22 @@ export function AgentDirectoryView({
       </Caption1>
 
       <div className={styles.tabsWrap}>
-        <TabList
-          size="small"
-          selectedValue={selectedSection}
-          onTabSelect={(_ev, data) => setSelectedSection(String(data.value))}
-          aria-label="Agent teams"
-        >
+        {/* biome-ignore lint/a11y/useSemanticElements: filter button group — fieldset would imply form semantics these toggles don't carry */}
+        <div role="group" aria-label="Agent teams" className={styles.filterRow}>
           {sections.map((sec) => (
-            <Tab key={sec} value={sec} title={sec}>
+            <Button
+              key={sec}
+              size="small"
+              appearance={sec === selectedSection ? "primary" : "outline"}
+              aria-pressed={sec === selectedSection}
+              className={styles.filterBtn}
+              title={sec}
+              onClick={() => setSelectedSection(sec)}
+            >
               {sec}
-            </Tab>
+            </Button>
           ))}
-        </TabList>
+        </div>
       </div>
 
       {loading && agents.length === 0 ? (
@@ -352,7 +376,13 @@ export function AgentDirectoryView({
                           </Badge>
                         ))}
                         {agent.skills.length > 3 && (
-                          <Caption1 className={`${styles.subtle} ${styles.nums}`}>+{agent.skills.length - 3}</Caption1>
+                          <Caption1
+                            className={`${styles.subtle} ${styles.nums}`}
+                            aria-label={`${agent.skills.length - 3} more skills`}
+                            title={`${agent.skills.length - 3} more skills`}
+                          >
+                            +{agent.skills.length - 3}
+                          </Caption1>
                         )}
                       </div>
                     )}

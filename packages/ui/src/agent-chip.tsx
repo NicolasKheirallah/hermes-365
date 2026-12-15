@@ -24,9 +24,17 @@ const useStyles = makeStyles({
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
+    // As a flex child of nameRow/secondaryRow, the text must be allowed
+    // to shrink below its content size or ellipsis never engages and the
+    // chip overflows narrow rails/panels instead of truncating.
+    minWidth: 0,
+  },
+  chiefBadge: {
+    whiteSpace: "nowrap",
+    flexShrink: 0,
   },
   subText: {
-    color: tokens.colorNeutralForeground3,
+    color: tokens.colorNeutralForeground2,
     fontVariantNumeric: "tabular-nums",
   },
   secondaryRow: {
@@ -108,7 +116,7 @@ export function AgentIdentityChip({ agent, activeRunCount, compact = false, clas
           </Text>
           <span className={styles.srOnly}>{statusText}</span>
           {agent.isChiefOfStaff && (
-            <Badge appearance="tint" color="brand" size="small" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
+            <Badge appearance="tint" color="brand" size="small" className={styles.chiefBadge}>
               Chief of Staff
             </Badge>
           )}

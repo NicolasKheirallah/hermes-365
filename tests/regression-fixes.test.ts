@@ -45,6 +45,7 @@ async function buildHarness(
     failApprovalForward?: boolean;
     kanbanWatcherState?: () => { aliveWatches: number; failingBoards: string[]; watchCappedBoards: string[] } | null;
     cliBridge?: HermesCliBridge;
+    graphTokenVerifier?: (token: string) => Promise<Record<string, unknown>>;
   } = {},
 ) {
   const mockHermes = http.createServer((req, res) => {
@@ -157,6 +158,12 @@ async function buildHarness(
     cliBridge: opts.cliBridge,
     localDiagToken: opts.localDiagToken,
     verifyBotRequest: opts.verifyBot ? async () => undefined : undefined,
+    // Test-only: fake Graph tokens are unsigned; production verifies RS256
+    // signature + tenant issuer via the Entra JWKS (context.ts default).
+    verifyGraphToken:
+      opts.graphTokenVerifier ??
+      (async (token) =>
+        JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as Record<string, unknown>),
     getKanbanWatcherState: opts.kanbanWatcherState,
   });
 
@@ -364,7 +371,7 @@ describe("Regression fixes (audit SEC/BE/OPS batches)", () => {
 });
 
 describe("OpenAPI parity (DOC-3)", () => {
-  it("documents every registered integration route", async () => {
+  it("documents every registered integration route (method + path, bidirectional)", async () => {
     const { readFileSync } = await import("node:fs");
     const { buildOpenApiDocument } = await import("@hermes365/contracts");
     const { readdirSync } = await import("node:fs");
@@ -372,30 +379,52 @@ describe("OpenAPI parity (DOC-3)", () => {
     for (const f of readdirSync("services/integration/src/routes")) {
       if (f.endsWith(".ts") && f !== "context.ts") sources.push(`services/integration/src/routes/${f}`);
     }
+    const normalize = (p: string) => p.replace(/\{\*([a-zA-Z]+)\}/g, "{$1}").replace(/:([a-zA-Z]+)/g, "{$1}");
+    // Method-aware: "get /api/v1/health" style keys. Path-only parity would
+    // let a GET<->POST drift on an existing path pass CI undetected.
     const found = new Set<string>();
     for (const file of sources) {
       const source = readFileSync(file, "utf8");
-      for (const m of source.matchAll(/app\.(?:get|post|patch|put|delete)\(\s*["']([^"']+)["']/g)) {
-        const routePath = m[1];
-        if (routePath) found.add(routePath);
+      for (const m of source.matchAll(/app\.(get|post|patch|put|delete)\(\s*["']([^"']+)["']/g)) {
+        const [, method, routePath] = m;
+        if (method && routePath) found.add(`${method} ${normalize(routePath)}`);
       }
     }
     // Routes registered via the kanbanAction() helper use a template suffix;
-    // derive them from the kanban.ts registrations instead of hardcoding.
+    // the helper registers POST (see kanban.ts). Derive from registrations.
     const kanbanSource = readFileSync("services/integration/src/routes/kanban.ts", "utf8");
     for (const m of kanbanSource.matchAll(/kanbanAction\(\s*["']([^"']+)["']/g)) {
       const suffix = m[1];
-      if (suffix) found.add(`/api/v1/projects/:id/kanban/tasks/:taskId/${suffix}`);
+      if (suffix) found.add(`post ${normalize(`/api/v1/projects/:id/kanban/tasks/:taskId/${suffix}`)}`);
     }
-    const normalize = (p: string) => p.replace(/\{\*([a-zA-Z]+)\}/g, "{$1}").replace(/:([a-zA-Z]+)/g, "{$1}");
-    const doc = buildOpenApiDocument("http://127.0.0.1:3978") as { paths: Record<string, unknown> };
-    const documented = new Set(Object.keys(doc.paths));
-    const missing = [...found].map(normalize).filter((p) => !documented.has(p));
+    const doc = buildOpenApiDocument("http://127.0.0.1:3978") as {
+      paths: Record<string, Record<string, unknown>>;
+    };
+    const documented = new Set<string>();
+    for (const [path, ops] of Object.entries(doc.paths)) {
+      for (const method of Object.keys(ops)) {
+        if (["get", "post", "patch", "put", "delete"].includes(method)) documented.add(`${method} ${path}`);
+      }
+    }
+    const missing = [...found].filter((op) => !documented.has(op));
     expect(missing).toEqual([]);
-    // Bidirectional: every documented path must correspond to a real route.
-    const documentedPaths = [...documented].map((p) => (p === "/app/{splat}" ? "/app/{splat}" : p));
-    const stale = documentedPaths.filter((p) => ![...found].map(normalize).includes(p));
+    // Bidirectional: every documented operation must correspond to a real route.
+    const stale = [...documented].filter((op) => !found.has(op));
     expect(stale).toEqual([]);
+    // The loopback diag surface (diagApp) is deliberately NOT part of the
+    // /api/v1 OpenAPI contract (separate token, never internet-routed), but
+    // it must not grow routes invisibly: pin its exact registration set.
+    const diagSource = readFileSync("services/integration/src/routes/diag.ts", "utf8");
+    const diagFound = new Set<string>();
+    for (const m of diagSource.matchAll(/diagApp\.(get|post|patch|put|delete)\(\s*["']([^"']+)["']/g)) {
+      const [, method, routePath] = m;
+      if (method && routePath) diagFound.add(`${method} ${normalize(routePath)}`);
+    }
+    expect([...diagFound].sort()).toEqual([
+      "get /local/approvals",
+      "get /local/diagnostics",
+      "post /local/approvals/{id}/decision",
+    ]);
   });
 });
 
@@ -513,6 +542,27 @@ describe("RBAC matrix + confirmation gates (Round 2)", () => {
       body: JSON.stringify({ path: "brief.md", content: "# hi", confirmed: false }),
     });
     expect(res.status).toBe(428);
+  });
+
+  it("rejects a Graph token whose signature/issuer verification fails (403, fail-closed)", async () => {
+    const h = await buildHarness({
+      verifyBot: true,
+      graphTokenVerifier: async () => {
+        throw new Error("signature verification failed");
+      },
+    });
+    const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    // Perfect claims, forged signature: claim binding alone must not pass.
+    const forged = `${b64({ alg: "RS256", kid: "x" })}.${b64({
+      oid: ownerOid,
+      aud: "https://graph.microsoft.com",
+      scp: "Sites.Selected",
+      exp: Math.floor(Date.now() / 1000) + 600,
+    })}.forged`;
+    const res = await fetch(`${h.base}/api/v1/m365/sharepoint/sites`, {
+      headers: { Authorization: `Bearer ${h.ownerToken}`, "X-Graph-Access-Token": forged },
+    });
+    expect(res.status).toBe(403);
   });
 
   it("accepts the Graph GUID audience form in token binding (live Entra variant)", async () => {
@@ -1676,6 +1726,79 @@ describe("createShutdownHandler (graceful drain)", () => {
     // Second signal is a no-op (idempotent).
     await shutdown("SIGINT");
     expect(order).toHaveLength(6);
+  });
+
+  it("drains a hanging SSE server via closeAllConnections after the grace window (exit 0)", async () => {
+    vi.useFakeTimers();
+    const exits: number[] = [];
+    let closeCb: ((err?: Error) => void) | undefined;
+    const hangingServer = {
+      close(cb?: (error?: Error) => void) {
+        closeCb = cb;
+      },
+      closeIdleConnections: () => undefined,
+      closeAllConnections: () => {
+        // Force-close unblocks server.close()'s callback (SSE ended).
+        closeCb?.();
+      },
+    };
+    const shutdown = createShutdownHandler({
+      servers: [hangingServer],
+      stopWatcher: () => undefined,
+      closeStore: () => undefined,
+      exit: (code) => exits.push(code),
+      log: () => undefined,
+      forceExitMs: 5_000,
+      drainGraceMs: 2_000,
+    });
+    const draining = shutdown("SIGTERM");
+    await vi.advanceTimersByTimeAsync(2_000);
+    await draining;
+    expect(exits).toEqual([0]);
+  });
+
+  it("still drains and exits 0 when stopWatcher throws", async () => {
+    const order: string[] = [];
+    const shutdown = createShutdownHandler({
+      servers: [fakeServer("api", order)],
+      stopWatcher: () => {
+        throw new Error("watcher wedged");
+      },
+      closeStore: () => order.push("store.close"),
+      exit: (code) => order.push(`exit:${code}`),
+      log: (level, event) => order.push(`log:${level}:${event}`),
+    });
+    await shutdown("SIGTERM");
+    expect(order).toContain("log:error:server.stop_watcher_failed");
+    expect(order).toContain("api.close");
+    expect(order).toContain("store.close");
+    expect(order).toContain("exit:0");
+  });
+
+  it("upgrades the pending exit code when a crash arrives mid-drain", async () => {
+    vi.useFakeTimers();
+    const exits: number[] = [];
+    let closeCb: ((err?: Error) => void) | undefined;
+    const hangingServer = {
+      close(cb?: (error?: Error) => void) {
+        closeCb = cb;
+      },
+      closeAllConnections: () => closeCb?.(),
+    };
+    const shutdown = createShutdownHandler({
+      servers: [hangingServer],
+      stopWatcher: () => undefined,
+      closeStore: () => undefined,
+      exit: (code) => exits.push(code),
+      log: () => undefined,
+      forceExitMs: 5_000,
+      drainGraceMs: 2_000,
+    });
+    const draining = shutdown("SIGTERM");
+    await shutdown("uncaughtException", 1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await draining;
+    expect(exits).toEqual([1]);
   });
 
   it("force-exits 1 when a server close hangs past the backstop", async () => {

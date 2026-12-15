@@ -111,14 +111,6 @@ export function IconX(props: IconProps) {
   );
 }
 
-export function IconSpark(props: IconProps) {
-  return (
-    <svg {...base(props)} fill="currentColor" stroke="none">
-      <path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4Z" />
-    </svg>
-  );
-}
-
 export function IconPlay(props: IconProps) {
   return (
     <svg {...base(props)} fill="currentColor" stroke="none">
@@ -140,15 +132,6 @@ export function IconShield(props: IconProps) {
     <svg {...base(props)}>
       <path d="M20 13c0 5-3.5 7.5-7.7 9a.6.6 0 0 1-.6 0C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.2-2.7a1.2 1.2 0 0 1 1.6 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1Z" />
       <path d="m9 12 2 2 4-4" />
-    </svg>
-  );
-}
-
-export function IconArrowUpRight(props: IconProps) {
-  return (
-    <svg {...base(props)}>
-      <path d="M7 7h10v10" />
-      <path d="M7 17 17 7" />
     </svg>
   );
 }

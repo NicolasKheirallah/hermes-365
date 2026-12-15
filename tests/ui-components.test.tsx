@@ -9,6 +9,7 @@ import {
   ErrorBoundary,
   MarkdownContent,
   PageHeader,
+  SERIF_ACCENT_FONT,
   StatusPill,
 } from "@hermes365/ui";
 import type { AgentProfile } from "@hermes365/contracts";
@@ -35,6 +36,13 @@ const agent: AgentProfile = {
 };
 
 describe("@hermes365/ui components (E2E-adjacent DOM tests)", () => {
+  it("resolves the italic-accent font via Fluent CSS vars, never the literal token name", () => {
+    // Regression (Round 48): SERIF_ACCENT_FONT was the literal string
+    // "tokens.fontFamilyBase", so the accent inherited its font by accident.
+    // jsdom cannot resolve var() in computed style; assert the exported value.
+    expect(SERIF_ACCENT_FONT.startsWith("var(--")).toBe(true);
+    expect(SERIF_ACCENT_FONT).not.toBe("tokens.fontFamilyBase");
+  });
   it("renders Markdown tables with scoped headers and safe links", () => {
     const md = [
       "# Title",
@@ -74,6 +82,27 @@ describe("@hermes365/ui components (E2E-adjacent DOM tests)", () => {
     expect(screen.getByText(/Status: awaiting approval/)).toBeTruthy();
   });
 
+  it("maps every presence status without crashing (idle/running/offline/unknown)", () => {
+    const statuses = ["idle", "running", "offline"] as const;
+    for (const status of statuses) {
+      const { unmount } = render(
+        <HermesThemeProvider themeMode="default">
+          <AgentIdentityChip agent={{ ...agent, status }} />
+        </HermesThemeProvider>,
+      );
+      expect(screen.getByText(new RegExp(`Status: ${status}`))).toBeTruthy();
+      unmount();
+    }
+    // Unknown status string (forward-compat) hits the default branch.
+    const odd = { ...agent, status: "paused" as AgentProfile["status"] };
+    render(
+      <HermesThemeProvider themeMode="default">
+        <AgentIdentityChip agent={odd} />
+      </HermesThemeProvider>,
+    );
+    expect(screen.getByText(/Status: paused/)).toBeTruthy();
+  });
+
   it("palette exposes combobox + options and fuzzy-filters", () => {
     const onSelect = () => undefined;
     render(
@@ -92,6 +121,37 @@ describe("@hermes365/ui components (E2E-adjacent DOM tests)", () => {
     expect(input.getAttribute("aria-expanded")).toBe("true");
     fireEvent.change(input, { target: { value: "cos" } });
     expect(screen.getByRole("option", { name: /Chief of Staff/ })).toBeTruthy();
+  });
+
+  it("palette keyboard: Home/End/PageDown/PageUp move the active option", () => {
+    const onSelect = () => undefined;
+    const items = Array.from({ length: 15 }, (_, i) => ({
+      id: `item-${i}`,
+      label: `Entry ${i}`,
+      group: "Views",
+      onSelect,
+    }));
+    render(
+      <HermesThemeProvider themeMode="default">
+        <CommandPalette open onOpenChange={() => undefined} items={items} />
+      </HermesThemeProvider>,
+    );
+    const input = screen.getByRole("combobox", { name: /Command palette search/i });
+    const selectedLabel = () =>
+      screen
+        .getAllByRole("option")
+        .find((el) => el.getAttribute("aria-selected") === "true")
+        ?.textContent ?? "";
+    fireEvent.keyDown(input, { key: "End" });
+    expect(selectedLabel()).toContain("Entry 14");
+    fireEvent.keyDown(input, { key: "Home" });
+    expect(selectedLabel()).toContain("Entry 0");
+    fireEvent.keyDown(input, { key: "PageDown" });
+    expect(selectedLabel()).toContain("Entry 10");
+    fireEvent.keyDown(input, { key: "PageUp" });
+    expect(selectedLabel()).toContain("Entry 0");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(selectedLabel()).toContain("Entry 1");
   });
 
   it("has no serious/critical axe violations (markdown + chip)", async () => {
@@ -201,6 +261,20 @@ describe("web API client runtime parsing (safeParse + raw fallback)", () => {
     expect(screen.getByRole("button", { name: "Act" })).toBeTruthy();
   });
 
+  it("fails loudly (throws in test/dev) when titleAccent is not a substring of title", () => {
+    // Round 49: a mismatched accent used to be dropped silently. React logs
+    // the render throw to console.error; silence it for the assertion.
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(() =>
+      render(
+        <HermesThemeProvider themeMode="default">
+          <PageHeader title="Knowledge & Decisions" titleAccent="Nope" />
+        </HermesThemeProvider>,
+      ),
+    ).toThrow(/titleAccent "Nope" is not a substring of title "Knowledge & Decisions"/);
+    err.mockRestore();
+  });
+
   it("renders StatusPill labels for every state", () => {
     for (const [state, label] of [
       ["healthy", "Gateway Online"],
@@ -232,6 +306,18 @@ describe("web API client runtime parsing (safeParse + raw fallback)", () => {
     expect(screen.getByText("No files listed")).toBeTruthy();
     expect(screen.getByText("Bind a site to browse.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Browse" })).toBeTruthy();
+    // Title is a real heading (heading navigation lands on empty states).
+    expect(screen.getByRole("heading", { level: 2, name: "No files listed" })).toBeTruthy();
+  });
+
+  it("renders EmptyState error variant without icon or eyebrow", () => {
+    render(
+      <HermesThemeProvider themeMode="default">
+        <EmptyState variant="error" title="Could not load" description="Retry from Diagnostics." />
+      </HermesThemeProvider>,
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "Could not load" })).toBeTruthy();
+    expect(screen.getByText("Retry from Diagnostics.")).toBeTruthy();
   });
 
   it("ErrorBoundary shows a recoverable panel for a throwing child", () => {

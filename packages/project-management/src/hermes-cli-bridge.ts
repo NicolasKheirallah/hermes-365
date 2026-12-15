@@ -6,6 +6,17 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * Node >= 20 refuses to spawn .bat/.cmd shims without a shell (CVE-2024-27980
+ * hardening). Hermes installed via a shim (e.g. npm-style wrappers) on Windows
+ * needs `shell: true`; a real .exe spawns directly either way, so only shim
+ * paths pay the shell. Args reaching spawn here are internal literals plus
+ * slug/id values validated upstream (assertSafeSlug and friends).
+ */
+function needsWindowsShell(bin: string): boolean {
+  return process.platform === "win32" && /\.(bat|cmd)$/i.test(bin);
+}
+
 export type CommandRunner = (
   bin: string,
   args: string[],
@@ -82,6 +93,7 @@ export class HermesCliBridge {
         const { stdout, stderr } = await execFileAsync(bin, args, {
           timeout: opts?.timeoutMs ?? 15_000,
           maxBuffer: 2 * 1024 * 1024,
+          shell: needsWindowsShell(bin),
         });
         return { stdout, stderr };
       });
@@ -453,6 +465,7 @@ export class HermesCliBridge {
     assertSafeSlug(boardSlug);
     const child = spawn(this.binPath, ["kanban", "--board", boardSlug, "watch", "--interval", "1"], {
       stdio: ["ignore", "pipe", "pipe"],
+      shell: needsWindowsShell(this.binPath),
     });
     let buffer = "";
     let sawBanner = false;

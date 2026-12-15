@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Hermes365Store } from "@hermes365/persistence";
 import {
@@ -55,7 +55,7 @@ describe("@hermes365/project-management", () => {
 
   it("enforces path traversal boundaries and plans isolated Git worktrees", () => {
     const safe = assertPathWithinRoot("/tmp/hermes365-worktrees", "hanterill/task-42");
-    expect(safe).toContain("hanterill/task-42");
+    expect(safe).toContain(`hanterill${sep}task-42`);
 
     expect(() => assertPathWithinRoot("/tmp/hermes365-worktrees", "../../etc/passwd")).toThrow(PathBoundaryError);
 
@@ -160,7 +160,14 @@ describe("@hermes365/project-management", () => {
         ].join("\n"),
         { mode: 0o755 },
       );
-      const bridge = new HermesCliBridge({ binPath: script });
+      // Windows cannot spawn a shebang script (EFTYPE); wrap it in a .bat shim
+      // (the bridge spawns .bat/.cmd via a shell on win32).
+      let binPath = script;
+      if (process.platform === "win32") {
+        binPath = join(dir, "fake-hermes.bat");
+        writeFileSync(binPath, `@echo off\r\nnode "%~dp0fake-hermes.mjs" %*\r\n`);
+      }
+      const bridge = new HermesCliBridge({ binPath });
       let activities = 0;
       const exits: Array<Error | undefined> = [];
       const stop = bridge.watchKanbanBoard("default", {
@@ -184,7 +191,7 @@ describe("@hermes365/project-management", () => {
         bridge.watchKanbanBoard("../escape", { onActivity: () => undefined, onExit: () => undefined }),
       ).toThrow(/Unsafe/);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 

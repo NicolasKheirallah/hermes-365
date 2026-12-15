@@ -112,13 +112,16 @@ jobs:
             -e BOT_TENANT_ID=11111111-1111-1111-1111-111111111111 \
             -e TUNNEL_PROVIDER=none \
             hermes365:ci
-          for i in $(seq 1 30); do
+          for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:3978/healthz >/dev/null 2>&1; then break; fi
             sleep 2
           done
+          echo "--- container logs ---"
+          docker logs hermes365-ci || true
+          echo "--- container state ---"
+          docker inspect hermes365-ci --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' || true
           curl -fsS http://127.0.0.1:3978/healthz
           curl -fsS http://127.0.0.1:3978/app/ | grep -q 'id="root"'
-          docker logs hermes365-ci
           docker rm -f hermes365-ci
       - name: Save image for attestation
         run: docker save hermes365:ci -o hermes365-image.tar

@@ -315,7 +315,8 @@ describe("suspended-stream delivery intent", () => {
       expect(bot.sent.length).toBe(0);
       expect(store.listSuspendedDeliveryIntents()).toEqual([]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      store.close(); // Windows cannot unlink an open DB file (EBUSY)
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 

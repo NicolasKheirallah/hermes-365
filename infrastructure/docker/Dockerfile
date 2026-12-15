@@ -12,6 +12,11 @@ RUN pnpm install --frozen-lockfile && pnpm build
 FROM node:22.23.2-slim@sha256:48e4b67d85f87bd551df43704e24d252f56cc5f8e9718841aace50f19948f0f9 AS runner
 WORKDIR /app
 ENV NODE_ENV=production
+# Inside the container the network namespace is the isolation boundary; bind all
+# interfaces so Docker's published-port forwarding (which targets the container
+# IP) can reach the app. Publish as 127.0.0.1:<port>:3978 on the host to keep
+# host-side exposure loopback-only.
+ENV HERMES365_HOST=0.0.0.0
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
 RUN corepack enable
 COPY packages ./packages

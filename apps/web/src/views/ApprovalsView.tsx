@@ -542,6 +542,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false }: Ap
                               appearance="primary"
                               className={styles.actionBtn}
                               icon={<CheckmarkRegular />}
+                              autoFocus
                               disabled={busyId === item.id}
                               onClick={() => confirmPending(item)}
                             >

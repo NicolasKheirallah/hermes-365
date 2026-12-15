@@ -171,3 +171,53 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   search/shortcuts buttons minWidth 36px. Accepted residues: Agents meta
   ellipsis band 821-1100px, sort/filter zigzag ≤900 cosmetic, Kanban 640
   peek fade nit. Mean ≈8.8 (R24 reviewer 8.82 exact convergence).
+- Round 26 (2026-12-15): board-admin forms verified (axe 0, no overflow,
+  44px targets at 375/1280 incl. unbound import branch via override);
+  polish fixes applied — visible labels for Export/Import inputs, admin
+  inputs fill wrappers (were 178px fixed), import slug placeholder
+  shortened, taskActionButton disabled legibility; Agents identity track
+  shrinks <1100px (meta wrap band). Committed and pushed with R24/R25
+  fixes (tree clean, origin in sync). Mean ≈8.8 (R24 reviewer 8.82).
+  Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
+  perf + Segoe/comfortable mandates unchanged frontier.
+- Round 27 (2026-12-15): High-Contrast sweep (theme + forced-colors).
+  Found: Fluent HC hover token (colorNeutralBackground1Hover = #1aebff cyan)
+  pairs with white foreground at ~1.4:1 — any hovered row failed axe
+  contrast in HC (Agents row measured serious x4). No foreground token pairs
+  with that fill across all three themes (verified from theme values), so
+  all 11 hover-fill sites + 2 skillOptionActive fills now use an inset
+  brand-accent bar instead of a fill (zero Background1Hover remain;
+  screenshot + axe-clean recheck). Forced-colors mode passes (Fluent
+  primary opt-out noted, legible). Mean ≈8.8 (R24 reviewer 8.82).
+  Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
+  perf + Segoe/comfortable mandates unchanged frontier.
+- Round 28 (2026-12-15): fresh re-score 8.83 (exact convergence; Segoe-era
+  cover-the-logo passes as system). Palette dialog gained accessible name
+  (axe aria-dialog-name serious, found by hover probe). Light/dark hover
+  accent bars verified (no layout shift beyond intended -1px lift, axe
+  clean while hovered). Knowledge Save-button disabled legibility via
+  actionBtn :disabled foreground. Home 375 section header: wrap threshold
+  narrowed to ≤340px so titles wrap balanced with action on same row
+  (screenshot-verified). Accepted residues: Agents-2560 row void (inherent
+  full-width row), Chief mid-void (anchored strip tradeoff), Kanban Running
+  peek fade (intentional scroll cue). Mean ≈8.8. Goal remains ACTIVE:
+  AT walkthrough, live Teams host, real-network perf frontier unchanged.
+- Round 29 (2026-12-15): README asset screenshots regenerated from current
+  build (47/47, Segoe era: single-column Home, Kanban tools disclosure,
+  collapsible cards, legible disabled states) and committed/pushed.
+  No code changes this round. Mean ≈8.8 (R28 reviewer 8.83). Goal remains
+  ACTIVE: AT walkthrough, live Teams host, real-network perf frontier.
+- Round 30 (2026-12-15): milestone re-score 8.80 (six-reviewer band
+  8.74-8.86, no metric disputed ≥0.5). Keyboard-only journey verified
+  (palette -> Approvals -> Approve at Tab stop 18 -> decision announced ->
+  H1 focus; 375 rail labels + Esc restore) with one defect fixed:
+  approve-confirm lost focus to BODY on transition (now autoFocus, mirroring
+  deny branch). Disabled-label legibility unified (Conversation Send via
+  target44 :disabled, Home Brief/Skills inline foreground, starters
+  opacity 0.8 — screenshot-verified readable). Agents ultrawide rows:
+  description track capped 480px ≥1600 with actions margin-left auto
+  (adjacent-packed, screenshot-verified). Committed and pushed.
+  Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
+  perf + Segoe/comfortable mandates unchanged frontier. After 30 rounds
+  the measurable in-repo defect set is exhausted at polish level;
+  remaining gap is evidence/mandate, honestly recorded.

@@ -10,6 +10,13 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 3
+    ignore:
+      # Node major bumps are a deliberate maintenance decision (pinned LTS per
+      # .nvmrc; node:sqlite isolation rationale in SECURITY.md §5), not a
+      # routine dependabot merge. Patch/minor bumps of the current LTS still
+      # flow. When moving to the next LTS on purpose, remove this rule.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

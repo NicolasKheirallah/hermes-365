@@ -82,7 +82,15 @@ const useStyles = makeStyles({
     transitionDuration: "150ms",
     transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
     ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
+    },
+    // Pane widths 821-1100px: let the identity track shrink below its
+    // 220px floor instead of squeezing the meta column into ellipsis.
+    "@media (max-width: 1100px)": {
+      gridTemplateColumns: "minmax(0, 1.2fr) minmax(0, 1.5fr) auto",
+    },
+    "@media (min-width: 1600px)": {
+      gridTemplateColumns: "minmax(220px, 320px) minmax(0, 480px) auto",
     },
     "@media (max-width: 820px)": {
       gridTemplateColumns: "1fr",
@@ -114,6 +122,7 @@ const useStyles = makeStyles({
     alignItems: "center",
     justifyContent: "flex-end",
     flexWrap: "wrap",
+    "@media (min-width: 1600px)": { marginLeft: "auto" },
     "@media (max-width: 820px)": {
       justifyContent: "flex-start",
     },

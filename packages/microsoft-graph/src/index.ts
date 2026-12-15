@@ -323,9 +323,7 @@ export class MicrosoftGraphClient {
     };
   }
 
-  async listUpcomingCalendarEvents(
-    top = 10,
-  ): Promise<{ items: CalendarEventSummary[]; truncated: boolean }> {
+  async listUpcomingCalendarEvents(top = 10): Promise<{ items: CalendarEventSummary[]; truncated: boolean }> {
     const safeTop = Math.max(1, Math.min(top, 25));
     // calendarView (not /me/events): /me/events has no time window and
     // returned long-past events live, which the UI labeled "upcoming".

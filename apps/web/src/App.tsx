@@ -461,7 +461,7 @@ const useStyles = makeStyles({
     transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
     "@media (prefers-reduced-motion: reduce)": { transitionDuration: "0ms" },
     ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
       ...shorthands.borderColor(tokens.colorNeutralStroke1Hover),
       color: tokens.colorNeutralForeground2,
     },
@@ -1279,7 +1279,7 @@ function WorkspaceShell() {
                   size="small"
                   icon={systemPaused ? <PlayRegular /> : <PauseRegular />}
                   aria-label={isVeryNarrow ? (systemPaused ? "Resume all agents" : "Pause all agents") : undefined}
-                  style={{ minHeight: "36px" }}
+                  style={{ minHeight: "36px", minWidth: isVeryNarrow ? "36px" : undefined }}
                   onClick={() => void togglePause()}
                 >
                   {!isVeryNarrow && (systemPaused ? "Resume" : "Pause")}

@@ -156,7 +156,7 @@ const useStyles = makeStyles({
     },
   },
   skillOptionActive: {
-    backgroundColor: tokens.colorNeutralBackground1Hover,
+    boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
   },
   quickBlock: {
     display: "flex",
@@ -201,7 +201,7 @@ const useStyles = makeStyles({
       },
     },
     ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
       color: tokens.colorNeutralForeground1,
       ...shorthands.borderColor(tokens.colorNeutralStroke1Hover),
       transform: "translateY(-1px)",
@@ -213,7 +213,7 @@ const useStyles = makeStyles({
       outlineOffset: "2px",
     },
     ":disabled": {
-      opacity: 0.55,
+      opacity: 0.8,
       cursor: "not-allowed",
       transform: "none",
     },
@@ -292,7 +292,7 @@ const useStyles = makeStyles({
     justifyContent: "space-between",
     gap: "8px",
     "& button": { whiteSpace: "nowrap", flexShrink: 0 },
-    "@media (max-width: 560px)": { flexWrap: "wrap" },
+    "@media (max-width: 340px)": { flexWrap: "wrap" },
   },
   sectionTitle: {
     fontFamily: tokens.fontFamilyBase,
@@ -345,7 +345,7 @@ const useStyles = makeStyles({
       ":hover": { transform: "none" },
     },
     ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
       transform: "translateY(-1px)",
     },
     ":focus-visible": {
@@ -380,7 +380,7 @@ const useStyles = makeStyles({
       },
     },
     ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
+      boxShadow: `inset 2px 0 0 0 ${tokens.colorBrandStroke1}`,
       transform: "translateY(-1px)",
     },
     ":focus-visible": {
@@ -663,7 +663,10 @@ export function HomeView({
                 icon={<AppsRegular />}
                 disabled={noAgentsDiscovered}
                 aria-describedby={noAgentsDiscovered ? "home-no-agents-hint" : undefined}
-                style={{ minHeight: "40px" }}
+                style={{
+                  minHeight: "40px",
+                  color: noAgentsDiscovered ? tokens.colorNeutralForeground3 : undefined,
+                }}
                 onClick={() => {
                   setDirective((prev) => (prev.endsWith("/") ? prev : `${prev ? `${prev} ` : ""}/`));
                   setSkillMenuDismissed(false);
@@ -686,7 +689,10 @@ export function HomeView({
                 icon={<SendRegular />}
                 disabled={noAgentsDiscovered}
                 aria-describedby={noAgentsDiscovered ? "home-no-agents-hint" : undefined}
-                style={{ minHeight: "40px" }}
+                style={{
+                  minHeight: "40px",
+                  color: noAgentsDiscovered ? tokens.colorNeutralForeground3 : undefined,
+                }}
                 onClick={submitDirective}
               >
                 Brief

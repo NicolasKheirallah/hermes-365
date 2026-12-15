@@ -45,8 +45,9 @@ const useStyles = makeStyles({
     // Narrow panes: wrap tabs instead of clipping the last tab mid-word.
     "@media (max-width: 560px)": {
       overflowX: "visible",
-      "& [role='tablist']": { flexWrap: "wrap", gap: "4px" },
-      "& [role='tab']": { flex: "0 0 auto", fontSize: "12px", padding: "0 6px" },
+      "& [role='tablist']": { flexWrap: "wrap", gap: "2px" },
+      "& [role='tab']": { flex: "0 0 auto", minWidth: 0, fontSize: "11px", padding: "0 4px" },
+      "& [role='tab'] svg": { display: "none" },
     },
   },
   list: {

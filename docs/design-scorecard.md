@@ -245,3 +245,9 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   mid-void (anchored-strip tradeoff), Kanban Running peek fade (scroll cue).
   Committed and pushed. Goal remains ACTIVE: AT walkthrough, live Teams
   host, real-network perf + Segoe/comfortable mandates unchanged frontier.
+- Round 33 (2026-12-15): Knowledge tabs ≤560px icon-hide applied (text-only
+  tabs); 1-per-row stack persists because Fluent Tab internal min-width/
+  padding overrides descendant compaction (measured) — accepted documented
+  residue (functional, 36px+ targets, labeled). Committed and pushed.
+  Mean ≈8.8 (R32 reviewer 8.80). Goal remains ACTIVE: AT walkthrough,
+  live Teams host, real-network perf frontier unchanged.

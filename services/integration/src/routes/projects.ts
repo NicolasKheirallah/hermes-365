@@ -363,7 +363,13 @@ export function registerProjectsRoutes(app: Express, ctx: ApiContext): void {
         res.status(400).json({ error: "Invalid verdict payload", details: parsed.error.flatten() });
         return;
       }
-      const mapping = deps.store.listLatestConversationMapping();
+      // Prefer this project's bound channel; fall back to the latest global
+      // conversation (single-workspace deployments bind one channel anyway).
+      const projectMapping = deps.store.getConversationMappingByProject(project.id);
+      const latestMapping = deps.store.listLatestConversationMapping();
+      const mapping = projectMapping
+        ? { conversationId: projectMapping.conversationId, serviceUrl: projectMapping.serviceUrl }
+        : latestMapping;
       if (!mapping) {
         res.status(409).json({
           error: "No Teams conversation is bound yet. Message the bot in Teams first, then post the verdict.",

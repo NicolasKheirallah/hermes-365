@@ -578,7 +578,7 @@ export function HomeView({
               </Caption1>
             ) : (
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <Spinner size="tiny" />
+                <Spinner size="tiny" label="Connecting to Hermes" />
                 <Caption1 className={styles.subtle}>Connecting to Hermes… one moment.</Caption1>
               </div>
             )}

@@ -886,7 +886,7 @@ export function ProjectsView({
                   disabled={discussing || selectedAgents.length < 2 || !topic.trim()}
                   onClick={() => void handleRunDiscussion()}
                 >
-                  {discussing ? <Spinner size="tiny" /> : "Run Discussion"}
+                  {discussing ? <Spinner size="tiny" label="Running discussion" /> : "Run Discussion"}
                 </Button>
                 {discussing && (
                   <Button

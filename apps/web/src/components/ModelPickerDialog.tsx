@@ -129,7 +129,7 @@ export function ModelPickerDialog({ agent, api, onClose, onSaved }: ModelPickerD
 
             {loading ? (
               <div role="status" style={{ display: "flex", alignItems: "center", gap: "8px", padding: "16px 0" }}>
-                <Spinner size="tiny" />
+                <Spinner size="tiny" label="Loading registered providers and models" />
                 <Caption1>Loading registered providers &amp; models...</Caption1>
               </div>
             ) : providers.length === 0 ? (

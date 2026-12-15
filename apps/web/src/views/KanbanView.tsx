@@ -144,6 +144,9 @@ const useStyles = makeStyles({
   },
   target44: {
     minHeight: "44px",
+    // Disabled primaries keep a legible label (Fluent disabled foreground
+    // token renders near-invisible pale on light surfaces).
+    ":disabled": { color: tokens.colorNeutralForeground3 },
   },
   taskActionButton: {
     minHeight: "44px",
@@ -1069,9 +1072,10 @@ export function KanbanView({
             </div>
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
               <Button
-                appearance="subtle"
+                appearance="outline"
                 size="small"
                 className={styles.target44}
+                icon={boardToolsOpen ? <ChevronDownRegular /> : <ChevronRightRegular />}
                 aria-expanded={boardToolsOpen}
                 onClick={() => setBoardToolsOpen((v) => !v)}
               >
@@ -1424,6 +1428,15 @@ export function KanbanView({
               >
                 {createDetailsOpen ? "Hide details" : "Add details"}
               </Button>
+              <Button
+                appearance="outline"
+                size="small"
+                className={styles.target44}
+                aria-expanded={swarmOpen}
+                onClick={() => setSwarmOpen((v) => !v)}
+              >
+                {swarmOpen ? "Hide swarm options" : "Launch swarm"}
+              </Button>
             </div>
             {createDetailsOpen && (
               <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
@@ -1569,17 +1582,6 @@ export function KanbanView({
                 </div>
               </div>
             )}
-            <div>
-              <Button
-                appearance="outline"
-                size="small"
-                className={styles.target44}
-                aria-expanded={swarmOpen}
-                onClick={() => setSwarmOpen((v) => !v)}
-              >
-                {swarmOpen ? "Hide swarm options" : "Launch swarm"}
-              </Button>
-            </div>
             {swarmOpen && (
               <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                 <Input

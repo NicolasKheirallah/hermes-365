@@ -1243,7 +1243,7 @@ function WorkspaceShell() {
                   setPaletteOpen(true);
                 }}
                 aria-label={isNarrow ? "Open command palette" : undefined}
-                style={isNarrow ? { flex: "0 0 auto", padding: "0 10px" } : undefined}
+                style={isNarrow ? { flex: "0 0 auto", padding: "0 10px", minWidth: "36px" } : undefined}
               >
                 <SearchRegular aria-hidden="true" style={{ flexShrink: 0 }} />
                 {!isNarrow && (
@@ -1269,7 +1269,7 @@ function WorkspaceShell() {
                   size="small"
                   icon={<KeyboardRegular />}
                   aria-label="Keyboard shortcuts"
-                  style={{ minHeight: "36px" }}
+                  style={{ minHeight: "36px", minWidth: isNarrow ? "36px" : undefined }}
                   onClick={() => setShortcutsOpen(true)}
                 >
                   {!isNarrow && "Shortcuts"}

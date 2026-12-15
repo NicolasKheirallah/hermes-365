@@ -153,3 +153,21 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   clips, ultrawide inner caps, README 0.2.0/0.3.0 history). Mean ≈8.8
   (reviewer 8.74 post-Segoe). Goal remains ACTIVE: AT walkthrough, live
   Teams host, real-network perf unchanged frontier.
+- Round 24 (2026-12-15): fresh re-score 8.82 (exact convergence with
+  scorecard; Segoe-era cover-the-logo passes as system, lean-fail per
+  utility surface — user-directed tradeoff). Kanban affordances closed:
+  Board-tools disclosure now boxed outline + chevron (default-collapsed
+  <1600px), Launch swarm merged into the add-task row (no orphan row),
+  disabled primary labels legible via target44 :disabled foreground
+  override (screenshot-verified). Pane-width sweep at 640/768/900 in
+  progress by verifier (report pending at log time). Mean ≈8.8.
+  Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
+  perf + Segoe/comfortable mandates unchanged frontier.
+- Round 24 continued (2026-12-15): pane-width sweep (640/768/900 × 5 views):
+  zero horizontal overflow everywhere, rail auto-collapses ≤900 inclusive,
+  topbar fits. Fixes: unnamed cold-load spinners given labels (axe
+  aria-progressbar-name serious, transient) in Home/ModelPicker/Projects;
+  Agents tabs + sort inner button raised to 36px floor; narrow topbar
+  search/shortcuts buttons minWidth 36px. Accepted residues: Agents meta
+  ellipsis band 821-1100px, sort/filter zigzag ≤900 cosmetic, Kanban 640
+  peek fade nit. Mean ≈8.8 (R24 reviewer 8.82 exact convergence).

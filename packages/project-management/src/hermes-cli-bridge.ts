@@ -30,7 +30,7 @@ export function quoteWindowsShellArgs(args: string[]): string[] {
   return args.map((arg) => {
     if (/[&|<>()^%"\r\n]/.test(arg)) {
       throw new Error(
-        "Refusing to spawn the Hermes CLI through a Windows shell shim: an argument contains characters that cannot be quoted safely (& | < > ( ) ^ % \" or newline). Use a native hermes.exe install or remove those characters.",
+        'Refusing to spawn the Hermes CLI through a Windows shell shim: an argument contains characters that cannot be quoted safely (& | < > ( ) ^ % " or newline). Use a native hermes.exe install or remove those characters.',
       );
     }
     return `"${arg}"`;

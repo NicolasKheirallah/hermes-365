@@ -17,6 +17,7 @@ import {
   PathBoundaryError,
   planIsolatedWorktree,
   ProjectService,
+  quoteWindowsShellArgs,
 } from "@hermes365/project-management";
 import type { HermesGatewayClient } from "@hermes365/hermes-client";
 import type { RunEvent } from "@hermes365/contracts";
@@ -192,6 +193,18 @@ describe("@hermes365/project-management", () => {
       ).toThrow(/Unsafe/);
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  });
+
+  it("quoteWindowsShellArgs quotes plain args and fails closed on cmd metacharacters", () => {
+    expect(quoteWindowsShellArgs(["kanban", "create", "Fix login bug"])).toEqual([
+      '"kanban"',
+      '"create"',
+      '"Fix login bug"',
+    ]);
+    expect(quoteWindowsShellArgs([])).toEqual([]);
+    for (const bad of ["a & b", "a|b", "100%", 'say "hi"', "a>b", "a<b", "line\nbreak", "^(x)"]) {
+      expect(() => quoteWindowsShellArgs([bad]), bad).toThrow(/Windows shell shim/);
     }
   });
 

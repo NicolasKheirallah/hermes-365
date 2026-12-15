@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:22.23.2-slim@sha256:48e4b67d85f87bd551df43704e24d252f56cc5f8e9718841aace50f19948f0f9 AS builder
+FROM node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS builder
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json tsconfig.json .npmrc ./
 # Corepack honours the single packageManager pin in package.json (no duplicated version + no global npm trust).
@@ -9,7 +9,7 @@ COPY services ./services
 COPY apps/web ./apps/web
 RUN pnpm install --frozen-lockfile && pnpm build
 
-FROM node:22.23.2-slim@sha256:48e4b67d85f87bd551df43704e24d252f56cc5f8e9718841aace50f19948f0f9 AS runner
+FROM node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 # Inside the container the network namespace is the isolation boundary; bind all

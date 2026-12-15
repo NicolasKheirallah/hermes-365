@@ -1060,7 +1060,7 @@ export function KanbanView({
                 onOptionSelect={(_ev, data) =>
                   setAssigneeFilter(String(data.optionValue ?? "") === "__all__" ? "" : String(data.optionValue ?? ""))
                 }
-                style={{ flex: "0 1 220px", minWidth: 0, minHeight: "44px" }}
+                style={{ flex: "1 1 220px", minWidth: 0, minHeight: "44px" }}
               >
                 <Option value="__all__" text="All assignees">
                   All assignees

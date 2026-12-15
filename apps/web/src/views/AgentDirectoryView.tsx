@@ -49,6 +49,7 @@ const useStyles = makeStyles({
       WebkitMaskImage: "none",
       "& [role='tablist']": { flexWrap: "wrap" },
       "& [role='tab']": { flex: "1 1 0", minWidth: 0 },
+      "& [role='tab'] > span": { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
     },
   },
   search: {

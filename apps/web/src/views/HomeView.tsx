@@ -214,14 +214,15 @@ const useStyles = makeStyles({
       outlineOffset: "2px",
     },
     ":disabled": {
-      opacity: 0.8,
+      opacity: 0.65,
+      color: tokens.colorNeutralForeground3,
       cursor: "not-allowed",
       transform: "none",
     },
     ":disabled:hover": {
       transform: "none",
       backgroundColor: tokens.colorNeutralBackground2,
-      color: tokens.colorNeutralForeground2,
+      color: tokens.colorNeutralForeground3,
       ...shorthands.borderColor(tokens.colorNeutralStroke2),
     },
   },

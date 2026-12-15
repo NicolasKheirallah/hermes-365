@@ -373,3 +373,9 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   tradeoffs documented R33-R40. Committed selective paths (parallel
   in-flight files untouched). Mean ≈8.8. Goal remains ACTIVE: AT
   walkthrough, live Teams host, real-network perf frontier unchanged.
+- Round 43 (2026-12-15): committed the R42 leftovers held out of the
+  selective R42 commit (Agents tab ellipsis rule, starter-chip disabled
+  tone, Kanban assignee flex-grow) after diff review confirmed authorship.
+  No code changes this round; parallel session's traffic-soak probe left
+  untracked for them. Mean ≈8.8 (R42 reviewer 8.80). Goal remains ACTIVE:
+  AT walkthrough, live Teams host, real-network perf frontier unchanged.

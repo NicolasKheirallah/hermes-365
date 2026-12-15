@@ -40,3 +40,6 @@ playwright-report/
 
 # Local diagnostic token (runtime secret — never commit)
 local-diag-token
+
+# Verifier temp probes (never commit)
+scripts/.tmp-*.ts

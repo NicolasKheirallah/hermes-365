@@ -33,6 +33,30 @@ final class CompanionTests: XCTestCase {
         XCTAssertEqual(detected.profileCount, 1)
     }
 
+    func testServicePortsDefaultsAndOverrides() {
+        let defaults = UserDefaults.standard
+        let hadDiag = defaults.object(forKey: "diagPort") != nil
+        let hadWorkspace = defaults.object(forKey: "workspacePort") != nil
+        defer {
+            if !hadDiag { defaults.removeObject(forKey: "diagPort") }
+            if !hadWorkspace { defaults.removeObject(forKey: "workspacePort") }
+        }
+        defaults.removeObject(forKey: "diagPort")
+        defaults.removeObject(forKey: "workspacePort")
+        XCTAssertEqual(ServicePorts.diagPort, 3979)
+        XCTAssertEqual(ServicePorts.workspacePort, 3978)
+        XCTAssertEqual(ServicePorts.diagURL.absoluteString, "http://127.0.0.1:3979/local/diagnostics")
+        XCTAssertEqual(ServicePorts.workspaceURL.absoluteString, "http://127.0.0.1:3978/app/")
+
+        defaults.set(3981, forKey: "diagPort")
+        defaults.set(0, forKey: "workspacePort") // out of range: falls back
+        XCTAssertEqual(ServicePorts.diagPort, 3981)
+        XCTAssertEqual(ServicePorts.workspacePort, 3978)
+
+        defaults.set(70000, forKey: "diagPort")
+        XCTAssertEqual(ServicePorts.diagPort, 3979)
+    }
+
     func testDiagTokenSourcePrecedence() {
         // File token (server-generated) wins over a stale Keychain override.
         XCTAssertEqual(

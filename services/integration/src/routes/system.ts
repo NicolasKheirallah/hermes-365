@@ -168,6 +168,52 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
     },
   );
 
+  // Cron execution visibility (CLI-bridged): scheduler status, durable run
+  // history, failure incidents, doctor. Human-readable stdout passthrough —
+  // the CLI exposes no JSON mode for these surfaces.
+  app.get("/api/v1/cron/status", requireEntraAuth, async (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      res.json(await cliBridge.cronStatus());
+    } catch (err) {
+      handleError(err, res, _req.correlationId);
+    }
+  });
+
+  app.get("/api/v1/cron/runs", requireEntraAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const jobId = typeof req.query.jobId === "string" && req.query.jobId ? req.query.jobId : undefined;
+    if (jobId && !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(jobId)) {
+      res.status(400).json({ error: "Invalid jobId" });
+      return;
+    }
+    const limitRaw = Number(req.query.limit ?? 50);
+    try {
+      res.json(await cliBridge.cronRuns({ jobId, limit: Number.isFinite(limitRaw) ? limitRaw : 50 }));
+    } catch (err) {
+      handleError(err, res, req.correlationId);
+    }
+  });
+
+  app.get("/api/v1/cron/incidents", requireEntraAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const state = typeof req.query.state === "string" && req.query.state ? req.query.state : undefined;
+    if (state && !["detected", "alerted", "resolved", "closed"].includes(state)) {
+      res.status(400).json({ error: "Invalid state; expected detected|alerted|resolved|closed" });
+      return;
+    }
+    try {
+      res.json(await cliBridge.cronIncidents(state));
+    } catch (err) {
+      handleError(err, res, req.correlationId);
+    }
+  });
+
+  app.get("/api/v1/cron/doctor", requireEntraAuth, async (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      res.json(await cliBridge.cronDoctor());
+    } catch (err) {
+      handleError(err, res, _req.correlationId);
+    }
+  });
+
   // Operations: On-demand SQLite hot backup & RBAC Principals
   app.post(
     "/api/v1/system/backup",

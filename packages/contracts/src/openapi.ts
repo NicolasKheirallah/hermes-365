@@ -127,6 +127,10 @@ export function buildOpenApiDocument(serverUrl = "http://127.0.0.1:3978"): Recor
         post: { summary: "Create a Git worktree for the project repo" },
       },
       "/api/v1/jobs": { get: { summary: "List scheduled Hermes jobs" }, post: { summary: "Create scheduled job" } },
+      "/api/v1/cron/status": { get: { summary: "Cron scheduler status (CLI stdout)" } },
+      "/api/v1/cron/runs": { get: { summary: "Cron execution history (CLI stdout)" } },
+      "/api/v1/cron/incidents": { get: { summary: "Cron failure incidents (CLI stdout)" } },
+      "/api/v1/cron/doctor": { get: { summary: "Cron health check (CLI stdout)" } },
       "/api/v1/system/{action}": { post: { summary: "Emergency pause or resume Hermes dispatch" } },
       "/api/v1/system/backup": { post: { summary: "Trigger hot SQLite backup snapshot" } },
       "/api/v1/system/restore": {

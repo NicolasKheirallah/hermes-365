@@ -129,6 +129,10 @@ export class HermesCliBridge {
     this.pauseHermes = this.gatewayAdmin.pauseHermes.bind(this.gatewayAdmin);
     this.resumeHermes = this.gatewayAdmin.resumeHermes.bind(this.gatewayAdmin);
     this.setProfileModel = this.gatewayAdmin.setProfileModel.bind(this.gatewayAdmin);
+    this.cronStatus = this.gatewayAdmin.cronStatus.bind(this.gatewayAdmin);
+    this.cronRuns = this.gatewayAdmin.cronRuns.bind(this.gatewayAdmin);
+    this.cronIncidents = this.gatewayAdmin.cronIncidents.bind(this.gatewayAdmin);
+    this.cronDoctor = this.gatewayAdmin.cronDoctor.bind(this.gatewayAdmin);
     this.worktreeOps = new HermesWorktreeBridge(this.binPath, this.runner);
     this.listWorktrees = this.worktreeOps.listWorktrees.bind(this.worktreeOps);
     this.addWorktree = this.worktreeOps.addWorktree.bind(this.worktreeOps);
@@ -458,6 +462,10 @@ export class HermesCliBridge {
   pauseHermes!: HermesGatewayAdminBridge["pauseHermes"];
   resumeHermes!: HermesGatewayAdminBridge["resumeHermes"];
   setProfileModel!: HermesGatewayAdminBridge["setProfileModel"];
+  cronStatus!: HermesGatewayAdminBridge["cronStatus"];
+  cronRuns!: HermesGatewayAdminBridge["cronRuns"];
+  cronIncidents!: HermesGatewayAdminBridge["cronIncidents"];
+  cronDoctor!: HermesGatewayAdminBridge["cronDoctor"];
 
   // Git worktree operations live in HermesWorktreeBridge (worktree-ops.ts).
   listWorktrees!: HermesWorktreeBridge["listWorktrees"];

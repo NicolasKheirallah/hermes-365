@@ -51,6 +51,32 @@ const useStyles = makeStyles({
     gap: "8px",
     padding: "8px 10px 14px",
   },
+  cronPanel: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px",
+    padding: "12px",
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorNeutralBackground2,
+  },
+  cronHead: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "8px",
+    flexWrap: "wrap",
+  },
+  cronPre: {
+    margin: 0,
+    maxHeight: "320px",
+    overflow: "auto",
+    whiteSpace: "pre-wrap",
+    wordBreak: "break-word",
+    fontSize: "12px",
+    lineHeight: 1.5,
+    color: tokens.colorNeutralForeground2,
+  },
   actions: {
     "& > button": { flex: "1 1 40%" },
     display: "flex",
@@ -153,6 +179,49 @@ export function AutomationsView({ api }: AutomationsViewProps) {
   const [filterQuery, setFilterQuery] = useState("");
 
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Cron execution visibility (CLI-bridged stdout): scheduler status, durable
+  // run history, failure incidents, doctor. Loaded on mount; Refresh re-runs.
+  const [cronStatus, setCronStatus] = useState<string | null>(null);
+  const [cronRuns, setCronRuns] = useState<string | null>(null);
+  const [cronIncidents, setCronIncidents] = useState<string | null>(null);
+  const [cronDoctor, setCronDoctor] = useState<string | null>(null);
+  const [cronJobFilter, setCronJobFilter] = useState("");
+  const [cronBusy, setCronBusy] = useState(false);
+
+  const loadCron = useCallback(
+    async (jobId?: string) => {
+      setCronBusy(true);
+      const run = async (fn: () => Promise<{ stdout: string }>, set: (s: string) => void) => {
+        try {
+          set((await fn()).stdout);
+        } catch {
+          set("Unavailable — cron CLI did not respond.");
+        }
+      };
+      await Promise.all([
+        run(() => api.cronStatus(), setCronStatus),
+        run(() => api.cronRuns(jobId), setCronRuns),
+        run(() => api.cronIncidents(), setCronIncidents),
+      ]);
+      setCronBusy(false);
+    },
+    [api],
+  );
+
+  useEffect(() => {
+    void loadCron();
+  }, [loadCron]);
+
+  const loadDoctor = async () => {
+    setCronBusy(true);
+    try {
+      setCronDoctor((await api.cronDoctor()).stdout);
+    } catch {
+      setCronDoctor("Unavailable — cron CLI did not respond.");
+    } finally {
+      setCronBusy(false);
+    }
+  };
   const load = useCallback(() => {
     void api
       .listJobs()
@@ -555,6 +624,54 @@ export function AutomationsView({ api }: AutomationsViewProps) {
           )}
         </>
       )}
+
+      <section aria-label="Cron scheduler visibility" className={styles.cronPanel}>
+        <div className={styles.cronHead}>
+          <Text weight="semibold" size={300}>
+            Scheduler status
+          </Text>
+          <Button
+            size="small"
+            appearance="outline"
+            className={styles.actionBtn}
+            disabled={cronBusy}
+            onClick={() => void loadCron(cronJobFilter.trim() || undefined)}
+          >
+            Refresh
+          </Button>
+        </div>
+        <pre className={styles.cronPre}>{cronStatus ?? "Loading scheduler status…"}</pre>
+        <div>
+          <Button size="small" appearance="outline" className={styles.actionBtn} disabled={cronBusy} onClick={() => void loadDoctor()}>
+            Run doctor
+          </Button>
+        </div>
+        {cronDoctor && <pre className={styles.cronPre}>{cronDoctor}</pre>}
+      </section>
+
+      <section aria-label="Cron execution history" className={styles.cronPanel}>
+        <div className={styles.cronHead}>
+          <Text weight="semibold" size={300}>
+            Execution history
+          </Text>
+          <Input
+            className={styles.textInput}
+            style={{ flex: "1 1 180px", minWidth: 0 }}
+            aria-label="Filter cron history by job id"
+            placeholder="Filter by job id (optional)"
+            value={cronJobFilter}
+            onChange={(_ev, d) => setCronJobFilter(d.value)}
+          />
+        </div>
+        <pre className={styles.cronPre}>{cronRuns ?? "Loading execution history…"}</pre>
+      </section>
+
+      <section aria-label="Cron failure incidents" className={styles.cronPanel}>
+        <Text weight="semibold" size={300}>
+          Failure incidents
+        </Text>
+        <pre className={styles.cronPre}>{cronIncidents ?? "Loading incidents…"}</pre>
+      </section>
     </div>
   );
 }

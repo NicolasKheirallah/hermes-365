@@ -43,6 +43,44 @@ export class HermesGatewayAdminBridge {
     return { stdout };
   }
 
+  /** Scheduler liveness (`hermes cron status`) — human-readable stdout. */
+  async cronStatus(): Promise<{ stdout: string }> {
+    const { stdout } = await this.runner(this.binPath, ["cron", "status"]);
+    return { stdout };
+  }
+
+  /** Durable execution attempts (`hermes cron runs [jobId] --limit N`). */
+  async cronRuns(params?: { jobId?: string; limit?: number }): Promise<{ stdout: string }> {
+    const args = ["cron", "runs"];
+    if (params?.jobId) {
+      assertSafeSlug(params.jobId);
+      args.push(params.jobId);
+    }
+    const limit = params?.limit ? Math.min(500, Math.max(1, Math.trunc(params.limit))) : 50;
+    args.push("--limit", String(limit));
+    const { stdout } = await this.runner(this.binPath, args);
+    return { stdout };
+  }
+
+  /** Failure incidents (`hermes cron incidents list [--state S]`). */
+  async cronIncidents(state?: string): Promise<{ stdout: string }> {
+    const args = ["cron", "incidents", "list"];
+    if (state) {
+      if (!["detected", "alerted", "resolved", "closed"].includes(state)) {
+        throw new Error(`Invalid cron incident state: ${state}`);
+      }
+      args.push("--state", state);
+    }
+    const { stdout } = await this.runner(this.binPath, args);
+    return { stdout };
+  }
+
+  /** Cron health check (`hermes cron doctor`). */
+  async cronDoctor(): Promise<{ stdout: string }> {
+    const { stdout } = await this.runner(this.binPath, ["cron", "doctor"]);
+    return { stdout };
+  }
+
   async setProfileModel(params: { profileSlug: string; model: string; provider?: string }): Promise<void> {
     assertSafeSlug(params.profileSlug);
     if (!/^[a-zA-Z0-9._:/-]+$/.test(params.model) || params.model.startsWith("-")) {

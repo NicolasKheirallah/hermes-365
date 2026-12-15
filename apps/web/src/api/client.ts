@@ -666,6 +666,29 @@ export class Hermes365ApiClient {
     return this.request(`/api/v1/jobs${q}`);
   }
 
+  /** Cron scheduler status (CLI stdout passthrough). */
+  async cronStatus(): Promise<{ stdout: string }> {
+    return this.request("/api/v1/cron/status");
+  }
+
+  /** Cron execution history (CLI stdout passthrough), optionally per job. */
+  async cronRuns(jobId?: string, limit = 50): Promise<{ stdout: string }> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (jobId) params.set("jobId", jobId);
+    return this.request(`/api/v1/cron/runs?${params.toString()}`);
+  }
+
+  /** Cron failure incidents (CLI stdout passthrough), optionally by state. */
+  async cronIncidents(state?: string): Promise<{ stdout: string }> {
+    const q = state ? `?state=${encodeURIComponent(state)}` : "";
+    return this.request(`/api/v1/cron/incidents${q}`);
+  }
+
+  /** Cron health check (CLI stdout passthrough). */
+  async cronDoctor(): Promise<{ stdout: string }> {
+    return this.request("/api/v1/cron/doctor");
+  }
+
   async controlJob(jobId: string, action: "pause" | "resume" | "run", profileSlug?: string): Promise<void> {
     await this.request(`/api/v1/jobs/${encodeURIComponent(jobId)}/${action}`, {
       method: "POST",

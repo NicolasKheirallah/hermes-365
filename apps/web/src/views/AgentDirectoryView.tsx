@@ -48,6 +48,7 @@ const useStyles = makeStyles({
       maskImage: "none",
       WebkitMaskImage: "none",
       "& [role='tablist']": { flexWrap: "wrap" },
+      "& [role='tab']": { flex: "1 1 0", minWidth: 0 },
     },
   },
   search: {

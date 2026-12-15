@@ -208,6 +208,30 @@ describe("@hermes365/project-management", () => {
     }
   });
 
+  it("bridges cron status/runs/incidents/doctor with validated args", async () => {
+    const calls: Array<{ bin: string; args: string[] }> = [];
+    const bridge = new HermesCliBridge({
+      runner: async (bin, args) => {
+        calls.push({ bin, args });
+        return { stdout: "out", stderr: "" };
+      },
+    });
+    await bridge.cronStatus();
+    await bridge.cronRuns({ jobId: "job-1", limit: 9999 });
+    await bridge.cronRuns();
+    await bridge.cronIncidents("detected");
+    await bridge.cronDoctor();
+    expect(calls).toEqual([
+      { bin: "hermes", args: ["cron", "status"] },
+      { bin: "hermes", args: ["cron", "runs", "job-1", "--limit", "500"] },
+      { bin: "hermes", args: ["cron", "runs", "--limit", "50"] },
+      { bin: "hermes", args: ["cron", "incidents", "list", "--state", "detected"] },
+      { bin: "hermes", args: ["cron", "doctor"] },
+    ]);
+    await expect(bridge.cronIncidents("bogus")).rejects.toThrow(/Invalid cron incident state/);
+    await expect(bridge.cronRuns({ jobId: "../escape" })).rejects.toThrow(/Unsafe/);
+  });
+
   it("parses boards --json project bindings and project show ids", () => {
     const boards = parseHermesKanbanBoardsJson(
       JSON.stringify([

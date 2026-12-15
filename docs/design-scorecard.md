@@ -342,3 +342,13 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   Fail-closed server untouched. Committed and pushed. Mean ≈8.8.
   Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
   perf frontier unchanged.
+- Round 40 (2026-12-15): milestone re-score 8.78 (eight-reviewer band
+  8.74-8.86, no metric disputed ≥0.5; full gate green at HEAD: build,
+  vitest 257/257, e2e 32/32, swift). Agents tabs at ≤560px now equal-flex
+  single row (screenshot-verified, no orphan); Knowledge equal-flex tried
+  and reverted same-round (labels clip mid-word under Fluent tab sizing —
+  stacked layout retained as documented residue, counts/icons hidden).
+  Committed and pushed. Goal remains ACTIVE: measurable in-repo defect
+  space exhausted across 40 rounds; ≥9.5 awaits live-environment
+  evidence (real AT walkthrough, Teams host incl. tab-mode, real-network
+  timings) plus Segoe/comfortable/quiet mandates.

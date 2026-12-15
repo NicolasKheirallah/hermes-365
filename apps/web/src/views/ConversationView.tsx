@@ -1459,6 +1459,7 @@ export function ConversationView({
         <h1 className={styles.srOnly}>{agent.displayName} conversation</h1>
         <div
           ref={transcriptScrollRef}
+          tabIndex={-1}
           className={styles.transcriptScroll}
           role="log"
           aria-label="Conversation transcript"

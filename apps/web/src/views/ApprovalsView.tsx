@@ -47,6 +47,10 @@ const useStyles = makeStyles({
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     flexWrap: "wrap",
   },
+  highlightedRow: {
+    outline: `2px solid ${tokens.colorBrandStroke1}`,
+    outlineOffset: "2px",
+  },
   main: {
     display: "flex",
     flexDirection: "column",
@@ -248,9 +252,11 @@ export interface ApprovalsViewProps {
   api: Hermes365ApiClient;
   onChanged: () => void;
   loading?: boolean;
+  /** Approval id from a Teams card deep link (/app/approvals/<id>), if any. */
+  deepLinkApprovalId?: string | null;
 }
 
-export function ApprovalsView({ approvals, api, onChanged, loading = false }: ApprovalsViewProps) {
+export function ApprovalsView({ approvals, api, onChanged, loading = false, deepLinkApprovalId }: ApprovalsViewProps) {
   const styles = useStyles();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<DecisionError | null>(null);
@@ -271,6 +277,23 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false }: Ap
     });
   };
   const [riskFilter, setRiskFilter] = useState<string>("all");
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const deepLinkHandledRef = useRef<string | null>(null);
+  // Teams card deep links (/app/approvals/<id>): once the pending list
+  // contains the linked approval, expand + scroll to + outline it (once —
+  // later refreshes must not yank the scroll position back). An id that was
+  // already decided simply lands on the list; its outcome is recorded in
+  // Recent decisions below.
+  useEffect(() => {
+    if (!deepLinkApprovalId || deepLinkHandledRef.current === deepLinkApprovalId) return;
+    if (!approvals.some((a) => a.id === deepLinkApprovalId)) return;
+    deepLinkHandledRef.current = deepLinkApprovalId;
+    setExpandedId(deepLinkApprovalId);
+    setHighlightedId(deepLinkApprovalId);
+    requestAnimationFrame(() => {
+      document.getElementById(`approval-${deepLinkApprovalId}`)?.scrollIntoView({ block: "center" });
+    });
+  }, [deepLinkApprovalId, approvals]);
   const [recentDecisions, setRecentDecisions] = useState<AuditEventDto[]>([]);
   const [recentDecisionsLoading, setRecentDecisionsLoading] = useState(true);
 
@@ -445,7 +468,11 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false }: Ap
                 const pending = pendingId === item.id;
                 const risky = highRisk(item);
                 return (
-                  <div key={item.id} className={styles.row}>
+                  <div
+                    key={item.id}
+                    id={`approval-${item.id}`}
+                    className={highlightedId === item.id ? `${styles.row} ${styles.highlightedRow}` : styles.row}
+                  >
                     <div className={styles.main}>
                       <div className={styles.titleRow}>
                         <Text weight="semibold" size={300}>

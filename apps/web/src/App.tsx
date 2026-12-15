@@ -1117,6 +1117,13 @@ function WorkspaceShell() {
     [agents, selectedAgentSlug, chiefAgent],
   );
 
+  // Teams card deep links: /app/approvals/<id>
+  const approvalLinkId = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    const match = window.location.pathname.match(/\/approvals\/([^/?#]+)/);
+    return match?.[1] ? decodeURIComponent(match[1]) : null;
+  }, []);
+
   // Teams card deep links: /app/runs/<id>?profile=<slug>
   const runLink = useMemo(() => {
     if (typeof window === "undefined") return { runId: null, profile: null };
@@ -1540,6 +1547,7 @@ function WorkspaceShell() {
                         api={api}
                         onChanged={() => void refreshData()}
                         loading={!initialLoaded}
+                        deepLinkApprovalId={approvalLinkId}
                       />
                     )}
                     {activeView === "knowledge" && (

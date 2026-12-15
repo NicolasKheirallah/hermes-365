@@ -559,6 +559,23 @@ interface NavDef {
   dangerBadge?: number;
 }
 
+type RefreshTarget = "health" | "agents" | "projects" | "approvals" | "audit";
+
+/**
+ * Server event taxonomy → refreshData subsets. Mutations are audit-logged
+ * server-side, so audit rides along with most subsets; kanban/discussion
+ * events only change the audit trail at this level (their views subscribe
+ * separately). Unknown types fall back to a full refresh (future-proof).
+ */
+function refreshTargetsForEvent(type: string): RefreshTarget[] {
+  if (type.startsWith("approval.")) return ["approvals", "audit"];
+  if (type === "agent.model_updated") return ["agents", "audit"];
+  if (type === "project.updated" || type === "worktree.updated") return ["projects", "audit"];
+  if (type.startsWith("kanban.") || type.startsWith("discussion.")) return ["audit"];
+  if (type.startsWith("system.") || type === "config.updated") return ["health", "audit"];
+  return ["health", "agents", "projects", "approvals", "audit"];
+}
+
 function WorkspaceShell() {
   const styles = useStyles();
   const [themeMode, setThemeMode] = useState<TeamsThemeMode>("default");
@@ -743,39 +760,72 @@ function WorkspaceShell() {
     };
   }, []);
 
-  // Sequence guard: overlapping refreshes (mount vs SSE debounce vs manual)
-  // must not let a slower earlier response overwrite a fresher one.
-  const refreshGenRef = useRef(0);
+  // Per-target sequence guards: overlapping refreshes (mount vs SSE debounce
+  // vs manual) must not let a slower earlier response overwrite a fresher
+  // one — and disjoint partial refreshes must not invalidate each other.
+  const refreshGenRef = useRef<Record<RefreshTarget, number>>({
+    health: 0,
+    agents: 0,
+    projects: 0,
+    approvals: 0,
+    audit: 0,
+  });
   const pauseInFlightRef = useRef(false);
 
-  const refreshData = useCallback(async () => {
-    const gen = ++refreshGenRef.current;
-    const current = () => gen === refreshGenRef.current;
-    try {
-      const [h, a, pr, ap, au] = await Promise.all([
-        api.getHealth(),
-        api.listAgents(),
-        api.listProjects(),
-        api.listApprovals(),
-        api.listAuditEvents(),
-      ]);
-      if (!current()) return;
-      setHealth(h);
-      setAgents(a);
-      setProjects(pr);
-      setApprovals(ap);
-      setAuditEvents(au);
-      setDataError(null);
-    } catch (err) {
-      if (!current()) return;
-      setDataError({
-        message: err instanceof Error ? err.message : "Could not load workspace data.",
-        status: err instanceof ApiError ? err.status : undefined,
-      });
-    } finally {
-      if (current()) setInitialLoaded(true);
-    }
-  }, [api]);
+  const refreshData = useCallback(
+    async (targets?: ReadonlySet<RefreshTarget>) => {
+      const wanted: RefreshTarget[] = targets ? [...targets] : ["health", "agents", "projects", "approvals", "audit"];
+      const gens = new Map<RefreshTarget, number>();
+      for (const t of wanted) gens.set(t, ++refreshGenRef.current[t]);
+      const current = (t: RefreshTarget) => refreshGenRef.current[t] === gens.get(t);
+      try {
+        const jobs: Promise<unknown>[] = [];
+        if (wanted.includes("health"))
+          jobs.push(
+            api.getHealth().then((h) => {
+              if (current("health")) setHealth(h);
+            }),
+          );
+        if (wanted.includes("agents"))
+          jobs.push(
+            api.listAgents().then((a) => {
+              if (current("agents")) setAgents(a);
+            }),
+          );
+        if (wanted.includes("projects"))
+          jobs.push(
+            api.listProjects().then((pr) => {
+              if (current("projects")) setProjects(pr);
+            }),
+          );
+        if (wanted.includes("approvals"))
+          jobs.push(
+            api.listApprovals().then((ap) => {
+              if (current("approvals")) setApprovals(ap);
+            }),
+          );
+        if (wanted.includes("audit"))
+          jobs.push(
+            api.listAuditEvents().then((au) => {
+              if (current("audit")) setAuditEvents(au);
+            }),
+          );
+        await Promise.all(jobs);
+        if (wanted.some(current)) setDataError(null);
+      } catch (err) {
+        if (!wanted.some(current)) return;
+        setDataError({
+          message: err instanceof Error ? err.message : "Could not load workspace data.",
+          status: err instanceof ApiError ? err.status : undefined,
+        });
+      } finally {
+        // Only a full refresh completes initial load; partial SSE refreshes
+        // must not flip the shell out of its loading state early.
+        if (!targets) setInitialLoaded(true);
+      }
+    },
+    [api],
+  );
 
   useEffect(() => {
     void (async () => {
@@ -838,6 +888,7 @@ function WorkspaceShell() {
 
   const [streamState, setStreamState] = useState<"connected" | "reconnecting">("reconnecting");
   const refreshTimerRef = useRef<number | undefined>(undefined);
+  const refreshTargetsRef = useRef<Set<RefreshTarget>>(new Set());
   useEffect(() => {
     const controller = new AbortController();
     void api
@@ -845,9 +896,17 @@ function WorkspaceShell() {
         (type) => {
           // Teams activity-feed pings are server-side now (ActivityFire on
           // approval.created broadcast); the client only refreshes data.
+          // Event-scoped: accumulate the union of targets across the debounce
+          // window so a burst of mixed events still refreshes everything
+          // any of them touched — and nothing else.
           if (type === "connected") return;
+          for (const t of refreshTargetsForEvent(type)) refreshTargetsRef.current.add(t);
           window.clearTimeout(refreshTimerRef.current);
-          refreshTimerRef.current = window.setTimeout(() => void refreshData(), 400);
+          refreshTimerRef.current = window.setTimeout(() => {
+            const targets = refreshTargetsRef.current;
+            refreshTargetsRef.current = new Set();
+            void refreshData(targets.size > 0 ? targets : undefined);
+          }, 400);
         },
         controller.signal,
         (state) => setStreamState(state),
@@ -856,6 +915,7 @@ function WorkspaceShell() {
     return () => {
       controller.abort();
       window.clearTimeout(refreshTimerRef.current);
+      refreshTargetsRef.current = new Set();
     };
   }, [api, refreshData]);
 

@@ -7,7 +7,7 @@ import {
   SteerRunBodySchema,
   StopRunBodySchema,
 } from "@hermes365/contracts";
-import { computeApprovalPayloadHash, sanitizeForTeams } from "@hermes365/auth";
+import { computeApprovalPayloadHash, generateApprovalNonce, sanitizeForTeams } from "@hermes365/auth";
 import { handleError, type ApiContext, type AuthenticatedRequest } from "./context.js";
 
 const RUN_EVENT_TEXT_FIELDS = [
@@ -127,11 +127,36 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
       for await (const evt of deps.hermesClient.streamRunEvents(profile, String(req.params.runId), controller.signal)) {
         const sanitized = sanitizeRunEvent(evt);
         if (evt.type === "approval_required") {
-          // Surface web-originated approvals on the global bus too, so connected
-          // tabs can fire the Teams activity ping (de-duped per approval id).
+          // Mirror the approval into the local store so it is decidable via
+          // POST /approvals/:id/decide (nonce + payload-hash bound). Without
+          // a local row the run wedges forever and leaks its concurrency slot
+          // — the decide endpoint can never succeed for a bare Hermes id.
+          // createApprovalRequest is collision-safe (re-emitted ids return
+          // the existing row), so no retry branch is needed here.
+          const approval = deps.store.createApprovalRequest({
+            id: evt.approvalId || undefined,
+            runId: String(req.params.runId),
+            profileSlug: profile,
+            actionType: evt.actionType,
+            summary: evt.summary,
+            resourceTarget: evt.resourceTarget,
+            riskLevel: evt.riskLevel,
+            payloadHash: computeApprovalPayloadHash({
+              runId: String(req.params.runId),
+              profileSlug: profile,
+              actionType: evt.actionType,
+              resourceTarget: evt.resourceTarget,
+              summary: evt.summary,
+            }),
+            nonce: generateApprovalNonce(),
+            requestedBy: profile,
+            ttlSeconds: deps.config.approvalTtlSeconds,
+          });
+          // Surface on the global bus too, so connected tabs can fire the
+          // Teams activity ping (de-duped per approval id).
           broadcastEvent({
             type: "approval.created",
-            payload: { approvalId: evt.approvalId, profileSlug: profile },
+            payload: { approvalId: approval.id, profileSlug: profile },
           });
         }
         if (evt.type === "completed" || evt.type === "failed" || evt.type === "cancelled") {

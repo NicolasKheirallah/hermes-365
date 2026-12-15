@@ -96,7 +96,7 @@ export function registerProjectsRoutes(app: Express, ctx: ApiContext): void {
       res.status(404).json({ error: "Project not found or no SharePoint site linked" });
       return;
     }
-    const graphToken = getGraphToken(req, res, ["Sites.Selected"]);
+    const graphToken = await getGraphToken(req, res, ["Sites.Selected"]);
     if (!graphToken) return;
     try {
       const graph = new MicrosoftGraphClient({
@@ -137,7 +137,7 @@ export function registerProjectsRoutes(app: Express, ctx: ApiContext): void {
         });
         return;
       }
-      const graphToken = getGraphToken(req, res, ["Tasks.ReadWrite"]);
+      const graphToken = await getGraphToken(req, res, ["Tasks.ReadWrite"]);
       if (!graphToken) return;
       try {
         const graph = new MicrosoftGraphClient({ accessToken: graphToken });
@@ -194,7 +194,7 @@ export function registerProjectsRoutes(app: Express, ctx: ApiContext): void {
     requireEntraAuth,
     requireOwner,
     async (req: AuthenticatedRequest, res: Response) => {
-      const graphToken = getGraphToken(req, res, ["Mail.ReadWrite"]);
+      const graphToken = await getGraphToken(req, res, ["Mail.ReadWrite"]);
       if (!graphToken) return;
       const parsed = OutlookDraftBodySchema.safeParse(req.body);
       if (!parsed.success) {

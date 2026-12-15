@@ -179,6 +179,14 @@ async function main(): Promise<void> {
   ): void => {
     if (seenRunIds.has(runId)) return;
     seenRunIds.add(runId);
+    // Bound in-memory growth to match the persisted window (last 5000): the
+    // Set otherwise grows forever in a long-lived process. (Totals dedupe
+    // beyond this window is ledger-backed; see token-usage read path.)
+    if (seenRunIds.size > 10_000) {
+      const keep = [...seenRunIds].slice(-5000);
+      seenRunIds.clear();
+      for (const id of keep) seenRunIds.add(id);
+    }
     const input = usage.inputTokens ?? 0;
     const output = usage.outputTokens ?? 0;
     const total = usage.totalTokens ?? input + output;
@@ -260,7 +268,7 @@ async function main(): Promise<void> {
   );
   pruneTimer.unref?.();
   // Scheduled daily hot backup (retention: newest 14, same as manual POST).
-  startScheduledBackups(store, config.dbPath, logEvent);
+  const stopScheduledBackups = startScheduledBackups(store, config.dbPath, logEvent);
 
   const botConfigured = Boolean(config.botAppId && config.botAppPassword && config.botTenantId);
   // Fail closed: a tunnel-exposed deployment without Bot credentials would
@@ -376,9 +384,20 @@ async function main(): Promise<void> {
     store.removeActiveRun(stale.runId);
     logEvent("warn", "runs.pending_purged_at_startup", { runId: stale.runId });
   }
-  await reconcileTrackedRuns();
+  // Reconcile in the background: awaiting it here would delay listen()
+  // behind a slow/unreachable Hermes (per-run gateway waits), so readiness
+  // would hang on exactly the outage the reconciler exists to observe.
+  void reconcileTrackedRuns().catch((err) => {
+    logEvent("warn", "runs.reconcile_failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
   const reconcileTimer = setInterval(() => {
-    void reconcileTrackedRuns();
+    void reconcileTrackedRuns().catch((err) => {
+      logEvent("warn", "runs.reconcile_failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
   }, 60_000);
   reconcileTimer.unref?.();
 
@@ -481,6 +500,9 @@ async function main(): Promise<void> {
     stopWatcher: () => {
       alertEvaluator.stop();
       kanbanWatcher.stop();
+      stopScheduledBackups();
+      clearInterval(pruneTimer);
+      clearInterval(reconcileTimer);
     },
     closeStore: () => store.close(),
     exit: (code) => process.exit(code),
@@ -498,7 +520,9 @@ async function main(): Promise<void> {
   });
   process.on("uncaughtException", (err) => {
     logEvent("error", "server.uncaught_exception", { error: err.message });
-    process.exit(1);
+    // Drain through the same graceful sequence (servers + store) instead of
+    // exiting mid-request; crash semantics preserved via exit code 1.
+    void shutdown("uncaughtException", 1);
   });
 }
 

@@ -259,10 +259,11 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
   });
 
   app.get("/api/v1/system/metrics", requireEntraAuth, requireOwner, (_req: AuthenticatedRequest, res: Response) => {
+    const checkedAt = new Date().toISOString();
     const persistedUsage = readPersistedTokenUsage(deps.store);
     const tokenUsage: Record<string, unknown> = persistedUsage
       ? { ...persistedUsage, provenance: "measured" }
-      : { runsObserved: 0, provenance: "unavailable" };
+      : { runsObserved: 0, provenance: "unavailable", observedAt: checkedAt };
     const { backupCount, scheduledBackupCount, preRestoreSnapshotCount, newestScheduledBackupMs } = readBackupStats(
       deps.config.dbPath,
     );
@@ -278,7 +279,18 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
       unhandledRejections,
     });
     res.json({
-      checkedAt: new Date().toISOString(),
+      checkedAt,
+      // AGENTS.md #6: every telemetry section is tagged. The counters below
+      // are direct synchronous reads at checkedAt ("measured"); tokenUsage
+      // carries its own provenance (measured vs unavailable) inline.
+      telemetry: {
+        provenance: "measured" as const,
+        observedAt: checkedAt,
+        unavailableSections: [
+          ...(persistedUsage ? [] : ["tokenUsage"]),
+          ...(watcherState ? [] : ["kanbanWatches"]),
+        ],
+      },
       uptimeMs: Math.round(process.uptime() * 1000),
       activeRuns: deps.store.listActiveRuns().filter((r) => r.status !== "pending").length,
       pendingApprovals: deps.store.listPendingApprovals().length,

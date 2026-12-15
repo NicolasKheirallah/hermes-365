@@ -209,6 +209,11 @@ export function registerDiscussionsRoutes(app: Express, ctx: ApiContext): void {
   );
 
   app.get("/api/v1/projects/:id/decisions", requireEntraAuth, (req: AuthenticatedRequest, res: Response) => {
+    const project = projectService.listProjects().find((p) => p.id === req.params.id);
+    if (!project) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
     res.json({ decisions: deps.store.listDecisions(String(req.params.id)) });
   });
 
@@ -217,6 +222,13 @@ export function registerDiscussionsRoutes(app: Express, ctx: ApiContext): void {
     requireEntraAuth,
     requireCollaborator,
     (req: AuthenticatedRequest, res: Response) => {
+      const project = projectService.listProjects().find((p) => p.id === req.params.id);
+      if (!project) {
+        // Existence check first: an FK violation here would otherwise
+        // surface as an unhandled HTML 500 instead of a JSON 404.
+        res.status(404).json({ error: "Project not found" });
+        return;
+      }
       const parsed = DecisionBodySchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ error: "Invalid decision payload", details: parsed.error.flatten() });

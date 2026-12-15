@@ -104,7 +104,29 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
         res.end();
         return;
       }
-      if (req.method === "POST" && req.url === "/p/chief-of-staff/v1/runs/run-mock-1/approval") {
+      if (req.method === "GET" && req.url === "/p/chief-of-staff/v1/runs/run-web-1/events") {
+        // Web-originated run: approval_required must become a decidable local row.
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(
+          `event: approval_required\ndata: ${JSON.stringify({
+            type: "approval_required",
+            approval_id: "appr-web-1",
+            action_type: "git_push",
+            summary: "Push branch feature/web",
+            resource_target: "origin/feature/web",
+            risk_level: "high",
+          })}\n\n`,
+        );
+        res.write(
+          `event: completed\ndata: ${JSON.stringify({
+            type: "completed",
+            output_text: "done waiting",
+          })}\n\n`,
+        );
+        res.end();
+        return;
+      }
+      if (req.method === "POST" && /^\/p\/chief-of-staff\/v1\/runs\/[^/]+\/approval$/.test(req.url ?? "")) {
         let body = "";
         req.on("data", (chunk) => (body += chunk));
         req.on("end", () => {
@@ -300,6 +322,35 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
     });
     expect(dupRes.status).toBe(200);
     expect((await dupRes.json()).status).toBe("duplicate_ignored");
+  });
+
+  it("web-originated approval_required becomes a decidable local approval (no wedged run)", async () => {
+    const headers = { Authorization: `Bearer ${validToken}` };
+    const streamRes = await fetch(`${integrationUrl}/api/v1/runs/run-web-1/events?profile=chief-of-staff`, {
+      headers,
+    });
+    expect(streamRes.status).toBe(200);
+    const body = await streamRes.text();
+    expect(body).toContain("approval_required");
+
+    const pendingRes = await fetch(`${integrationUrl}/api/v1/approvals`, { headers });
+    const pendingData = (await pendingRes.json()) as {
+      approvals: Array<{ id: string; nonce: string; runId: string }>;
+    };
+    const web = pendingData.approvals.find((a) => a.id === "appr-web-1");
+    expect(web, "local approval row mirrored from web run stream").toBeDefined();
+    expect(web?.runId).toBe("run-web-1");
+    expect(web?.nonce).toBeTruthy();
+
+    const before = submittedApprovals.length;
+    const decideRes = await fetch(`${integrationUrl}/api/v1/approvals/appr-web-1/decide`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ decision: "approved", nonce: web?.nonce, reason: "Web path verified" }),
+    });
+    expect(decideRes.status).toBe(200);
+    expect(submittedApprovals.length).toBe(before + 1);
+    expect(submittedApprovals[submittedApprovals.length - 1]?.approved).toBe(true);
   });
 
   it("caps pinned run-event streams at 3 per user with 429 beyond, and frees slots on close", async () => {

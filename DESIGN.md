@@ -138,7 +138,7 @@ At runtime, every color resolves through **Fluent UI v9 semantic tokens** bound 
 
 - **Purposeful, Interruptible Motion:** Fast micro-transitions (`120ms–180ms`, `cubic-bezier(0.2, 0, 0, 1)`) for drawer slide-ins, expandable tool details, agent state transitions, and streaming text cursors.
 - **Reduced Motion:** Strictly honor `@media (prefers-reduced-motion: reduce)` by disabling transforms and falling back to instant state updates.
-- **Keyboard-First:** Full keyboard navigation covers lists, Kanban columns, modals, and the command palette. Visible focus rings use a `2px solid` Fluent focus stroke. ARIA live regions (`aria-live="polite"`) announce streaming agent replies and approval alerts.
+- **Keyboard-First:** Full keyboard navigation covers the shell rail, lists, modals, and the command palette (wrap-around arrows, Escape focus-restore, shortcuts dialog). Kanban cards carry a keyboard model: ↑/↓ moves between cards in a column, Ctrl/⌘+←/→ moves the task to the adjacent column through the same move matrix as the dialog (focus returns to the moved card; unavailable direct moves say so). Visible focus rings use a `2px solid` Fluent focus stroke. ARIA live regions (`aria-live="polite"`) announce streaming agent replies and approval alerts.
 
 ## Core application surfaces (14 routed views; items 4, 7, and 9 below are sub-views or embedded panels, not separate routes)
 

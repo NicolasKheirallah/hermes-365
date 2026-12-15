@@ -27,12 +27,13 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text-summary"],
       thresholds: {
-        // Global ratchet (measured 59.0/52.1/56.8/61.0 at Round-60 raise;
+        // Global ratchet (measured 61.3/54.0/59.8/63.2 at Round-48 raise;
+        // 59.0/52.1/56.8/61.0 at Round-60 raise;
         // 54.4/46.2/50.2/55.9 at Round-19; originally 48.6/40.7/47.3/50.1).
-        statements: 55,
-        branches: 48,
-        functions: 53,
-        lines: 57,
+        statements: 57,
+        branches: 50,
+        functions: 55,
+        lines: 59,
         // Per-package floors, each ~4pts below the measured actual
         // (Round-60 re-measure, lines/branches): auth 92.5/75.9, contracts
         // 100/100, hermes-client 82.6/57.6, microsoft-graph 84.6/63.4,

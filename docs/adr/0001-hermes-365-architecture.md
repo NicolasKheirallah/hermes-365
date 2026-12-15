@@ -27,6 +27,8 @@ Hermes 365 connects a local-first macOS installation of **Hermes Agent (`v0.23.1
 *(Superseded in part — the amendments below carry the current truth: shipped package is manifest v1.22; the v1.19 choice above is the historical record.)*
 
 > **Amendment (2026-12):** The shipped Teams package is now manifest **v1.22**, generated from `apps/teams/manifest.template.json`; live Admin Center acceptance of that package is still pending. Treat [docs/SETUP.md](../SETUP.md) as the accurate pointer for current versions, consents, and upload steps — this ADR records the original decision and its rationale, not the current package version.
+>
+> **Amendment (2026-12-15, schema retarget):** The template now targets manifest schema **v1.25** (`$schema` + `manifestVersion`), resolving the single-property strict-validation failure recorded below: `supportsChannelFeatures` is declared by the 1.25 schema (measured: 0 errors), while 1.19/1.22 reject it. `nestedAppAuthInfo` remains valid under 1.25. Live Admin Center acceptance is still pending and remains the production gate; this retarget removes the known schema-level failure, not the host-validation requirement.
 
 **Alternatives Rejected:** Microsoft Agent 365 / Copilot Studio (requires `$15–$99/user/mo` licensing); legacy BotBuilder v4 / deprecated TeamsFx.
 

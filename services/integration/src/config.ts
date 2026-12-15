@@ -26,34 +26,107 @@ function parseTokenPrices(raw: string | undefined): TokenPrices | undefined {
   return parsed as TokenPrices; // shape validated by ConfigSchema below
 }
 
-const ConfigSchema = z.object({
-  host: z.string().default("127.0.0.1"),
-  port: z.coerce.number().int().min(1).max(65535).default(3978),
-  localDiagPort: z.coerce.number().int().min(1).max(65535).default(3979),
-  publicBaseUrl: z.string().url().default("http://127.0.0.1:3978"),
-  hermesHome: z.string().default(join(homedir(), ".hermes")),
-  hermesGatewayUrl: z.string().url().default("http://127.0.0.1:8642"),
-  hermesApiServerKey: z.string().min(16, "HERMES_API_SERVER_KEY must be at least 16 characters"),
-  defaultChiefOfStaffSlug: z.string().default("chief-of-staff"),
-  dbPath: z.string().default(join(homedir(), ".hermes365", "hermes365.db")),
-  entraTenantId: z.string().min(1, "ENTRA_TENANT_ID is required"),
-  entraClientId: z.string().min(1, "ENTRA_CLIENT_ID is required"),
-  allowedTenantId: z.string().min(1, "ALLOWED_TENANT_ID is required"),
-  allowedUserOids: z.array(z.string().min(1)).min(1, "ALLOWED_USER_OIDS must include at least one Entra Object ID"),
-  botAppId: z.string().default(""),
-  botAppPassword: z.string().default(""),
-  botTenantId: z.string().default(""),
-  tunnelProvider: z.enum(["tailscale", "cloudflare", "devtunnel", "none"]).default("tailscale"),
-  maxConcurrentRuns: z.coerce.number().int().min(1).max(32).default(3),
-  /** Cap on persistent `hermes kanban watch` child processes (stats polling still covers every board). */
-  kanbanWatchMaxBoards: z.coerce.number().int().min(0).max(512).default(32),
-  /** Optional operator price table ($/1K tokens by model id) for estimated cost surfacing. */
-  tokenPrices: z.record(z.string(), TokenPriceSchema).optional(),
-  approvalTtlSeconds: z.coerce.number().int().min(60).max(604_800).default(86_400),
-  localDiagToken: z.string().min(16).optional(),
-  trustProxy: z.boolean().default(false),
-  logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
-});
+const ZERO_GUID = "00000000-0000-0000-0000-000000000000";
+
+const GUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/**
+ * Entra GUID, format-checked (deliberately not z.uuid(): Entra GUIDs are not
+ * guaranteed to carry RFC-4122 version/variant nibbles). Placeholder
+ * rejection is tunnel-aware in superRefine below.
+ */
+function realGuid(name: string) {
+  return z.string().regex(GUID_RE, `${name} must be a GUID`);
+}
+
+const ConfigSchema = z
+  .object({
+    host: z.string().default("127.0.0.1"),
+    port: z.coerce.number().int().min(1).max(65535).default(3978),
+    localDiagPort: z.coerce.number().int().min(1).max(65535).default(3979),
+    publicBaseUrl: z.string().url().default("http://127.0.0.1:3978"),
+    hermesHome: z.string().default(join(homedir(), ".hermes")),
+    hermesGatewayUrl: z.string().url().default("http://127.0.0.1:8642"),
+    hermesApiServerKey: z.string().min(16, "HERMES_API_SERVER_KEY must be at least 16 characters"),
+    defaultChiefOfStaffSlug: z.string().default("chief-of-staff"),
+    dbPath: z.string().default(join(homedir(), ".hermes365", "hermes365.db")),
+    entraTenantId: realGuid("ENTRA_TENANT_ID"),
+    entraClientId: realGuid("ENTRA_CLIENT_ID"),
+    allowedTenantId: realGuid("ALLOWED_TENANT_ID"),
+    allowedUserOids: z
+      .array(realGuid("ALLOWED_USER_OIDS entry"))
+      .min(1, "ALLOWED_USER_OIDS must include at least one Entra Object ID"),
+    botAppId: z
+      .string()
+      .refine((v) => v === "" || GUID_RE.test(v), "BOT_APP_ID must be a GUID when set")
+      .default(""),
+    botAppPassword: z.string().default(""),
+    botTenantId: z
+      .string()
+      .refine((v) => v === "" || GUID_RE.test(v), "BOT_TENANT_ID must be a GUID when set")
+      .default(""),
+    tunnelProvider: z.enum(["tailscale", "cloudflare", "devtunnel", "none"]).default("tailscale"),
+    maxConcurrentRuns: z.coerce.number().int().min(1).max(32).default(3),
+    /** Cap on persistent `hermes kanban watch` child processes (stats polling still covers every board). */
+    kanbanWatchMaxBoards: z.coerce.number().int().min(0).max(512).default(32),
+    /** Optional operator price table ($/1K tokens by model id) for estimated cost surfacing. */
+    tokenPrices: z.record(z.string(), TokenPriceSchema).optional(),
+    approvalTtlSeconds: z.coerce.number().int().min(60).max(604_800).default(86_400),
+    localDiagToken: z.string().min(16).optional(),
+    trustProxy: z.boolean().default(false),
+    logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
+  })
+  .superRefine((cfg, ctx) => {
+    // All-zeros GUIDs are setup-wizard loopback placeholders: tolerated only in
+    // loopback-only mode (TUNNEL_PROVIDER=none, never internet-facing). Behind
+    // any tunnel they would fail opaquely at first auth instead of at startup.
+    if (cfg.tunnelProvider !== "none") {
+      const guidFields: Array<[string, string]> = [
+        ["entraTenantId", cfg.entraTenantId],
+        ["entraClientId", cfg.entraClientId],
+        ["allowedTenantId", cfg.allowedTenantId],
+        ...cfg.allowedUserOids.map((oid, i): [string, string] => [`allowedUserOids.${i}`, oid]),
+        // Bot identity placeholders pass the startup "configured" gate then
+        // fail opaquely at first bot verification — same failure class.
+        ...(cfg.botAppId ? [["botAppId", cfg.botAppId] as [string, string]] : []),
+        ...(cfg.botTenantId ? [["botTenantId", cfg.botTenantId] as [string, string]] : []),
+      ];
+      for (const [path, value] of guidFields) {
+        if (value.toLowerCase() === ZERO_GUID) {
+          ctx.addIssue({
+            code: "custom",
+            path: [path],
+            message: `${path} must not be the all-zeros placeholder when TUNNEL_PROVIDER is not none`,
+          });
+        }
+      }
+    }
+    // JWTs are validated against ENTRA_TENANT_ID as issuer; a different
+    // ALLOWED_TENANT_ID would silently deny every legitimate user.
+    if (cfg.allowedTenantId.toLowerCase() !== cfg.entraTenantId.toLowerCase()) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["allowedTenantId"],
+        message: "ALLOWED_TENANT_ID must equal ENTRA_TENANT_ID (single-tenant app registration)",
+      });
+    }
+    if (cfg.localDiagPort === cfg.port) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["localDiagPort"],
+        message: "HERMES365_LOCAL_DIAG_PORT must differ from HERMES365_PORT",
+      });
+    }
+    // Behind a tunnel the public base URL is the bot/API ingress: plain http
+    // would leak Bot Framework secrets and Entra tokens on the wire.
+    if (cfg.tunnelProvider !== "none" && !cfg.publicBaseUrl.startsWith("https://")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["publicBaseUrl"],
+        message: "HERMES365_PUBLIC_BASE_URL must use https:// unless TUNNEL_PROVIDER=none",
+      });
+    }
+  });
 
 export type IntegrationConfig = z.infer<typeof ConfigSchema>;
 

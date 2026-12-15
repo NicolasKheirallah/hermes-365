@@ -1,9 +1,16 @@
+/**
+ * Single source of truth for the reported service version. MUST equal the
+ * root package.json "version" (guarded by tests/config-validation.test.ts);
+ * health payloads and the OpenAPI info block both read it from here.
+ */
+export const SERVICE_VERSION = "0.3.0";
+
 export function buildOpenApiDocument(serverUrl = "http://127.0.0.1:3978"): Record<string, unknown> {
   return {
     openapi: "3.1.0",
     info: {
       title: "Hermes 365 Integration Service API",
-      version: "0.1.0",
+      version: SERVICE_VERSION,
       description:
         "Local-first Microsoft Teams collaboration API over an existing Hermes Agent v0.23.1 installation. Path registry is hand-maintained in parity with the integration-service routes; request/response validation uses the Zod schemas in this package at runtime.",
     },
@@ -173,6 +180,7 @@ export function buildOpenApiDocument(serverUrl = "http://127.0.0.1:3978"): Recor
       "/api/v1/config/chief-of-staff": { post: { summary: "Set the Chief of Staff profile slug (owner only)" } },
       "/api/v1/jobs/{jobId}/{action}": { post: { summary: "Pause, resume, or run a scheduled job" } },
       "/api/v1/jobs/{jobId}": {
+        get: { summary: "Get one scheduled job" },
         delete: { summary: "Delete a scheduled job" },
         patch: { summary: "Update a scheduled job" },
       },

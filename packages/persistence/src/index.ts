@@ -506,6 +506,27 @@ export class Hermes365Store {
   }
 
   /**
+   * Runs fn inside a single SQLite transaction (BEGIN/COMMIT, ROLLBACK on
+   * throw). For multi-row writes that must land atomically (project import).
+   * Synchronous store: fn must be synchronous.
+   */
+  withTransaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // already rolled back / no active transaction
+      }
+      throw err;
+    }
+  }
+
+  /**
    * Integrity-probes an external SQLite file (e.g. a backup being considered
    * for restore) without touching this store's connection. All node:sqlite
    * access funnels through this class so an experimental-API breakage on a
@@ -665,12 +686,16 @@ export class Hermes365Store {
     const createdAt = now.toISOString();
     const expiresAt = new Date(now.getTime() + input.ttlSeconds * 1000).toISOString();
 
-    this.db
+    // Collision-safe: Hermes can re-emit the same approval id after a stream
+    // reconnect. A plain INSERT would throw and orphan the paused run with
+    // no decidable approval; instead return the existing row unchanged.
+    const inserted = this.db
       .prepare(
         `INSERT INTO approval_requests (
           id, run_id, profile_slug, project_id, action_type, summary, resource_target,
           risk_level, payload_hash, nonce, status, requested_by, expires_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+        ON CONFLICT(id) DO NOTHING`,
       )
       .run(
         id,
@@ -687,6 +712,10 @@ export class Hermes365Store {
         expiresAt,
         createdAt,
       );
+    if (inserted.changes === 0) {
+      const existing = this.getApprovalRequest(id);
+      if (existing) return existing;
+    }
 
     return {
       id,

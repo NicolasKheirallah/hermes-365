@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/png" href="/app/favicon.png" />
     <title>Hermes 365: Agent Collaboration Workspace</title>
     <style>
@@ -47,6 +48,25 @@
       }
       ::-webkit-scrollbar-track {
         background: transparent;
+      }
+      /* Windows High Contrast / forced-colors: selected/hover/active states
+         built from inset box-shadows vanish here; give interactive elements
+         real outlines and ensure text-on-fill pairs use system colors. */
+      @media (forced-colors: active) {
+        :focus-visible {
+          outline: 2px solid Highlight !important;
+          outline-offset: 1px;
+        }
+        ::selection {
+          background: Highlight;
+          color: HighlightText;
+        }
+        [aria-selected="true"],
+        [aria-current="true"],
+        [aria-current="page"] {
+          outline: 1px solid CanvasText;
+          outline-offset: -1px;
+        }
       }
       @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after {

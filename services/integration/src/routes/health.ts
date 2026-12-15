@@ -1,5 +1,5 @@
 import type { VerifiedPrincipal } from "@hermes365/auth";
-import type { AgentProfile, HealthDetailed } from "@hermes365/contracts";
+import { SERVICE_VERSION, type AgentProfile, type HealthDetailed } from "@hermes365/contracts";
 import type { HermesGatewayClient } from "@hermes365/hermes-client";
 import type { Hermes365Store } from "@hermes365/persistence";
 import type { TokenPrices } from "../config.js";
@@ -11,7 +11,6 @@ import type { TunnelProvider } from "../tunnel.js";
  * health + metrics), and the HealthDetailed builder. Pure collaborator:
  * createApiContext wires it with the shared deps.
  */
-const SERVICE_VERSION = "0.1.0";
 
 export interface PersistedTokenUsage {
   inputTokens: number;
@@ -203,6 +202,64 @@ export function createHealthReport(deps: {
     }
   };
 
+  // Ledger aggregates (per-project attribution + estimated cost) are two
+  // GROUP BY scans over the token ledger; health is polled constantly, so
+  // cache them for a short TTL (10s) — staleness bounded and harmless for
+  // cost display, while per-build totals still read fresh above.
+  const computeTokenAggregates = () => {
+    let byProject:
+      | Record<
+          string,
+          {
+            inputTokens: number;
+            outputTokens: number;
+            totalTokens: number;
+            cacheReadTokens: number;
+            cacheWriteTokens: number;
+            reasoningTokens: number;
+            runs: number;
+          }
+        >
+      | undefined;
+    try {
+      const rows = deps.store.tokenUsageByProject();
+      if (rows.length > 0) {
+        byProject = Object.fromEntries(
+          rows.map((r) => [
+            r.projectId ?? "(unattributed)",
+            {
+              inputTokens: r.inputTokens,
+              outputTokens: r.outputTokens,
+              totalTokens: r.totalTokens,
+              cacheReadTokens: r.cacheReadTokens,
+              cacheWriteTokens: r.cacheWriteTokens,
+              reasoningTokens: r.reasoningTokens,
+              runs: r.runs,
+            },
+          ]),
+        );
+      }
+    } catch {
+      byProject = undefined;
+    }
+    let estimatedCost: { estimatedCostUsd: number | null; unpricedRuns: number; unpricedCacheRuns: number };
+    try {
+      estimatedCost = estimateTokenCostUsd(deps.tokenPrices, deps.store.tokenUsageByModel());
+    } catch {
+      estimatedCost = { estimatedCostUsd: null, unpricedRuns: 0, unpricedCacheRuns: 0 };
+    }
+    return { byProject, estimatedCost };
+  };
+  type TokenAggregates = ReturnType<typeof computeTokenAggregates>;
+  let aggregatesCache: { at: number; value: TokenAggregates } | null = null;
+  const getTokenAggregates = (): TokenAggregates => {
+    const t = Date.now();
+    if (!aggregatesCache || t - aggregatesCache.at >= 10_000) {
+      aggregatesCache = { at: t, value: computeTokenAggregates() };
+    }
+    return aggregatesCache.value;
+  };
+
   const buildDetailedHealth: HealthReport["buildDetailedHealth"] = async (principal) => {
     refreshDbIntegrityIfStale();
     const now = new Date().toISOString();
@@ -249,44 +306,10 @@ export function createHealthReport(deps: {
         // Per-project attribution comes from the durable per-run ledger
         // (migration v13); rows recorded before a run's project was known
         // (or for untracked runs) group under "(unattributed)".
-        const byProject = (() => {
-          try {
-            const rows = deps.store.tokenUsageByProject();
-            if (rows.length === 0) return undefined;
-            return Object.fromEntries(
-              rows.map((r) => [
-                r.projectId ?? "(unattributed)",
-                {
-                  inputTokens: r.inputTokens,
-                  outputTokens: r.outputTokens,
-                  totalTokens: r.totalTokens,
-                  cacheReadTokens: r.cacheReadTokens,
-                  cacheWriteTokens: r.cacheWriteTokens,
-                  reasoningTokens: r.reasoningTokens,
-                  runs: r.runs,
-                },
-              ]),
-            );
-          } catch {
-            return undefined;
-          }
-        })();
-        // Estimated dollar cost: operator price table × ledger per-model
-        // tokens. Forward-looking only — rows recorded before model capture
-        // (or models without a configured price) are excluded and counted
-        // as unpriced, never silently zero-priced. Provenance is "estimated"
-        // (AGENTS.md honesty rule); token counts above stay "measured".
-        const estimatedCost = ((): {
-          estimatedCostUsd: number | null;
-          unpricedRuns: number;
-          unpricedCacheRuns: number;
-        } => {
-          try {
-            return estimateTokenCostUsd(deps.tokenPrices, deps.store.tokenUsageByModel());
-          } catch {
-            return { estimatedCostUsd: null, unpricedRuns: 0, unpricedCacheRuns: 0 };
-          }
-        })();
+        // Per-project attribution + estimated dollar cost (TTL-cached
+        // aggregates; see getTokenAggregates). Provenance is "estimated"
+        // for cost (AGENTS.md honesty rule); counts stay "measured".
+        const { byProject, estimatedCost } = getTokenAggregates();
         const costFields = {
           estimatedCostUsd: estimatedCost.estimatedCostUsd,
           costProvenance: (estimatedCost.estimatedCostUsd !== null ? "estimated" : "unavailable") as

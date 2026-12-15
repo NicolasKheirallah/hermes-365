@@ -13,7 +13,7 @@ export function registerM365Routes(app: Express, ctx: ApiContext): void {
 
   // Extended Microsoft Graph routes (Calendar, SharePoint search/read/write, Planner plans/buckets, Teams Activity)
   app.get("/api/v1/m365/calendar/upcoming", requireEntraAuth, async (req: AuthenticatedRequest, res: Response) => {
-    const graphToken = getGraphToken(req, res, ["Calendars.Read"]);
+    const graphToken = await getGraphToken(req, res, ["Calendars.Read"]);
     if (!graphToken) return;
     try {
       const graph = new MicrosoftGraphClient({ accessToken: graphToken });
@@ -25,7 +25,7 @@ export function registerM365Routes(app: Express, ctx: ApiContext): void {
   });
 
   app.get("/api/v1/m365/sharepoint/sites", requireEntraAuth, async (req: AuthenticatedRequest, res: Response) => {
-    const graphToken = getGraphToken(req, res, ["Sites.Read.All"]);
+    const graphToken = await getGraphToken(req, res, ["Sites.Read.All"]);
     if (!graphToken) return;
     try {
       const graph = new MicrosoftGraphClient({ accessToken: graphToken });
@@ -42,7 +42,7 @@ export function registerM365Routes(app: Express, ctx: ApiContext): void {
     requireEntraAuth,
     requireOwner,
     async (req: AuthenticatedRequest, res: Response) => {
-      const graphToken = getGraphToken(req, res, ["User.Read.All"]);
+      const graphToken = await getGraphToken(req, res, ["User.Read.All"]);
       if (!graphToken) return;
       try {
         const graph = new MicrosoftGraphClient({ accessToken: graphToken });
@@ -62,7 +62,7 @@ export function registerM365Routes(app: Express, ctx: ApiContext): void {
         res.status(404).json({ error: "Project not found or no SharePoint site linked" });
         return;
       }
-      const graphToken = getGraphToken(req, res, ["Sites.Selected"]);
+      const graphToken = await getGraphToken(req, res, ["Sites.Selected"]);
       if (!graphToken) return;
       try {
         const graph = new MicrosoftGraphClient({ accessToken: graphToken, allowedSiteIds: [project.sharepointSiteId] });
@@ -84,7 +84,7 @@ export function registerM365Routes(app: Express, ctx: ApiContext): void {
         res.status(404).json({ error: "Project not found or no SharePoint site linked" });
         return;
       }
-      const graphToken = getGraphToken(req, res, ["Sites.Selected"]);
+      const graphToken = await getGraphToken(req, res, ["Sites.Selected"]);
       if (!graphToken) return;
       const parsed = SharePointPublishBodySchema.safeParse(req.body);
       if (!parsed.success) {
@@ -114,7 +114,7 @@ export function registerM365Routes(app: Express, ctx: ApiContext): void {
   );
 
   app.get("/api/v1/m365/planner/plans", requireEntraAuth, async (req: AuthenticatedRequest, res: Response) => {
-    const graphToken = getGraphToken(req, res, ["Tasks.ReadWrite"]);
+    const graphToken = await getGraphToken(req, res, ["Tasks.ReadWrite"]);
     if (!graphToken) return;
     try {
       const graph = new MicrosoftGraphClient({ accessToken: graphToken });
@@ -129,7 +129,7 @@ export function registerM365Routes(app: Express, ctx: ApiContext): void {
     "/api/v1/m365/planner/plans/:planId/buckets",
     requireEntraAuth,
     async (req: AuthenticatedRequest, res: Response) => {
-      const graphToken = getGraphToken(req, res, ["Tasks.ReadWrite"]);
+      const graphToken = await getGraphToken(req, res, ["Tasks.ReadWrite"]);
       if (!graphToken) return;
       try {
         const graph = new MicrosoftGraphClient({ accessToken: graphToken });
@@ -146,7 +146,7 @@ export function registerM365Routes(app: Express, ctx: ApiContext): void {
     requireEntraAuth,
     requireOwner,
     async (req: AuthenticatedRequest, res: Response) => {
-      const graphToken = getGraphToken(req, res, ["TeamsActivity.Send"]);
+      const graphToken = await getGraphToken(req, res, ["TeamsActivity.Send"]);
       if (!graphToken) return;
       const parsed = TeamsActivityNotificationBodySchema.safeParse(req.body);
       if (!parsed.success) {

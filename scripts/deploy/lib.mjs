@@ -110,7 +110,7 @@ export function xmlEscape(value) {
  * placeholder survives (fail closed instead of installing a broken plist).
  */
 export function renderLaunchdPlist(template, { nodePath, repoRoot, homeDir }) {
-  let rendered = String(template)
+  const rendered = String(template)
     .replaceAll("__NODE_PATH__", xmlEscape(nodePath))
     .replaceAll("/ABSOLUTE/PATH/TO/hermes365", xmlEscape(repoRoot))
     .replaceAll("/Users/REPLACE_WITH_USER", xmlEscape(homeDir));

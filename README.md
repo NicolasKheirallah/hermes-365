@@ -11,7 +11,7 @@ The solution ships a personal tab, a configurable channel tab, a single conversa
 ![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.13-339933)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.x%20strict-3178C6)
 ![Fluent UI](https://img.shields.io/badge/Fluent%20UI-v9-0078D4)
-![Teams Manifest](https://img.shields.io/badge/Teams%20manifest-v1.22-5B5FC7)
+![Teams Manifest](https://img.shields.io/badge/Teams%20manifest-v1.25-5B5FC7)
 ![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows-blue)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
@@ -35,7 +35,7 @@ The solution ships a personal tab, a configurable channel tab, a single conversa
 
 ![Node.js 22.13+](https://img.shields.io/badge/Node.js-22.13%2B-green.svg)
 ![pnpm 10+](https://img.shields.io/badge/pnpm-10%2B-orange.svg)
-![Teams manifest 1.22](https://img.shields.io/badge/Teams%20manifest-1.22-blueviolet.svg)
+![Teams manifest 1.25](https://img.shields.io/badge/Teams%20manifest-1.25-blueviolet.svg)
 ![Hermes Agent 0.23.1+](https://img.shields.io/badge/Hermes%20Agent-0.23.1%2B-lightgrey.svg)
 
 ## Applies to
@@ -67,7 +67,7 @@ The solution ships a personal tab, a configurable channel tab, a single conversa
 | 0.1.0-dev | 2026-12-15 | Kanban completion: structured `--json` task list/detail (body, priority, parents/children, comments, runs, events), rich creation (parents, triage, workspace, goal mode), Move-to transitions, batch complete/archive, attachments with secret-file denylist, worker log/context viewers, notify subscriptions, board diagnostics/dispatch/repair, board create/bind/rename/archive, assignee filter, per-column render caps; fixes for icon-prefixed task IDs corrupting every per-task action and a route-ordering shadowing bug that broke all specific task actions |
 | 0.1.0-dev | 2026-12-15 | Hardening & telemetry wave: provider→model dropdowns everywhere (no free-text model entry, delisted-current preservation), server-side session content search across all sessions, per-run token-usage ledger (migration v13) with per-project attribution in health/metrics, atomic backups, unhandled-rejection counter + alert, keyed TTL discovery caches, `/privacy` and `/terms` documents for the Teams manifest, ActivityFire per-recipient retries, Docker corepack pinning, CycloneDX SBOM generation in CI, god-file splits (Hermes CLI bridge, Kanban routes), macOS poll backoff and deferred Keychain reads |
 | 0.2.0 | 2026-12-15 | Design system rounds 1-22 (scorecard ≈8.8/10, independently reviewer-converged): Fluent UI v9 editorial system in Microsoft-default Segoe UI throughout, single-column Home with waiting queue and compact agent presence, Teams tab mode, ultrawide-responsive pages at every width, collapsible Kanban cards, Comfortable/Compact density toggle, command-palette recents, live-region announcements with measured focus management, Graph people-picker for RBAC grants, Brotli compression with async boot pre-warm, TeamsJS framed-context gate; macOS companion safety pass (two-step confirms for approvals/service/secrets, recoverable service start, honest loading/unknown states, accessibility labels, pending-count badge) |
-| 0.3.0 | 2026-12-15 | Teams three-tab release: Workspace, Chief of Staff, and Approvals deep-link tabs (manifest v0.3.0, sideload package in releases/hermes365-teams-app.zip); Kanban board admin completion (diagnostics, dispatch, repair, GC, rename/archive/export/import, default workdir, task reassign with reclaim); full API wiring (109/109 client methods, OpenAPI parity at 111 paths); SharePoint folder browsing e2e coverage |
+| 0.3.0 | 2026-12-15 | Teams three-tab release: Workspace, Chief of Staff, and Approvals deep-link tabs (manifest v0.3.0, sideload package in releases/hermes365-teams-app.zip); Kanban board admin completion (diagnostics, dispatch, repair, GC, rename/archive/export/import, default workdir, task reassign with reclaim); full API wiring (109/109 client methods, OpenAPI parity at 111 paths — 120 paths / 135 operations at last recount, guarded by method-level parity test); SharePoint folder browsing e2e coverage |
 
 ## Minimal path to awesome
 
@@ -172,7 +172,7 @@ Every page and main function, captured from the standalone web app against fixtu
 
 | Keyboard shortcuts | Approvals (dark theme) |
 |---|---|
-| ![Keyboard shortcuts](docs/assets/shortcuts-dialog.png)<br><br>**Keyboard shortcuts** — the `?` dialog listing every shell shortcut. | ![Approval center in the dark theme](docs/assets/approvals-dark.png)<br><br>**Approvals, dark theme** — every page ships light, dark, and high-contrast themes synced to Teams. |
+| ![Keyboard shortcuts](docs/assets/shortcuts-dialog.png)<br><br>**Keyboard shortcuts** — the `?` dialog listing every shell shortcut. | ![Approval center in the dark theme](docs/assets/approvals-dark.png)<br><br>**Approvals, dark theme** — every page ships light and dark themes synced to Teams, with high-contrast verified on Home/Diagnostics (theme follows the Teams host). |
 
 ### Dark theme
 
@@ -268,7 +268,7 @@ The raw Hermes gateway, the SQLite database, and the loopback diagnostics port (
 | Command | What it proves |
 |---|---|
 | `pnpm test` | Mocked unit and contract tests (Vitest), incl. real-HTTP client↔service contract tests. These do not validate a real Microsoft 365 tenant. |
-| `pnpm exec vitest run --coverage` | Coverage ratchet against per-package floors |
+| `pnpm test:coverage` | Coverage ratchet against per-package floors |
 | `pnpm test:e2e` | Playwright browser tests against fixture-mocked APIs (accessibility axe checks included) |
 | `pnpm test:live` | Smoke checks against your running service and real local Hermes gateway |
 | `cd apps/macos && swift test` | macOS companion unit tests |

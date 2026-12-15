@@ -74,6 +74,11 @@ export function createIntegrationApp(deps: IntegrationAppDeps): {
     const corr = (req.headers["x-correlation-id"] as string | undefined) || randomUUID();
     req.correlationId = corr;
     res.setHeader("X-Correlation-Id", corr);
+    // HSTS whenever the public ingress is TLS (tunnel mode); loopback-only
+    // http deployments gain nothing and browsers ignore it there anyway.
+    if (deps.config.tunnelProvider !== "none") {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
@@ -124,10 +129,10 @@ export function createIntegrationApp(deps: IntegrationAppDeps): {
     }
   };
   const hits = new Map<string, { count: number; resetAt: number }>();
-  const oidHits = new Map<string, { count: number; resetAt: number }>();
+  // (Per-OID limiting lives in routes/auth-guards.ts; this IP map is the only
+  // rate-limit state owned here.)
   const sweepTimer = setInterval(() => {
     sweepWindowMap(hits);
-    sweepWindowMap(oidHits);
   }, 60_000);
   sweepTimer.unref?.();
   const rateLimitExceeded = (
@@ -243,7 +248,7 @@ export function createIntegrationApp(deps: IntegrationAppDeps): {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="robots" content="noindex" />
 <title>${title} — Hermes 365</title>
-<style>body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.6;color:#242424}h1{font-size:24px}h2{font-size:17px;margin-top:28px}</style>
+<style>body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.6;color:#242424}h1{font-size:24px}h2{font-size:17px;margin-top:28px}@media (prefers-color-scheme: dark){body{color:#e0e0e0;background:#1b1b1f}}@media (forced-colors: active){body{background:Canvas;color:CanvasText}}</style>
 </head>
 <body>
 <h1>${title}</h1>

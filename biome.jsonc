@@ -12,6 +12,14 @@
   },
   "overrides": [
     {
+      // Provisioning scripts are linted (see files.includes) but not
+      // formatter-managed: they predate the formatter and churning their
+      // layout wholesale would obscure real diffs. New scripts should be
+      // written formatted; remove this when the tree is normalized.
+      "includes": ["scripts/**", "apps/setup-ui/server.mjs"],
+      "formatter": { "enabled": false }
+    },
+    {
       "includes": ["packages/*/src/**", "services/*/src/**", "apps/web/src/**"],
       "linter": {
         "rules": {
@@ -27,6 +35,8 @@
       "packages/*/src/**",
       "services/*/src/**",
       "apps/web/src/**",
+      "apps/setup-ui/server.mjs",
+      "scripts/**",
       "tests/**",
       "!packages/*/src/**/*.test.ts"
     ]

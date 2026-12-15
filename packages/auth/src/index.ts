@@ -139,8 +139,10 @@ export class EntraJwtVerifier {
         algorithms: ["RS256"],
       });
       payload = result.payload as Record<string, unknown>;
-    } catch (err) {
-      throw new AuthenticationError(`Invalid Entra JWT: ${err instanceof Error ? err.message : "verification failed"}`);
+    } catch {
+      // Generic client-facing message: jose error detail (which failure,
+      // expected issuer/audience values) must not leak to callers.
+      throw new AuthenticationError("Invalid Entra JWT.");
     }
 
     const oid = typeof payload.oid === "string" ? payload.oid : undefined;

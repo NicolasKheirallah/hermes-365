@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
+import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { HealthDetailed, AgentProfile } from "@hermes365/contracts";
 import {
   type AllowlistPolicy,
@@ -36,6 +37,15 @@ export interface AuthenticatedRequest extends Request {
   correlationId?: string;
 }
 
+/** Claims of a cryptographically verified delegated Graph token. */
+export interface GraphTokenClaims {
+  oid?: unknown;
+  exp?: unknown;
+  aud?: unknown;
+  scp?: unknown;
+  [claim: string]: unknown;
+}
+
 export interface IntegrationAppDeps {
   config: IntegrationConfig;
   store: Hermes365Store;
@@ -53,6 +63,12 @@ export interface IntegrationAppDeps {
   /** Optional Kanban watcher health source for /system/metrics (wired in index.ts). */
   getKanbanWatcherState?: () => KanbanWatcherState | null;
   verifyBotRequest?: (req: Request) => Promise<void>;
+  /**
+   * Cryptographic verifier for delegated Graph tokens (signature + issuer +
+   * expiry via the tenant JWKS). Injectable for tests; production always
+   * uses the Entra remote JWKS default. Throws on any verification failure.
+   */
+  verifyGraphToken?: (token: string) => Promise<GraphTokenClaims>;
 }
 
 export interface ApiAuthContext {
@@ -99,7 +115,11 @@ export interface ApiHealthContext {
 export interface ApiContext {
   deps: IntegrationAppDeps;
   auditMutation: (req: AuthenticatedRequest, action: string, target: string, projectId?: string | null) => void;
-  getGraphToken: (req: AuthenticatedRequest, res: Response, requiredScopes?: readonly string[]) => string | null;
+  getGraphToken: (
+    req: AuthenticatedRequest,
+    res: Response,
+    requiredScopes?: readonly string[],
+  ) => Promise<string | null>;
   auth: ApiAuthContext;
   events: ApiEventContext;
   approvals: ApiApprovalContext;
@@ -164,21 +184,39 @@ export function createApiContext(deps: IntegrationAppDeps): ApiContext {
   // Real-time SSE Event Bus broadcasting cross-surface updates to all open Teams Tabs
   const sseClients = new Set<Response>();
   const sseByOid = new Map<string, Set<Response>>();
+  // Approval events carry ids/profile slugs for the deciding owner; viewers
+  // and collaborators must not receive them on the shared bus (the approvals
+  // list already strips nonces for non-owners). Other event types stay
+  // workspace-global as before.
+  const isOwnerOid = (oid: string): boolean => {
+    const role = deps.store.getPrincipal(oid)?.role;
+    if (role) return role === "owner";
+    return deps.config.allowedUserOids.some((o) => o.toLowerCase() === oid.toLowerCase());
+  };
   const broadcastEvent = (event: { type: string; payload: Record<string, unknown> }) => {
     const line = `event: ${event.type}\ndata: ${JSON.stringify({ ...event, timestamp: new Date().toISOString() })}\n\n`;
-    for (const client of sseClients) {
+    const recipients: Set<Response> = event.type.startsWith("approval.")
+      ? new Set([...sseByOid.entries()].filter(([oid]) => isOwnerOid(oid)).flatMap(([, set]) => [...set]))
+      : sseClients;
+    const evict = (client: Response): void => {
+      sseClients.delete(client);
+      for (const [oid, set] of sseByOid) {
+        if (set.delete(client) && set.size === 0) sseByOid.delete(oid);
+      }
+    };
+    for (const client of recipients) {
       try {
         // Backpressure guard: a wedged client (suspended tab, half-open
         // socket) must not accumulate unbounded buffered writes. End it so
         // the client reconnects and resyncs from a fresh snapshot.
         if (client.writableLength > 1_000_000) {
           client.end();
-          sseClients.delete(client);
+          evict(client);
           continue;
         }
         client.write(line);
       } catch {
-        sseClients.delete(client);
+        evict(client);
       }
     }
     if (event.type === "approval.created") {
@@ -221,62 +259,80 @@ export function createApiContext(deps: IntegrationAppDeps): ApiContext {
     enableRetry: deps.enableApprovalForwardRetry,
   });
 
-  // Delegated Graph token must belong to the authenticated principal
-  // (claim-level binding; Microsoft Graph remains the cryptographic verifier).
-  const getGraphToken = (
+  // Delegated Graph token verification: RS256 signature + tenant issuer +
+  // expiry via the Entra JWKS (default verifier), then claim-level binding
+  // to the authenticated principal (oid/audience/scopes). The claim binding
+  // runs only on cryptographically verified claims — unverified base64
+  // claims would be forgeable by any authenticated principal.
+  let graphJwks: ReturnType<typeof createRemoteJWKSet> | undefined;
+  const defaultVerifyGraphToken = async (rawToken: string): Promise<GraphTokenClaims> => {
+    graphJwks ??= createRemoteJWKSet(
+      new URL(`https://login.microsoftonline.com/${deps.config.entraTenantId}/discovery/v2.0/keys`),
+    );
+    const { payload } = await jwtVerify(rawToken, graphJwks, {
+      issuer: `https://login.microsoftonline.com/${deps.config.entraTenantId}/v2.0`,
+      algorithms: ["RS256"],
+    });
+    return payload as GraphTokenClaims;
+  };
+  const verifyGraphToken = deps.verifyGraphToken ?? defaultVerifyGraphToken;
+
+  const getGraphToken = async (
     req: AuthenticatedRequest,
     res: Response,
     requiredScopes?: readonly string[],
-  ): string | null => {
+  ): Promise<string | null> => {
     const token = req.headers["x-graph-access-token"];
     if (typeof token !== "string" || !token.trim()) {
       res.status(401).json({ error: "Delegated X-Graph-Access-Token header required" });
       return null;
     }
-    // Fail closed: require a parseable JWT bound to this principal.
-    // (Graph remains the cryptographic verifier; this prevents token swapping.)
+    // Fail closed: require a signature-verified JWT bound to this principal.
     // Binding failures log only the failing claim category (never token
     // material or claim values beyond the public audience identifier) so a
     // live 403 can be diagnosed from server logs alone.
-    let bindingFailure: "malformed" | "oid_mismatch" | "audience" | "expired" | "scope" | null = null;
+    let bindingFailure: "malformed" | "signature" | "oid_mismatch" | "audience" | "expired" | "scope" | null = null;
     let tokenAudience: string | undefined;
     try {
       const parts = token.trim().split(".");
       if (parts.length !== 3 || !parts[1] || !req.principal) {
         bindingFailure = "malformed";
       } else {
-        const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as {
-          oid?: unknown;
-          exp?: unknown;
-          aud?: unknown;
-          scp?: unknown;
-        };
-        const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-        tokenAudience = audiences.find((a): a is string => typeof a === "string");
-        // Entra issues Graph v2 tokens with either the URL audience or
-        // Graph's well-known application GUID (verified live 2026-12-15:
-        // aud=00000003-0000-0000-c000-000000000000 was rejected here while
-        // every other claim matched). Both forms name only Graph.
-        const isGraphAudience = audiences.some(
-          (a) =>
-            a === "https://graph.microsoft.com" ||
-            a === "https://graph.microsoft.com/" ||
-            a === "00000003-0000-0000-c000-000000000000",
-        );
-        if (typeof payload.oid !== "string" || payload.oid.toLowerCase() !== req.principal.oid.toLowerCase()) {
-          bindingFailure = "oid_mismatch";
-        } else if (!isGraphAudience) {
-          bindingFailure = "audience";
-        } else if (typeof payload.exp !== "number" || payload.exp * 1000 <= Date.now()) {
-          bindingFailure = "expired";
-        } else if (requiredScopes && requiredScopes.length > 0) {
-          // Defense in depth: the route's required delegated scopes must be
-          // present in the token's scp claim (space-separated in v2 tokens).
-          // Graph remains the enforcer of record; this stops a token minted
-          // for one surface (e.g. Mail.ReadWrite) being replayed at another
-          // (e.g. SharePoint publish) from this service.
-          const granted = new Set(typeof payload.scp === "string" ? payload.scp.split(/\s+/).filter(Boolean) : []);
-          if (!requiredScopes.every((s) => granted.has(s))) bindingFailure = "scope";
+        let claims: GraphTokenClaims | null = null;
+        try {
+          claims = await verifyGraphToken(token.trim());
+        } catch {
+          bindingFailure = "signature";
+        }
+        if (claims !== null) {
+          const { oid, exp, aud, scp } = claims;
+          const audiences = Array.isArray(aud) ? aud : [aud];
+          tokenAudience = audiences.find((a): a is string => typeof a === "string");
+          // Entra issues Graph v2 tokens with either the URL audience or
+          // Graph's well-known application GUID (verified live 2026-12-15:
+          // aud=00000003-0000-0000-c000-000000000000 was rejected here while
+          // every other claim matched). Both forms name only Graph.
+          const isGraphAudience = audiences.some(
+            (a) =>
+              a === "https://graph.microsoft.com" ||
+              a === "https://graph.microsoft.com/" ||
+              a === "00000003-0000-0000-c000-000000000000",
+          );
+          if (typeof oid !== "string" || oid.toLowerCase() !== req.principal.oid.toLowerCase()) {
+            bindingFailure = "oid_mismatch";
+          } else if (!isGraphAudience) {
+            bindingFailure = "audience";
+          } else if (typeof exp !== "number" || exp * 1000 <= Date.now()) {
+            bindingFailure = "expired";
+          } else if (requiredScopes && requiredScopes.length > 0) {
+            // Defense in depth: the route's required delegated scopes must be
+            // present in the token's scp claim (space-separated in v2 tokens).
+            // Graph remains the enforcer of record; this stops a token minted
+            // for one surface (e.g. Mail.ReadWrite) being replayed at another
+            // (e.g. SharePoint publish) from this service.
+            const granted = new Set(typeof scp === "string" ? scp.split(/\s+/).filter(Boolean) : []);
+            if (!requiredScopes.every((s) => granted.has(s))) bindingFailure = "scope";
+          }
         }
       }
     } catch {

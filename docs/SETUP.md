@@ -170,7 +170,7 @@ Trigger a hot SQLite backup anytime via `POST /api/v1/system/backup`. Use the Di
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `Schema validation failed at 'nestedAppAuthInfo'` | Template targets manifest schema `1.22` (GA schema defines `nestedAppAuthInfo`); older/preview-era validation behaved differently | Keep `manifestVersion: "1.22"` and `webApplicationInfo.nestedAppAuthInfo` in `apps/teams/manifest.template.json`; see `docs/adr/0001` for the validation history. |
+| `Schema validation failed at 'nestedAppAuthInfo'` | Template targets manifest schema `1.25` (GA schema defines `nestedAppAuthInfo` and `supportsChannelFeatures`); older/preview-era validation behaved differently | Keep `manifestVersion: "1.25"` and `webApplicationInfo.nestedAppAuthInfo` in `apps/teams/manifest.template.json`; see `docs/adr/0001` for the validation history. |
 | `Update your manifest to include supportsChannelFeatures=tier1` | Required for channel-capable Teams apps | Keep `"supportsChannelFeatures": "tier1"` in `manifest.template.json`. |
 | Unstyled HTML or black text in Teams tab | CSP blocking Fluent UI v9 Griffel `<style>` tags | Ensure `style-src 'self' 'unsafe-inline'` is set in `services/integration/src/app.ts`. |
 | `HTTP 401` on `/p/<profile>/v1/runs` | Profile `.env` missing matching `API_SERVER_KEY` | Add the same `API_SERVER_KEY` to `~/.hermes/profiles/<slug>/.env`. |

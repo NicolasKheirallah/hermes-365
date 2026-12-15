@@ -29,7 +29,7 @@ if (raw.includes("${")) {
 }
 
 mkdirSync(outDir, { recursive: true });
-writeFileSync(outPath, JSON.stringify(parsed, null, 2) + "\n", "utf8");
+writeFileSync(outPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
 
 for (const icon of ["color.png", "outline.png"]) {
   const src = resolve("apps/teams", icon);

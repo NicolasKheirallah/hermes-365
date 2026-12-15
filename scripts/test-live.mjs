@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 /**
- * Live integration smoke harness (pnpm test:live).
+ * Live SMOKE harness (pnpm test:live) — explicitly NOT full live verification.
  * Validates the real local Hermes 365 integration service, loopback diagnostics,
  * Hermes gateway reachability, and public ingress health without mutating state.
+ * Does NOT prove: valid-Entra-token acceptance (opt-in via HERMES365_LIVE_TOKEN,
+ * below), Bot webhook round-trip, Graph calls, or Teams delivery. Those need a
+ * real tenant and are listed in docs/SETUP.md as manual verification steps.
  */
 
 const localBase = process.env.HERMES365_LOCAL_URL || "http://127.0.0.1:3978";
@@ -28,6 +31,12 @@ async function check(name, fn) {
     console.error(`FAIL  ${name}: ${err instanceof Error ? err.message : String(err)}`);
     return false;
   }
+}
+
+/** Labelled skip: neither pass nor fail (excluded from the exit-code tally). */
+function skip(name, why) {
+  console.log(`SKIP  ${name}: ${why}`);
+  return null;
 }
 
 async function main() {
@@ -75,9 +84,37 @@ async function main() {
     })
   );
 
-  const passed = results.filter(Boolean).length;
-  console.log(`\nLive verification: ${passed}/${results.length} checks passed.`);
-  process.exit(passed === results.length ? 0 : 1);
+  // Opt-in authenticated check: mint a real Entra token for the SPA client
+  // (browser MSAL session) and pass it as HERMES365_LIVE_TOKEN.
+  const liveToken = process.env.HERMES365_LIVE_TOKEN || "";
+  if (liveToken) {
+    results.push(
+      await check("Authenticated GET /api/v1/agents with live Entra token", async () => {
+        const res = await fetch(`${localBase}/api/v1/agents`, {
+          headers: { Authorization: `Bearer ${liveToken}` },
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = await res.json();
+        return `${Array.isArray(body.agents) ? body.agents.length : "?"} agents`;
+      }),
+    );
+  } else {
+    results.push(skip("Authenticated GET /api/v1/agents", "set HERMES365_LIVE_TOKEN to a real Entra access token"));
+  }
+
+  results.push(
+    await check("Readiness /readyz", async () => {
+      const res = await fetch(`${localBase}/readyz`);
+      const body = await res.json().catch(() => ({}));
+      if (res.status !== 200 && res.status !== 503) throw new Error(`HTTP ${res.status}`);
+      return `HTTP ${res.status} ready=${body.ready === true}`;
+    }),
+  );
+
+  const counted = results.filter((r) => r !== null);
+  const passed = counted.filter(Boolean).length;
+  console.log(`\nLive smoke: ${passed}/${counted.length} checks passed (${results.length - counted.length} skipped).`);
+  process.exit(passed === counted.length ? 0 : 1);
 }
 
 main();

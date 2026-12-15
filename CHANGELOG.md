@@ -1,0 +1,61 @@
+# Changelog
+
+Version history for Hermes 365. The single source of truth for the reported
+service version is the root `package.json` (`SERVICE_VERSION` in
+`@hermes365/contracts`, kept in parity by test).
+
+## 0.3.0 — 2026-12-15
+
+Teams three-tab release: Workspace, Chief of Staff, and Approvals deep-link
+tabs (manifest v0.3.0, sideload package in `releases/hermes365-teams-app.zip`);
+Kanban board admin completion (diagnostics, dispatch, repair, GC,
+rename/archive/export/import, default workdir, task reassign with reclaim);
+full API wiring (109/109 client methods, OpenAPI parity — 120 paths / 135
+operations at last recount, guarded by a method-level parity test);
+SharePoint folder browsing e2e coverage.
+
+## 0.2.0 — 2026-12-15
+
+Design system rounds 1-22 (scorecard ≈8.8/10, independently reviewer-converged):
+Fluent UI v9 editorial system in Microsoft-default Segoe UI throughout,
+single-column Home with waiting queue and compact agent presence, Teams tab
+mode, ultrawide-responsive pages at every width, collapsible Kanban cards,
+Comfortable/Compact density toggle, command-palette recents, live-region
+announcements with measured focus management, Graph people-picker for RBAC
+grants, Brotli compression with async boot pre-warm, TeamsJS framed-context
+gate; macOS companion safety pass (two-step confirms for approvals/service/
+secrets, recoverable service start, honest loading/unknown states,
+accessibility labels, pending-count badge).
+
+## 0.1.0-dev — 2026-12-15
+
+- Knowledge & Microsoft 365 deep dive: SharePoint folder browsing with
+  breadcrumbs, decision deletion (two-step confirm), calendar native-shape
+  normalization and 30-day `calendarView` window with truncation surfacing,
+  Outlook draft web links, owner-gated M365 writes in UI, and live fixes for
+  Graph token audience (`aud` GUID form) binding, per-route `scp` scope
+  enforcement, and 429 GET retries.
+- Kanban completion: structured `--json` task list/detail (body, priority,
+  parents/children, comments, runs, events), rich creation (parents, triage,
+  workspace, goal mode), Move-to transitions, batch complete/archive,
+  attachments with secret-file denylist, worker log/context viewers, notify
+  subscriptions, board diagnostics/dispatch/repair, board
+  create/bind/rename/archive, assignee filter, per-column render caps; fixes
+  for icon-prefixed task IDs corrupting every per-task action and a
+  route-ordering shadowing bug that broke all specific task actions.
+- Hardening & telemetry wave: provider→model dropdowns everywhere
+  (no free-text model entry, delisted-current preservation), server-side
+  session content search across all sessions, per-run token-usage ledger
+  (migration v13) with per-project attribution in health/metrics, atomic
+  backups, unhandled-rejection counter + alert, keyed TTL discovery caches,
+  `/privacy` and `/terms` documents for the Teams manifest, ActivityFire
+  per-recipient retries, Docker corepack pinning, CycloneDX SBOM generation
+  in CI, god-file splits (Hermes CLI bridge, Kanban routes), macOS poll
+  backoff and deferred Keychain reads.
+
+## 0.1.0 — December 2026
+
+Initial release: Teams personal and channel tabs, bot, Adaptive Card
+approvals, message extensions, Chief of Staff selection, session history,
+skills, memory and artifacts browser, Kanban task drawer, M365 panels,
+macOS companion, Windows tray script.

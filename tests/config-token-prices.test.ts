@@ -7,6 +7,8 @@ function envWithPrices(raw: string | undefined): NodeJS.ProcessEnv {
     ENTRA_CLIENT_ID: "22222222-2222-2222-2222-222222222222",
     ALLOWED_USER_OIDS: "33333333-3333-3333-3333-333333333333",
     HERMES_API_SERVER_KEY: "test-key-at-least-16-chars",
+    // Loopback-only: default http://127.0.0.1 public URL is legal only with tunnel off.
+    TUNNEL_PROVIDER: "none",
     ...(raw !== undefined ? { HERMES365_TOKEN_PRICES_JSON: raw } : {}),
   };
 }

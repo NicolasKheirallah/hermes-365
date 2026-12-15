@@ -1,6 +1,6 @@
 # Hermes 365: System Architecture
 
-**Version:** 0.1.0.  
+**Version:** 0.3.0 (single source: root `package.json`; reported version is `SERVICE_VERSION` in `@hermes365/contracts`, parity-tested).  
 **Target Runtime:** macOS 14+ and Windows 11 (local-first) + Microsoft Teams (Desktop, Web, Mobile).  
 **Upstream Runtime:** Stock `Hermes Agent` (`>= v0.23.1`, zero-fork).
 
@@ -152,7 +152,7 @@ Every incoming request must resolve to an explicit, authorized `ProjectContext`.
 hermes365/
 ├── apps/
 │   ├── web/                 # Shared React 19 + Fluent UI v9 SPA (Teams Tab + Standalone Web)
-│   ├── teams/               # Teams App Manifest v1.22, icons, packaging scripts
+│   ├── teams/               # Teams App Manifest v1.25, icons, packaging scripts
 │   ├── macos/               # Native SwiftUI/AppKit menu bar companion (SwiftPM)
 │   └── setup-ui/            # Loopback-only first-run setup wizard (127.0.0.1, per-launch token)
 ├── services/
@@ -189,5 +189,5 @@ hermes365/
 
 - **Durable Idempotency:** Every Teams activity ID and card action ID is deduplicated in SQLite; Hermes runs use `Idempotency-Key`.
 - **Mac Sleep & Tunnel Recovery:** Integration service monitors Hermes gateway health and tunnel reachability independently. On wake/reconnect, active runs are reconciled via `GET /v1/runs/{run_id}` and pending approvals are re-synced. When offline, Teams receives an explicit unavailable state rather than silent drops or fabricated progress.
-- **Honest Observability:** Health counts are tagged `measured` (from Hermes/SQLite). Token usage is measured from Hermes run-completion payloads when the gateway reports them. This covers web, Teams bot, and discussion streams. The service persists it locally. It exposes token usage as `tokenUsage` with `measured`/`unavailable` provenance. Dollar cost remains unreported because no pricing source exists. Structured JSON logs (stderr/stdout, `HERMES365_LOG_LEVEL`) are emitted by the integration service. There is no separate observability package.
+- **Honest Observability:** Health counts are tagged `measured` (from Hermes/SQLite). Token usage is measured from Hermes run-completion payloads when the gateway reports them. This covers web, Teams bot, and discussion streams. The service persists it locally. It exposes token usage as `tokenUsage` with `measured`/`unavailable` provenance. Dollar cost is an **estimate** (`costProvenance: estimated`) computed only when the operator configures a price table (`HERMES365_TOKEN_PRICES_JSON`, USD per 1K tokens by exact model id); unpriced and unpriced-cache runs are counted and disclosed (`unpricedRuns`/`unpricedCacheRuns`), never silently priced at zero. Structured JSON logs (stderr/stdout, `HERMES365_LOG_LEVEL`) are emitted by the integration service. There is no separate observability package.
 - **Ledger & Pushed Alerts:** Per-run token usage lands in a durable ledger (migration v13: input/output/cache-read/cache-write/reasoning tokens per run, deduped on run id across restarts) feeding by-profile/by-project aggregates plus a filtered owner query (`GET /api/v1/system/token-usage`); recorder aggregates remain authoritative over the ledger. `/system/metrics` computes threshold alerts (DB integrity, backup freshness, dead-lettered approvals, Kanban watcher failures, unhandled-rejection storms) on demand, and a 60s evaluator reuses the same computation to broadcast `system.alert` and audit `system.alert_raised`/`system.alert_resolved` on transitions only. External Kanban changes made outside the service are detected by a 30s stats-fingerprint poll bridged with native `hermes kanban watch` activity hints (watch children capped via `HERMES365_KANBAN_WATCH_MAX_BOARDS`). Approval creation also fires an app-permission Teams activity ping (ActivityFire) to env ∪ owner-principal recipients with bounded per-recipient retries. Database restore is staged (integrity-verified copy beside the live DB) and applied at next startup before the store opens.

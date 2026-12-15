@@ -40,10 +40,9 @@ export class BotFrameworkJwtVerifier {
         audience: this.botAppId,
         algorithms: ["RS256"],
       });
-    } catch (err) {
-      throw new AuthenticationError(
-        `Invalid Bot Framework JWT: ${err instanceof Error ? err.message : "verification failed"}`,
-      );
+    } catch {
+      // Generic client-facing message: jose error detail must not leak.
+      throw new AuthenticationError("Invalid Bot Framework JWT.");
     }
   }
 }

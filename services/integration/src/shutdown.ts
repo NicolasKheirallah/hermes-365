@@ -7,6 +7,10 @@
  */
 export interface ClosableServer {
   close(callback?: (error?: Error) => void): void;
+  /** Drop idle keep-alive connections so close() can complete (Node >=18.2). */
+  closeIdleConnections?: () => void;
+  /** Force-close every remaining connection (e.g. long-lived SSE streams). */
+  closeAllConnections?: () => void;
 }
 
 export interface ShutdownDeps {
@@ -17,22 +21,64 @@ export interface ShutdownDeps {
   log: (level: "info" | "error", event: string, fields?: Record<string, unknown>) => void;
   /** Force-exit backstop when a server close never completes (default 5s). */
   forceExitMs?: number;
+  /**
+   * Grace period for in-flight requests before remaining connections are
+   * force-closed so long-lived SSE streams cannot hang the drain
+   * (default 2s, capped below forceExitMs).
+   */
+  drainGraceMs?: number;
 }
 
-export function createShutdownHandler(deps: ShutdownDeps): (signal: string) => Promise<void> {
+export function createShutdownHandler(deps: ShutdownDeps): (signal: string, exitCode?: number) => Promise<void> {
   let shuttingDown = false;
   const closeServer = (s: ClosableServer): Promise<void> =>
     new Promise((resolve) => {
       s.close(() => resolve());
     });
-  return async (signal: string): Promise<void> => {
-    if (shuttingDown) return;
+  // A crash (uncaughtException, exitCode 1) arriving mid-drain must upgrade
+  // the pending exit code, not be swallowed by idempotency.
+  let pendingExitCode = 0;
+  return async (signal: string, exitCode = 0): Promise<void> => {
+    if (shuttingDown) {
+      pendingExitCode = Math.max(pendingExitCode, exitCode);
+      return;
+    }
     shuttingDown = true;
+    pendingExitCode = exitCode;
     deps.log("info", "server.shutting_down", { signal });
-    const force = setTimeout(() => deps.exit(1), deps.forceExitMs ?? 5_000);
+    const forceExitMs = deps.forceExitMs ?? 5_000;
+    const force = setTimeout(() => deps.exit(1), forceExitMs);
     force.unref?.();
-    deps.stopWatcher();
-    await Promise.allSettled(deps.servers.map(closeServer));
+    try {
+      deps.stopWatcher();
+    } catch (err) {
+      // One failing stop (e.g. a wedged watcher entry) must not abort the
+      // drain: servers and store still close below.
+      deps.log("error", "server.stop_watcher_failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    const closing = Promise.allSettled(deps.servers.map(closeServer));
+    // SSE streams and keep-alive sockets never finish on their own; after the
+    // grace window, force-close them so server.close() settles and a normal
+    // SIGTERM/SIGINT drains with exit 0 instead of hitting the backstop.
+    const graceMs = Math.min(deps.drainGraceMs ?? 2_000, forceExitMs);
+    const grace = setTimeout(() => {
+      for (const s of deps.servers) {
+        try {
+          s.closeIdleConnections?.();
+          s.closeAllConnections?.();
+        } catch {
+          // A broken close must not break the drain sequence.
+        }
+      }
+    }, graceMs);
+    grace.unref?.();
+    try {
+      await closing;
+    } finally {
+      clearTimeout(grace);
+    }
     try {
       deps.closeStore();
     } catch (err) {
@@ -43,7 +89,7 @@ export function createShutdownHandler(deps: ShutdownDeps): (signal: string) => P
       });
     } finally {
       clearTimeout(force);
-      deps.exit(0);
+      deps.exit(pendingExitCode);
     }
   };
 }

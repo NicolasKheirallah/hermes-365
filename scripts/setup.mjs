@@ -646,8 +646,8 @@ async function stageHermes(ctx) {
   const repoKey = getEnv(ctx, "HERMES_API_SERVER_KEY");
   const usable = (k) => k.length >= 16 && !isPlaceholderValue(k);
 
-  let key = usable(repoKey) ? repoKey : usable(existingKey) ? existingKey : randomBytes(32).toString("hex");
-  let generated = !(usable(repoKey) || usable(existingKey));
+  const key = usable(repoKey) ? repoKey : usable(existingKey) ? existingKey : randomBytes(32).toString("hex");
+  const generated = !(usable(repoKey) || usable(existingKey));
   if (usable(repoKey) && usable(existingKey) && repoKey !== existingKey) {
     warn("Hermes API_SERVER_KEY differs from the key in .env. Syncing Hermes profiles to match .env (this rotates the gateway key; other clients must use the new key from .env).");
     if (!ctx.dryRun && !(await ctx.prompter.confirm("Rotate the Hermes gateway key to match .env?", { defaultYes: true }))) {
@@ -1336,7 +1336,7 @@ async function stageVerify(ctx) {
 
   if (ctx.mode !== "loopback") {
     const pub = getEnv(ctx, "HERMES365_PUBLIC_BASE_URL");
-    if (pub && pub.startsWith("https://")) {
+    if (pub?.startsWith("https://")) {
       const pubHealth = await fetchText(`${pub}/healthz`, { timeoutMs: 8000 });
       const passed = pubHealth.status === 200;
       line(`  ${passed ? "✓" : "⚠"} Public URL (${pub}/healthz): HTTP ${pubHealth.status || "unreachable"}${passed ? "" : " (may lag tunnel/DNS; re-check in a minute)"}`);
@@ -1435,7 +1435,7 @@ async function runUninstall(ctx) {
         else say(`not present, skipping: ${s.label}`);
       } else if (s.kind === "remove-data") {
         // Safety rail: only ever delete a directory literally named .hermes365.
-        if (s.path && s.path.endsWith("/.hermes365") && s.path !== "/.hermes365") {
+        if (s.path?.endsWith("/.hermes365") && s.path !== "/.hermes365") {
           rmSync(s.path, { recursive: true, force: true });
           ok(`deleted data directory ${s.path}`);
         } else {

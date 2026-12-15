@@ -5,7 +5,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
   type Dirent,
 } from "node:fs";
@@ -130,7 +132,21 @@ export function writeHermesMemory(options: {
   // Refuse to follow a planted symlink at the final component.
   if (existsSync(target) && lstatSync(target).isSymbolicLink()) return null;
 
-  writeFileSync(target, options.content, "utf8");
+  // Atomic publish: write a sibling temp file, then rename over the target
+  // so a crash mid-write can never truncate MEMORY.md/USER.md in place.
+  // (Hermes owns these files; a torn write would corrupt agent memory.)
+  const tmpTarget = `${target}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    writeFileSync(tmpTarget, options.content, "utf8");
+    renameSync(tmpTarget, target);
+  } catch (err) {
+    try {
+      unlinkSync(tmpTarget);
+    } catch {
+      // best-effort cleanup
+    }
+    throw err;
+  }
   const stat = statSync(target);
   return {
     name: options.fileName,

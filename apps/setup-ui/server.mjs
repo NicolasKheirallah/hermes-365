@@ -214,6 +214,7 @@ async function collectState() {
 let activeRun = null; // { child, killTimer } | null
 let stateCache = null; // { at, state }: 3s TTL; ?fresh=1 bypasses (Re-check button). Detection spawns ~6 tool probes, dominated by the slowest CLI startup.
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching ESC is the point — strips ANSI color codes from spawned CLI output.
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 const STAGE_RE = /Stage (\d+)\/(\d+) · (.+)$/;
 

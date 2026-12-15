@@ -251,3 +251,11 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   residue (functional, 36px+ targets, labeled). Committed and pushed.
   Mean ≈8.8 (R32 reviewer 8.80). Goal remains ACTIVE: AT walkthrough,
   live Teams host, real-network perf frontier unchanged.
+- Round 34 (2026-12-15): Compact-density light sweep (seeded localStorage,
+  first clean light captures): no overflow/clipping, axe clean (tabster
+  sentinel excluded per project gate). Defect: zoom 0.88 shrank 36px-layout
+  controls to 31.7px rendered (≥24 WCAG floor but below house 36). Fixed by
+  raising measured offenders to 41px layout (Home small buttons, prompt
+  input, Brief/Skills 44px; Agents tabs/sort/filter 41px) so compact renders
+  ≥36px. Accessibility-tree audit of tab-mode/dialog/palette surfaces in
+  flight at log time. Committed and pushed. Mean ≈8.8. Goal remains ACTIVE.

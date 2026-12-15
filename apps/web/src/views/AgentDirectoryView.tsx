@@ -42,7 +42,7 @@ const useStyles = makeStyles({
     WebkitMaskImage: "linear-gradient(to right, black calc(100% - 48px), transparent)",
     // Narrow panes: wrap tabs to two rows instead of clipping the last tab
     // mid-word behind a scroll fade (measured at 375px).
-    "& [role='tab']": { minHeight: "36px" },
+    "& [role='tab']": { minHeight: "41px" },
     "@media (max-width: 560px)": {
       overflowX: "visible",
       maskImage: "none",
@@ -55,7 +55,7 @@ const useStyles = makeStyles({
     maxWidth: "380px",
     width: "100%",
     flex: "1 1 180px",
-    minHeight: "36px",
+    minHeight: "41px",
     "@media (max-width: 560px)": {
       flex: "1 1 100%",
       maxWidth: "none",
@@ -146,8 +146,8 @@ const useStyles = makeStyles({
   sortDropdown: {
     flex: "0 1 200px",
     minWidth: 0,
-    minHeight: "36px",
-    "& button": { minHeight: "36px" },
+    minHeight: "41px",
+    "& button": { minHeight: "41px" },
     "@media (max-width: 560px)": {
       flex: "1 1 100%",
       maxWidth: "none",

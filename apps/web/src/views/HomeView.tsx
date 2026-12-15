@@ -103,6 +103,7 @@ const useStyles = makeStyles({
   },
   promptInput: {
     flex: 1,
+    minHeight: "41px",
     minWidth: "140px",
     border: "none",
     outline: "none",
@@ -664,7 +665,7 @@ export function HomeView({
                 disabled={noAgentsDiscovered}
                 aria-describedby={noAgentsDiscovered ? "home-no-agents-hint" : undefined}
                 style={{
-                  minHeight: "40px",
+                  minHeight: "44px",
                   color: noAgentsDiscovered ? tokens.colorNeutralForeground3 : undefined,
                 }}
                 onClick={() => {
@@ -690,7 +691,7 @@ export function HomeView({
                 disabled={noAgentsDiscovered}
                 aria-describedby={noAgentsDiscovered ? "home-no-agents-hint" : undefined}
                 style={{
-                  minHeight: "40px",
+                  minHeight: "44px",
                   color: noAgentsDiscovered ? tokens.colorNeutralForeground3 : undefined,
                 }}
                 onClick={submitDirective}
@@ -848,7 +849,7 @@ export function HomeView({
             <Button
               appearance="subtle"
               size="small"
-              style={{ minHeight: "36px" }}
+              style={{ minHeight: "41px" }}
               onClick={() => onNavigate("approvals")}
             >
               Open queue
@@ -903,7 +904,7 @@ export function HomeView({
             <Button
               appearance="subtle"
               size="small"
-              style={{ minHeight: "36px" }}
+              style={{ minHeight: "41px" }}
               onClick={() => onNavigate("projects")}
             >
               All projects
@@ -921,7 +922,7 @@ export function HomeView({
                   <Button
                     appearance="secondary"
                     size="small"
-                    style={{ minHeight: "36px" }}
+                    style={{ minHeight: "41px" }}
                     onClick={() => onNavigate(noAgentsDiscovered ? "diagnostics" : "chief")}
                   >
                     {noAgentsDiscovered ? "Check Diagnostics" : "Ask your Chief of Staff"}
@@ -991,7 +992,7 @@ export function HomeView({
                 size="small"
                 icon={<ArrowRightRegular />}
                 iconPosition="after"
-                style={{ minHeight: "36px", flexShrink: 0 }}
+                style={{ minHeight: "41px", flexShrink: 0 }}
                 onClick={() => onOpenAgent(chief.slug)}
               >
                 Open Chief of Staff
@@ -1009,7 +1010,7 @@ export function HomeView({
               <Button
                 appearance="subtle"
                 size="small"
-                style={{ minHeight: "36px" }}
+                style={{ minHeight: "41px" }}
                 onClick={() => onNavigate("agents")}
               >
                 Browse all ({agents.length})
@@ -1031,7 +1032,7 @@ export function HomeView({
                   <Button
                     appearance="subtle"
                     size="small"
-                    style={{ minHeight: "36px" }}
+                    style={{ minHeight: "41px" }}
                     onClick={() => onNavigate(agents.length === 0 ? "diagnostics" : "agents")}
                   >
                     {agents.length === 0 ? "Check Diagnostics" : "Browse the agent directory"}

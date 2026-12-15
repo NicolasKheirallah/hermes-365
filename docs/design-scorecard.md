@@ -332,3 +332,13 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   errors. Fail-closed server untouched. Committed and pushed.
   Mean ≈8.8. Goal remains ACTIVE: AT walkthrough, live Teams host,
   real-network perf frontier unchanged.
+- Round 39 (2026-12-15): cold-boot MSAL skip. Auditor trace: the ~10s gate
+  needs account-present + token-miss (empty cache already fast-fails);
+  remaining cold cost was the 339KB MSAL chunk load + init on every
+  signed-out boot. doInit now skips the MSAL load entirely when no cached
+  account exists (standalone only; Teams/NAA always inits), interactive
+  sign-in force-loads via init(forceLoad). Measured: cold first-data 460ms
+  with zero MSAL chunk transferred; seeded-account 100ms with chunk loaded.
+  Fail-closed server untouched. Committed and pushed. Mean ≈8.8.
+  Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
+  perf frontier unchanged.

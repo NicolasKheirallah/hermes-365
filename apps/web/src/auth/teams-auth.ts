@@ -112,13 +112,32 @@ export class HermesAuthClient {
   }
 
   /** Idempotent full init (app-config fetch + MSAL app creation). */
-  init(inTeams: boolean): Promise<void> {
+  init(inTeams: boolean, forceLoad = false): Promise<void> {
     this.inTeams = inTeams;
-    this.initPromise ??= this.doInit();
+    if (forceLoad) {
+      this.initPromise = this.doInit(true);
+    } else {
+      this.initPromise ??= this.doInit(false);
+    }
     return this.initPromise;
   }
 
-  private async doInit(): Promise<void> {
+  /** True when localStorage holds any MSAL account registry/token keys. */
+  private hasCachedAccount(): boolean {
+    try {
+      const registry = window.localStorage.getItem("msal.2.account.keys");
+      if (registry && registry !== "[]" && registry !== "{}") return true;
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const key = window.localStorage.key(i);
+        if (key?.startsWith("msal.2.") && key.includes("accesstoken")) return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  private async doInit(forceLoad = false): Promise<void> {
     // Load non-secret Entra clientId / tenantId dynamically from the local integration service
     if (!this.isConfigured) {
       try {
@@ -140,6 +159,16 @@ export class HermesAuthClient {
     }
 
     if (!this.isConfigured) return;
+
+    // Signed-out standalone boot: with no cached account MSAL can only
+    // return null — skip its ~339KB chunk + init entirely (measured cold
+    // boot). Interactive sign-in force-loads via init(..., true) below.
+    // Teams always inits (host account arrives via the NAA bridge).
+    if (!forceLoad && !this.inTeams && !this.hasCachedAccount()) {
+      this.authError =
+        "Session expired or permission not granted (no account). Sign in / Connect Microsoft 365 to reconnect.";
+      return;
+    }
 
     const config = {
       auth: {
@@ -245,8 +274,13 @@ export class HermesAuthClient {
   private async acquireScopes(scopes: string[], interactive: boolean): Promise<string | null> {
     // First actual token need: run full MSAL init now (single-flight).
     await this.init(this.inTeams);
+    if (!this.msalApp && interactive && !this.inTeams) {
+      // A previous no-account skip left msalApp null; interactive sign-in
+      // needs the real client — force the full load now.
+      await this.init(this.inTeams, true);
+    }
     if (!this.msalApp) {
-      this.authError = this.isConfigured
+      this.authError ??= this.isConfigured
         ? "Microsoft sign-in is not ready yet."
         : "Microsoft sign-in is not configured on this deployment.";
       return null;

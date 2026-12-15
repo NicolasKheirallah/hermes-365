@@ -107,7 +107,14 @@ const useStyles = makeStyles({
     // 821–1100px panes: wrap the description instead of ellipsizing
     // mid-token (measured R24); ≥1100px keeps the cap + truncate.
     "@media (max-width: 1100px)": {
-      "& span": { whiteSpace: "normal", overflow: "visible", textOverflow: "clip" },
+      "& span": {
+        display: "-webkit-box",
+        WebkitLineClamp: 3,
+        WebkitBoxOrient: "vertical",
+        overflow: "hidden",
+        whiteSpace: "normal",
+        textOverflow: "clip",
+      },
     },
   },
   skillRow: {
@@ -262,7 +269,7 @@ export function AgentDirectoryView({
           aria-label="Agent teams"
         >
           {sections.map((sec) => (
-            <Tab key={sec} value={sec}>
+            <Tab key={sec} value={sec} title={sec}>
               {sec}
             </Tab>
           ))}
@@ -327,7 +334,12 @@ export function AgentDirectoryView({
                 <div key={agent.slug} className={styles.row}>
                   <AgentIdentityChip agent={agent} />
                   <div className={styles.metaCol}>
-                    <Caption1 className={styles.subtle} truncate wrap={false}>
+                    <Caption1
+                      className={styles.subtle}
+                      truncate
+                      wrap={false}
+                      title={agent.description || `Hermes profile · ${agent.slug}`}
+                    >
                       {agent.description || `Hermes profile · ${agent.slug}`}
                     </Caption1>
                     {agent.skills.length > 0 && (

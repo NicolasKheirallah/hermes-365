@@ -874,7 +874,7 @@ export function HomeView({
                         style={{ color: tokens.colorPaletteMarigoldForeground1, flexShrink: 0 }}
                       />
                       <div style={{ minWidth: 0 }}>
-                        <Text weight="medium" size={300} block truncate wrap={false}>
+                        <Text weight="medium" size={300} block truncate wrap={false} title={item.summary}>
                           {item.summary}
                         </Text>
                         <Caption1 className={styles.subtle}>
@@ -919,7 +919,7 @@ export function HomeView({
                 </Body1>
                 <div className={styles.emptyActions}>
                   <Button
-                    appearance="subtle"
+                    appearance="secondary"
                     size="small"
                     style={{ minHeight: "36px" }}
                     onClick={() => onNavigate(noAgentsDiscovered ? "diagnostics" : "chief")}
@@ -949,10 +949,21 @@ export function HomeView({
                   <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
                     <FolderRegular style={{ color: tokens.colorNeutralForeground2, flexShrink: 0 }} />
                     <div style={{ minWidth: 0 }}>
-                      <Text weight="medium" size={300} block truncate wrap={false}>
+                      <Text weight="medium" size={300} block truncate wrap={false} title={p.name}>
                         {p.name}
                       </Text>
-                      <Caption1 className={styles.subtle}>{p.description || p.slug}</Caption1>
+                      <Caption1
+                        className={styles.subtle}
+                        title={p.description || p.slug}
+                        style={{
+                          display: "-webkit-box",
+                          WebkitLineClamp: 3,
+                          WebkitBoxOrient: "vertical",
+                          overflow: "hidden",
+                        }}
+                      >
+                        {p.description || p.slug}
+                      </Caption1>
                     </div>
                   </div>
                   <Badge appearance="tint" size="small">

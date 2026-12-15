@@ -221,3 +221,14 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   perf + Segoe/comfortable mandates unchanged frontier. After 30 rounds
   the measurable in-repo defect set is exhausted at polish level;
   remaining gap is evidence/mandate, honestly recorded.
+- Round 31 (2026-12-15): extreme-length stress (353ch descriptions, 242ch
+  task titles, 95ch ARN targets — zero document overflow at 375/1280):
+  title-recovery added to chip name, Agents description, Home project/
+  approval truncations; descriptions line-clamped (3) in list contexts
+  instead of full-wrap ballooning (319px cards -> clamped); Chief badge
+  nowrap. Empty-state sweep (zero projects/decisions/jobs/audit/skills):
+  Automations empty promoted to centered icon+title block, Notifications
+  Export disabled at 0 events, Capabilities search/scope hidden at 0
+  skills, Home zero-projects CTA secondary weight. Committed and pushed.
+  Mean ≈8.8 (R28 reviewer 8.83). Goal remains ACTIVE: AT walkthrough,
+  live Teams host, real-network perf frontier unchanged.

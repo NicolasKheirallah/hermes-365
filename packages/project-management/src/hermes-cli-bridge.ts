@@ -1,13 +1,24 @@
 import { execFile } from "node:child_process";
 import { HermesGatewayAdminBridge } from "./gateway-admin.js";
 import { HermesKanbanWatchBridge } from "./kanban-watch.js";
-import { KanbanOpsBridge, parseHermesKanbanTasksJson } from "./kanban-ops.js";
-import { parseHermesKanbanBoards, parseHermesKanbanBoardsJson, parseHermesKanbanTasks } from "./parsers.js";
+import { KanbanOpsBridge } from "./kanban-ops.js";
+import {
+  parseHermesKanbanAssigneesJson,
+  parseHermesKanbanBoards,
+  parseHermesKanbanBoardsJson,
+  parseHermesKanbanTasks,
+  parseHermesKanbanTasksJson,
+} from "./parsers.js";
 import { HermesWorktreeBridge } from "./worktree-ops.js";
 import { needsWindowsShell, quoteWindowsShellArgs } from "./shell-spawn.js";
 
-export { parseHermesKanbanAssigneesJson, parseHermesKanbanTasksJson } from "./kanban-ops.js";
-export { parseHermesKanbanBoards, parseHermesKanbanBoardsJson, parseHermesKanbanTasks };
+export {
+  parseHermesKanbanAssigneesJson,
+  parseHermesKanbanBoards,
+  parseHermesKanbanBoardsJson,
+  parseHermesKanbanTasks,
+  parseHermesKanbanTasksJson,
+};
 export { quoteWindowsShellArgs } from "./shell-spawn.js";
 import { promisify } from "node:util";
 

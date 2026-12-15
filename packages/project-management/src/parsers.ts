@@ -1,10 +1,10 @@
-import type { HermesKanbanBoardSummary, HermesKanbanTask } from "./hermes-cli-bridge.js";
+import type { HermesKanbanAssignee, HermesKanbanBoardSummary, HermesKanbanTask } from "./hermes-cli-bridge.js";
 
 /**
- * Kanban board/task output parsers (text-table and --json shapes), extracted
- * from hermes-cli-bridge.ts so both formats live in one domain home next to
- * the kanban-ops JSON task parser. The bridge re-exports these names; the
- * public package surface is unchanged. Types stay with the bridge (DTOs).
+ * Kanban board/task/assignee output parsers (text-table and --json shapes),
+ * extracted from hermes-cli-bridge.ts and kanban-ops.ts so both formats of
+ * each entity live in one domain home. The bridge re-exports these names;
+ * the public package surface is unchanged. Types stay with the bridge (DTOs).
  */
 
 export function parseHermesKanbanBoards(stdout: string): HermesKanbanBoardSummary[] {
@@ -93,4 +93,86 @@ export function parseHermesKanbanTasks(stdout: string, boardSlug: string): Herme
     }
   }
   return tasks;
+}
+
+const asString = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+const asNullableString = (v: unknown): string | null | undefined =>
+  v === null ? null : typeof v === "string" ? v : undefined;
+const asNumber = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+const asNullableNumber = (v: unknown): number | null | undefined => (v === null ? null : asNumber(v));
+
+/** Parses `kanban list --json` (array of task objects); null when not that shape. */
+export function parseHermesKanbanTasksJson(stdout: string, boardSlug: string): HermesKanbanTask[] | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(data)) return null;
+  const tasks: HermesKanbanTask[] = [];
+  for (const item of data) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const id = asString(row.id);
+    const title = asString(row.title);
+    const status = asString(row.status);
+    if (!id || !title || !status) continue;
+    const skills = Array.isArray(row.skills) ? row.skills.filter((s): s is string => typeof s === "string") : undefined;
+    tasks.push({
+      id,
+      title,
+      status: status.toLowerCase() === "in_progress" ? "running" : status.toLowerCase(),
+      assignee: asNullableString(row.assignee) ?? null,
+      boardSlug,
+      body: asString(row.body),
+      priority: asNumber(row.priority),
+      createdAt: asNumber(row.created_at),
+      startedAt: asNullableNumber(row.started_at),
+      completedAt: asNullableNumber(row.completed_at),
+      result: asNullableString(row.result),
+      lastFailureError: asNullableString(row.last_failure_error),
+      workspaceKind: asNullableString(row.workspace_kind),
+      workspacePath: asNullableString(row.workspace_path),
+      branchName: asNullableString(row.branch_name),
+      modelOverride: asNullableString(row.model_override),
+      providerOverride: asNullableString(row.provider_override),
+      skills,
+      createdBy: asNullableString(row.created_by),
+      sessionId: asNullableString(row.session_id),
+      tenant: asNullableString(row.tenant),
+      maxRuntimeSeconds: asNullableNumber(row.max_runtime_seconds),
+      maxRetries: asNullableNumber(row.max_retries),
+      projectId: asNullableString(row.project_id),
+      completionContract: asNullableString(row.completion_contract),
+    });
+  }
+  return tasks;
+}
+
+/** Parses `kanban assignees --json`; null when not that shape. */
+export function parseHermesKanbanAssigneesJson(stdout: string): HermesKanbanAssignee[] | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(data)) return null;
+  const out: HermesKanbanAssignee[] = [];
+  for (const item of data) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const name = asString(row.name);
+    if (!name) continue;
+    const counts: Record<string, number> = {};
+    if (row.counts && typeof row.counts === "object") {
+      for (const [k, v] of Object.entries(row.counts as Record<string, unknown>)) {
+        const n = asNumber(v);
+        if (n !== undefined) counts[k] = n;
+      }
+    }
+    out.push({ name, onDisk: row.on_disk === true, counts });
+  }
+  return out;
 }

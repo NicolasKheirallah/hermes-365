@@ -685,6 +685,41 @@ function WorkspaceShell() {
     }
   }, []);
 
+  // Fluent Tabster aria-hides the background while a modal is open but
+  // leaves it focusable programmatically; native inert on #root (dialogs
+  // portal outside it) closes that hole for AT/keyboard users.
+  useEffect(() => {
+    const rootEl = document.getElementById("root");
+    if (!rootEl) return;
+    const sync = () => {
+      rootEl.inert = document.querySelectorAll('[role="dialog"]').length > 0;
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, { childList: true, subtree: true });
+    // Clear inert BEFORE React close handlers run (capture phase): palette
+    // restores focus synchronously on close, which inert would swallow.
+    // The observer re-syncs on the next DOM mutation.
+    const clearOnCloseGesture = (ev: Event) => {
+      if (document.querySelector('[role="dialog"]')) rootEl.inert = false;
+      void ev;
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") clearOnCloseGesture(ev);
+    };
+    const onPointerDown = (ev: PointerEvent) => {
+      if ((ev.target as Element | null)?.closest?.('[role="dialog"]')) clearOnCloseGesture(ev);
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      rootEl.inert = false;
+    };
+  }, []);
+
   useEffect(() => {
     const onHashOrPop = () => {
       const hash = window.location.hash.replace(/^#/, "") as ActiveView;

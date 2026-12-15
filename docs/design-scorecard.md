@@ -259,3 +259,17 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   input, Brief/Skills 44px; Agents tabs/sort/filter 41px) so compact renders
   ≥36px. Accessibility-tree audit of tab-mode/dialog/palette surfaces in
   flight at log time. Committed and pushed. Mean ≈8.8. Goal remains ACTIVE.
+- Round 34 continued (2026-12-15): accessibility-tree audit (tab mode,
+  Kanban dialog, palette, Home) — tab-mode landmarks clean (nav absent by
+  design), dialog semantics pass, palette activedescendant verifies.
+  Medium defect fixed: Fluent Tabster aria-hides background without inert —
+  programmatic focus into background succeeded while modal open. App now
+  toggles native inert on #root while any [role=dialog] exists (dialogs
+  portal outside #root), cleared on Escape/inside-dialog pointer capture
+  so focus restore ordering wins (probe + e2e verified 2/2 after one
+  load-induced flake). Home rows gain separator aria-labels; Waiting/
+  Projects sections named landmarks; Kanban column headers are h3.
+  Compact-density light sweep: zoom 0.88 shrank 36px controls to 31.7px —
+  offenders raised to 41px layout (≥36px rendered). Committed and pushed.
+  Mean ≈8.8. Goal remains ACTIVE: AT walkthrough, live Teams host,
+  real-network perf frontier unchanged.

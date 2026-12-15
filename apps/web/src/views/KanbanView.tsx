@@ -69,6 +69,7 @@ const useStyles = makeStyles({
     padding: "12px 4px",
   },
   colHeader: {
+    margin: 0,
     display: "flex",
     alignItems: "baseline",
     gap: "8px",
@@ -1624,12 +1625,12 @@ export function KanbanView({
                 const cappedTasks = columnExpanded ? colTasks : colTasks.slice(0, COLUMN_CAP);
                 return (
                   <div key={st} className={styles.col}>
-                    <div className={styles.colHeader}>
+                    <h3 className={styles.colHeader}>
                       <Text weight="semibold" size={200}>
                         {columnLabels[st] ?? st}
                       </Text>
                       <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{colTasks.length}</Caption1>
-                    </div>
+                    </h3>
                     {colTasks.length === 0 ? (
                       <div className={styles.colEmpty}>
                         <Caption1 className={styles.subtle}>{columnEmptyCopy[st] ?? "Nothing here yet."}</Caption1>

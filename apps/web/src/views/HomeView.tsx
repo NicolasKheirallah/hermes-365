@@ -292,7 +292,7 @@ const useStyles = makeStyles({
     justifyContent: "space-between",
     gap: "8px",
     "& button": { whiteSpace: "nowrap", flexShrink: 0 },
-    "@media (max-width: 560px)": { flexWrap: "wrap" },
+    "@media (max-width: 340px)": { flexWrap: "wrap" },
   },
   sectionTitle: {
     fontFamily: tokens.fontFamilyBase,

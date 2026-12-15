@@ -191,3 +191,14 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   primary opt-out noted, legible). Mean ≈8.8 (R24 reviewer 8.82).
   Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
   perf + Segoe/comfortable mandates unchanged frontier.
+- Round 28 (2026-12-15): fresh re-score 8.83 (exact convergence; Segoe-era
+  cover-the-logo passes as system). Palette dialog gained accessible name
+  (axe aria-dialog-name serious, found by hover probe). Light/dark hover
+  accent bars verified (no layout shift beyond intended -1px lift, axe
+  clean while hovered). Knowledge Save-button disabled legibility via
+  actionBtn :disabled foreground. Home 375 section header: wrap threshold
+  narrowed to ≤340px so titles wrap balanced with action on same row
+  (screenshot-verified). Accepted residues: Agents-2560 row void (inherent
+  full-width row), Chief mid-void (anchored strip tradeoff), Kanban Running
+  peek fade (intentional scroll cue). Mean ≈8.8. Goal remains ACTIVE:
+  AT walkthrough, live Teams host, real-network perf frontier unchanged.

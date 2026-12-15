@@ -679,6 +679,16 @@ export function ConversationView({
 }: ConversationViewProps) {
   const styles = useStyles();
   const [turns, setTurns] = useState<ChatTurn[]>([]);
+  // Transcript windowing: only the latest N turns mount (each agent turn runs
+  // a Markdown render); "Show earlier turns" expands by button — the AT-safe
+  // pattern also used for capped board columns (role="log" completeness is
+  // preserved via user-driven expansion, never by silent truncation).
+  const [visibleTurnCount, setVisibleTurnCount] = useState(50);
+  const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: trigger-only dependency, reset window when the agent changes; slug not read in body
+  useEffect(() => {
+    setVisibleTurnCount(50);
+  }, [agent.slug]);
   const [sessions, setSessions] = useState<Array<{ id: string; title: string; updatedAt?: string }>>([]);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [confirmingDeleteSessionId, setConfirmingDeleteSessionId] = useState<string | null>(null);
@@ -814,6 +824,7 @@ export function ConversationView({
     openSessionGenRef.current++;
     setActiveSessionKey(`h365:web:${agent.slug}`);
     setTurns([]);
+    setVisibleTurnCount(50);
     setEvents([]);
     setActiveRunId(null);
     setStreaming(false);
@@ -885,6 +896,7 @@ export function ConversationView({
     } catch {
       if (gen !== openSessionGenRef.current) return;
       setTurns([]);
+      setVisibleTurnCount(50);
     }
   };
 
@@ -921,6 +933,7 @@ export function ConversationView({
       );
     }
     setTurns([]);
+    setVisibleTurnCount(50);
     setAttachedFiles([]);
     setConfirmingDeleteSessionId(null);
     setEditingSessionId(null);
@@ -951,6 +964,22 @@ export function ConversationView({
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     endRef.current?.scrollIntoView?.({ behavior: reduced ? "auto" : "smooth" });
   }, [turns]);
+
+  const visibleTurns = turns.length > visibleTurnCount ? turns.slice(turns.length - visibleTurnCount) : turns;
+  const hiddenTurnCount = turns.length - visibleTurns.length;
+
+  const showEarlierTurns = () => {
+    const el = transcriptScrollRef.current;
+    const prevHeight = el?.scrollHeight ?? 0;
+    const prevTop = el?.scrollTop ?? 0;
+    setVisibleTurnCount((count) => count + 50);
+    // Prepended turns push the reading position down; restore it after render.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (el) el.scrollTop = prevTop + (el.scrollHeight - prevHeight);
+      });
+    });
+  };
 
   const slashMatch = useMemo(() => {
     if (skillMenuDismissed || streaming) return null;
@@ -1425,7 +1454,12 @@ export function ConversationView({
         {/* B10: one stable h1 for this view, never swapped by transcript state.
             The visible name in the empty state below is plain text, not a heading. */}
         <h1 className={styles.srOnly}>{agent.displayName} conversation</h1>
-        <div className={styles.transcriptScroll} role="log" aria-label="Conversation transcript">
+        <div
+          ref={transcriptScrollRef}
+          className={styles.transcriptScroll}
+          role="log"
+          aria-label="Conversation transcript"
+        >
           <div className={styles.transcriptInner}>
             {turns.length === 0 ? (
               <>
@@ -1532,56 +1566,72 @@ export function ConversationView({
                 </div>
               </>
             ) : (
-              turns.map((turn) =>
-                turn.role === "user" ? (
-                  <div key={turn.id} className={mergeClasses(styles.userTurnWrap, styles.turnEnter)}>
-                    <div className={styles.userTurn}>{turn.text}</div>
-                    {turn.timestamp && (
-                      <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{turn.timestamp}</Caption1>
-                    )}
-                  </div>
-                ) : (
-                  <article key={turn.id} className={mergeClasses(styles.agentTurn, styles.turnEnter)}>
-                    <div className={styles.agentTurnHeader}>
-                      <Avatar name={agent.displayName} size={28} color={agent.isChiefOfStaff ? "brand" : "colorful"} />
-                      <Text weight="semibold" size={300}>
-                        {agent.displayName}
-                      </Text>
-                      <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{turn.timestamp}</Caption1>
+              <>
+                {hiddenTurnCount > 0 && (
+                  <Button
+                    appearance="outline"
+                    size="small"
+                    aria-label={`Show ${hiddenTurnCount} earlier turns`}
+                    onClick={showEarlierTurns}
+                  >
+                    Show earlier turns ({hiddenTurnCount} hidden)
+                  </Button>
+                )}
+                {visibleTurns.map((turn) =>
+                  turn.role === "user" ? (
+                    <div key={turn.id} className={mergeClasses(styles.userTurnWrap, styles.turnEnter)}>
+                      <div className={styles.userTurn}>{turn.text}</div>
+                      {turn.timestamp && (
+                        <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{turn.timestamp}</Caption1>
+                      )}
                     </div>
-                    <div className={styles.agentTurnBody}>
-                      {turn.error ? (
-                        <div className={styles.errorBox} role="alert">
-                          <Text size={200} weight="semibold" style={{ color: tokens.colorPaletteRedForeground1 }}>
-                            This run didn’t finish
-                          </Text>
-                          <Text size={300} style={{ color: tokens.colorPaletteRedForeground1 }}>
-                            {turn.error}
-                          </Text>
-                          <Caption1 style={{ color: tokens.colorPaletteRedForeground1 }}>
-                            Nothing was sent further. Check the Inspector for the events leading up to this, then send
-                            your message again.
-                          </Caption1>
-                        </div>
-                      ) : turn.text ? (
-                        <MarkdownContent text={turn.text} />
-                      ) : null}
-                      {/* Reserved-height slot: streaming status never shifts
-                          the transcript when it appears or clears. */}
-                      <div className={styles.streamSlot}>
-                        {turn.streaming && (
-                          <>
-                            <Spinner size="tiny" />
-                            <Caption1 className={styles.subtle}>
-                              {turn.text ? "Streaming…" : "Working locally in Hermes..."}
-                            </Caption1>
-                          </>
-                        )}
+                  ) : (
+                    <article key={turn.id} className={mergeClasses(styles.agentTurn, styles.turnEnter)}>
+                      <div className={styles.agentTurnHeader}>
+                        <Avatar
+                          name={agent.displayName}
+                          size={28}
+                          color={agent.isChiefOfStaff ? "brand" : "colorful"}
+                        />
+                        <Text weight="semibold" size={300}>
+                          {agent.displayName}
+                        </Text>
+                        <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{turn.timestamp}</Caption1>
                       </div>
-                    </div>
-                  </article>
-                ),
-              )
+                      <div className={styles.agentTurnBody}>
+                        {turn.error ? (
+                          <div className={styles.errorBox} role="alert">
+                            <Text size={200} weight="semibold" style={{ color: tokens.colorPaletteRedForeground1 }}>
+                              This run didn’t finish
+                            </Text>
+                            <Text size={300} style={{ color: tokens.colorPaletteRedForeground1 }}>
+                              {turn.error}
+                            </Text>
+                            <Caption1 style={{ color: tokens.colorPaletteRedForeground1 }}>
+                              Nothing was sent further. Check the Inspector for the events leading up to this, then send
+                              your message again.
+                            </Caption1>
+                          </div>
+                        ) : turn.text ? (
+                          <MarkdownContent text={turn.text} />
+                        ) : null}
+                        {/* Reserved-height slot: streaming status never shifts
+                          the transcript when it appears or clears. */}
+                        <div className={styles.streamSlot}>
+                          {turn.streaming && (
+                            <>
+                              <Spinner size="tiny" />
+                              <Caption1 className={styles.subtle}>
+                                {turn.text ? "Streaming…" : "Working locally in Hermes..."}
+                              </Caption1>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  ),
+                )}
+              </>
             )}
             <div ref={endRef} />
           </div>

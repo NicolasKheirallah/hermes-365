@@ -1,41 +1,15 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
+import { HermesGatewayAdminBridge } from "./gateway-admin.js";
+import { HermesKanbanWatchBridge } from "./kanban-watch.js";
 import { KanbanOpsBridge, parseHermesKanbanTasksJson } from "./kanban-ops.js";
+import { HermesWorktreeBridge } from "./worktree-ops.js";
+import { needsWindowsShell, quoteWindowsShellArgs } from "./shell-spawn.js";
 
 export { parseHermesKanbanAssigneesJson, parseHermesKanbanTasksJson } from "./kanban-ops.js";
+export { quoteWindowsShellArgs } from "./shell-spawn.js";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-
-/**
- * Node >= 20 refuses to spawn .bat/.cmd shims without a shell (CVE-2024-27980
- * hardening). Hermes installed via a shim (e.g. npm-style wrappers) on Windows
- * needs `shell: true`; a real .exe spawns directly either way, so only shim
- * paths pay the shell. Args reaching spawn here are internal literals plus
- * slug/id values validated upstream (assertSafeSlug and friends).
- */
-function needsWindowsShell(bin: string): boolean {
-  return process.platform === "win32" && /\.(bat|cmd)$/i.test(bin);
-}
-
-/**
- * Quoting for the win32 shell path: `shell: true` joins argv with spaces and
- * no escaping, so any argument containing a space would split, and cmd
- * metacharacters (& | < > ( ) ^ %), quotes, or newlines would be parsed by
- * cmd.exe instead of reaching the CLI as data. Fail closed on those (an
- * authenticated collaborator's free-text title/body must never become shell
- * syntax); wrap everything else in double quotes. Internal literals and
- * slug/id args never trip the rejection.
- */
-export function quoteWindowsShellArgs(args: string[]): string[] {
-  return args.map((arg) => {
-    if (/[&|<>()^%"\r\n]/.test(arg)) {
-      throw new Error(
-        'Refusing to spawn the Hermes CLI through a Windows shell shim: an argument contains characters that cannot be quoted safely (& | < > ( ) ^ % " or newline). Use a native hermes.exe install or remove those characters.',
-      );
-    }
-    return `"${arg}"`;
-  });
-}
 
 export type CommandRunner = (
   bin: string,
@@ -104,6 +78,9 @@ export class HermesCliBridge {
   private readonly binPath: string;
   private readonly runner: CommandRunner;
   private readonly kanbanOps: KanbanOpsBridge;
+  private readonly kanbanWatch: HermesKanbanWatchBridge;
+  private readonly gatewayAdmin: HermesGatewayAdminBridge;
+  private readonly worktreeOps: HermesWorktreeBridge;
 
   constructor(options?: { binPath?: string; runner?: CommandRunner }) {
     this.binPath = options?.binPath ?? "hermes";
@@ -144,6 +121,18 @@ export class HermesCliBridge {
     this.importKanbanBoard = this.kanbanOps.importKanbanBoard.bind(this.kanbanOps);
     this.repairKanbanBoard = this.kanbanOps.repairKanbanBoard.bind(this.kanbanOps);
     this.gcKanbanBoard = this.kanbanOps.gcKanbanBoard.bind(this.kanbanOps);
+    this.kanbanWatch = new HermesKanbanWatchBridge(this.binPath, this.runner);
+    this.getKanbanStats = this.kanbanWatch.getKanbanStats.bind(this.kanbanWatch);
+    this.watchKanbanBoard = this.kanbanWatch.watchKanbanBoard.bind(this.kanbanWatch);
+    this.gatewayAdmin = new HermesGatewayAdminBridge(this.binPath, this.runner);
+    this.installSkill = this.gatewayAdmin.installSkill.bind(this.gatewayAdmin);
+    this.pauseHermes = this.gatewayAdmin.pauseHermes.bind(this.gatewayAdmin);
+    this.resumeHermes = this.gatewayAdmin.resumeHermes.bind(this.gatewayAdmin);
+    this.setProfileModel = this.gatewayAdmin.setProfileModel.bind(this.gatewayAdmin);
+    this.worktreeOps = new HermesWorktreeBridge(this.binPath, this.runner);
+    this.listWorktrees = this.worktreeOps.listWorktrees.bind(this.worktreeOps);
+    this.addWorktree = this.worktreeOps.addWorktree.bind(this.worktreeOps);
+    this.getWorktreeDiff = this.worktreeOps.getWorktreeDiff.bind(this.worktreeOps);
   }
 
   async listProjects(): Promise<HermesProjectSummary[]> {
@@ -460,168 +449,20 @@ export class HermesCliBridge {
   repairKanbanBoard!: KanbanOpsBridge["repairKanbanBoard"];
   gcKanbanBoard!: KanbanOpsBridge["gcKanbanBoard"];
 
-  /** Per-status/per-assignee counts (JSON when available, raw text otherwise). */
-  async getKanbanStats(boardSlug: string): Promise<unknown> {
-    assertSafeSlug(boardSlug);
-    const { stdout } = await this.runner(this.binPath, ["kanban", "--board", boardSlug, "stats", "--json"]);
-    try {
-      return JSON.parse(stdout) as unknown;
-    } catch {
-      return { raw: stdout };
-    }
-  }
+  // Watch lifecycle lives in HermesKanbanWatchBridge (kanban-watch.ts).
+  getKanbanStats!: HermesKanbanWatchBridge["getKanbanStats"];
+  watchKanbanBoard!: HermesKanbanWatchBridge["watchKanbanBoard"];
 
-  /**
-   * Streams `hermes kanban watch` for one board as activity hints: the
-   * banner line is skipped, every subsequent stdout line invokes onActivity
-   * (line formats are upstream human text, since callers treat them purely as
-   * "something changed, re-check stats"). onExit fires exactly once when the
-   * process ends or fails to spawn. Returns an idempotent stop function.
-   * Does not route through CommandRunner (which is request/response only).
-   */
-  watchKanbanBoard(
-    boardSlug: string,
-    handlers: { onActivity: () => void; onExit: (error?: Error) => void },
-  ): () => void {
-    assertSafeSlug(boardSlug);
-    const watchArgs = ["kanban", "--board", boardSlug, "watch", "--interval", "1"];
-    const useShell = needsWindowsShell(this.binPath);
-    const child = spawn(this.binPath, useShell ? quoteWindowsShellArgs(watchArgs) : watchArgs, {
-      stdio: ["ignore", "pipe", "pipe"],
-      shell: useShell,
-    });
-    let buffer = "";
-    let sawBanner = false;
-    let exited = false;
-    const finish = (error?: Error) => {
-      if (exited) return;
-      exited = true;
-      handlers.onExit(error);
-    };
-    child.stdout?.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        if (!sawBanner) {
-          sawBanner = true; // "Watching kanban events (initial board '…')."
-          continue;
-        }
-        if (!line.trim()) continue;
-        // Worker heartbeats are timer noise, not board mutations: skip them
-        // so hint polls only fire on real task events. Unparseable lines
-        // still hint (fail-open; the stats fingerprint confirms changes).
-        const kind = line.match(/^\[[^\]]+\]\s+\S+\s+(\S+)\s+\(/)?.[1];
-        if (kind === "heartbeat") continue;
-        handlers.onActivity();
-      }
-    });
-    child.stderr?.on("data", () => undefined); // drained; hints come from stdout
-    child.on("error", (err) => finish(err instanceof Error ? err : new Error(String(err))));
-    child.on("close", () => finish());
-    let stopped = false;
-    let killTimer: ReturnType<typeof setTimeout> | null = null;
-    child.on("close", () => {
-      if (killTimer) clearTimeout(killTimer);
-    });
-    return () => {
-      if (stopped) return;
-      stopped = true;
-      const killTree = () => {
-        if (child.pid) execFile("taskkill", ["/pid", String(child.pid), "/t", "/f"], () => undefined);
-      };
-      if (process.platform === "win32" && child.pid) {
-        // Shell-spawned .bat/.cmd shims run the real CLI as a grandchild;
-        // child.kill() would orphan it, and the orphan holds our stdout pipe
-        // open so 'close' never fires. Kill the whole tree instead — and do
-        // NOT SIGTERM first: child.kill() terminates the shell instantly,
-        // after which taskkill can no longer enumerate the tree.
-        killTree();
-      } else {
-        child.kill("SIGTERM");
-      }
-      // Escalate: a SIGTERM-ignoring hung watch must not orphan per restart.
-      killTimer = setTimeout(() => {
-        if (process.platform === "win32") killTree();
-        else child.kill("SIGKILL");
-      }, 2_000);
-      killTimer.unref?.();
-    };
-  }
+  // Gateway administration lives in HermesGatewayAdminBridge (gateway-admin.ts).
+  installSkill!: HermesGatewayAdminBridge["installSkill"];
+  pauseHermes!: HermesGatewayAdminBridge["pauseHermes"];
+  resumeHermes!: HermesGatewayAdminBridge["resumeHermes"];
+  setProfileModel!: HermesGatewayAdminBridge["setProfileModel"];
 
-  /**
-   * Installs a Hermes skill by registry identifier or SKILL.md URL.
-   * Never passes --force: skills blocked by Hermes' scan verdict stay blocked.
-   */
-  async installSkill(params: { identifier: string; category?: string; name?: string }): Promise<{ stdout: string }> {
-    const id = params.identifier.trim();
-    const isUrl = /^https:\/\/\S+$/.test(id);
-    const isSlug = /^[A-Za-z0-9][A-Za-z0-9._\-/]*$/.test(id);
-    if ((!isUrl && !isSlug) || id.startsWith("-") || /[\s\\'"]/.test(id)) {
-      throw new Error("Invalid skill identifier");
-    }
-    const args = ["skills", "install", "--yes"];
-    if (params.category) {
-      assertSafeSlug(params.category);
-      args.push("--category", params.category);
-    }
-    if (params.name) args.push(`--name=${params.name.slice(0, 200)}`);
-    args.push(id);
-    return this.runner(this.binPath, args, { timeoutMs: 120_000 });
-  }
-
-  async pauseHermes(): Promise<{ stdout: string }> {
-    const { stdout } = await this.runner(this.binPath, ["pause"]);
-    return { stdout };
-  }
-
-  async resumeHermes(): Promise<{ stdout: string }> {
-    const { stdout } = await this.runner(this.binPath, ["resume"]);
-    return { stdout };
-  }
-
-  async listWorktrees(): Promise<{ stdout: string }> {
-    const { stdout } = await this.runner(this.binPath, ["worktree", "list"]);
-    return { stdout };
-  }
-
-  /** Creates a Git worktree for a project repo (Hermes has no `worktree add`). */
-  async addWorktree(params: {
-    repoPath: string;
-    destPath: string;
-    branch: string;
-    createBranch: boolean;
-  }): Promise<{ stdout: string }> {
-    assertNoLeadingDash(params.branch, "branch name");
-    const args = ["-C", params.repoPath, "worktree", "add"];
-    if (params.createBranch) args.push("-b", params.branch);
-    args.push(params.destPath, params.branch);
-    return this.runner("git", args);
-  }
-
-  /** Diff inspector data for one worktree (status vs HEAD + stat + capped diff). */
-  async getWorktreeDiff(destPath: string): Promise<{ status: string; stat: string; diff: string }> {
-    const [status, stat, diff] = await Promise.all([
-      this.runner("git", ["-C", destPath, "status", "--porcelain"]),
-      this.runner("git", ["-C", destPath, "diff", "HEAD", "--stat"]),
-      this.runner("git", ["-C", destPath, "diff", "HEAD"]),
-    ]);
-    return { status: status.stdout, stat: stat.stdout, diff: diff.stdout };
-  }
-
-  async setProfileModel(params: { profileSlug: string; model: string; provider?: string }): Promise<void> {
-    assertSafeSlug(params.profileSlug);
-    if (!/^[a-zA-Z0-9._:/-]+$/.test(params.model) || params.model.startsWith("-")) {
-      throw new Error(`Unsafe model identifier rejected: ${params.model}`);
-    }
-    await this.runner(this.binPath, ["-p", params.profileSlug, "config", "set", "model.default", params.model]);
-    if (params.provider) {
-      if (!/^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/.test(params.provider)) {
-        throw new Error(`Unsafe provider identifier rejected: ${params.provider}`);
-      }
-      await this.runner(this.binPath, ["-p", params.profileSlug, "config", "set", "model.provider", params.provider]);
-    }
-  }
+  // Git worktree operations live in HermesWorktreeBridge (worktree-ops.ts).
+  listWorktrees!: HermesWorktreeBridge["listWorktrees"];
+  addWorktree!: HermesWorktreeBridge["addWorktree"];
+  getWorktreeDiff!: HermesWorktreeBridge["getWorktreeDiff"];
 }
 
 export function assertSafeSlug(slug: string): void {

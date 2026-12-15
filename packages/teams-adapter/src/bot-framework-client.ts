@@ -31,7 +31,7 @@ export class BotFrameworkJwtVerifier {
       throw new AuthenticationError("Missing Bot Framework Authorization header.");
     }
     const [scheme, token] = authHeader.split(" ");
-    if (!scheme || scheme.toLowerCase() !== "bearer" || !token) {
+    if (scheme?.toLowerCase() !== "bearer" || !token) {
       throw new AuthenticationError("Bot Framework Authorization header must use Bearer scheme.");
     }
     try {
@@ -42,7 +42,7 @@ export class BotFrameworkJwtVerifier {
       });
     } catch (err) {
       throw new AuthenticationError(
-        `Invalid Bot Framework JWT: ${err instanceof Error ? err.message : "verification failed"}`
+        `Invalid Bot Framework JWT: ${err instanceof Error ? err.message : "verification failed"}`,
       );
     }
   }
@@ -84,6 +84,7 @@ export class BotFrameworkProactiveSender implements ProactiveSender {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: body.toString(),
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!res.ok) {
@@ -130,6 +131,7 @@ export class BotFrameworkProactiveSender implements ProactiveSender {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(activity),
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!res.ok) {
@@ -165,11 +167,110 @@ export class BotFrameworkProactiveSender implements ProactiveSender {
           ? [{ contentType: "application/vnd.microsoft.card.adaptive", content: params.card }]
           : [],
       }),
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
       throw new Error(`Teams activity update failed (${res.status}): ${errText}`);
+    }
+  }
+
+  /** Fetches one prior activity's text in a conversation (thread context), or null. */
+  async getActivityText(params: {
+    conversationId: string;
+    serviceUrl: string;
+    activityId: string;
+  }): Promise<string | null> {
+    if (!isAllowedBotServiceUrl(params.serviceUrl)) return null;
+    try {
+      const token = await this.getAccessToken();
+      const base = params.serviceUrl.replace(/\/+$/, "");
+      const url = `${base}/v3/conversations/${encodeURIComponent(params.conversationId)}/activities/${encodeURIComponent(params.activityId)}`;
+      const res = await this.fetchImpl(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) return null;
+      const body = (await res.json().catch(() => null)) as { text?: unknown } | null;
+      return typeof body?.text === "string" && body.text.trim() ? body.text : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Downloads an attachment content URL with the Bot token.
+   * Defense in depth: HTTPS only, strict Microsoft host allowlist on the
+   * initial URL and every redirect hop (manual redirects), Bot token only
+   * ever sent to allowlisted hosts, streamed body with a hard 25 MB cap.
+   */
+  async fetchAttachmentContent(params: { serviceUrl: string; contentUrl: string }): Promise<Buffer | null> {
+    if (!isAllowedBotServiceUrl(params.serviceUrl)) return null;
+    const MAX_BYTES = 25 * 1024 * 1024;
+    const ALLOWED_SUFFIXES = [
+      ".botframework.com",
+      ".trafficmanager.net",
+      ".microsoft.com",
+      ".sharepoint.com",
+      ".sharepointonline.com",
+      ".office.com",
+      ".office365.com",
+    ];
+    const isAllowedHost = (raw: string): URL | null => {
+      try {
+        const u = new URL(raw);
+        if (u.protocol !== "https:") return null;
+        const host = u.hostname.toLowerCase();
+        if (!ALLOWED_SUFFIXES.some((s) => host.endsWith(s) && host.length > s.length)) return null;
+        return u;
+      } catch {
+        return null;
+      }
+    };
+    let current = isAllowedHost(params.contentUrl);
+    if (!current) return null;
+    try {
+      const token = await this.getAccessToken();
+      for (let hop = 0; hop <= 3; hop++) {
+        const res = await this.fetchImpl(current.toString(), {
+          headers: { Authorization: `Bearer ${token}` },
+          redirect: "manual",
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (res.status >= 300 && res.status < 400) {
+          const location = res.headers.get("location");
+          if (!location || hop === 3) return null;
+          const next = isAllowedHost(new URL(location, current).toString());
+          if (!next) return null;
+          current = next;
+          continue;
+        }
+        if (!res.ok) return null;
+        const declared = Number(res.headers.get("content-length") ?? 0);
+        if (declared > MAX_BYTES) return null;
+        if (!res.body) {
+          const buf = Buffer.from(await res.arrayBuffer());
+          return buf.byteLength <= MAX_BYTES ? buf : null;
+        }
+        const reader = res.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > MAX_BYTES) {
+            await reader.cancel().catch(() => undefined);
+            return null;
+          }
+          chunks.push(value);
+        }
+        return Buffer.concat(chunks, total);
+      }
+      return null;
+    } catch {
+      return null;
     }
   }
 }

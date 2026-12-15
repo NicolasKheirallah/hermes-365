@@ -22,12 +22,8 @@ describe("@hermes365/auth", () => {
       allowedUserOids: ["user-123"],
     });
     expect(() => strictPolicy.assertAuthorized("tenant-abc", "user-123")).not.toThrow();
-    expect(() => strictPolicy.assertAuthorized("tenant-other", "user-123")).toThrow(
-      AuthorizationError
-    );
-    expect(() => strictPolicy.assertAuthorized("tenant-abc", "user-evil")).toThrow(
-      AuthorizationError
-    );
+    expect(() => strictPolicy.assertAuthorized("tenant-other", "user-123")).toThrow(AuthorizationError);
+    expect(() => strictPolicy.assertAuthorized("tenant-abc", "user-evil")).toThrow(AuthorizationError);
   });
 
   it("verifies valid RS256 Entra JWT and rejects wrong tenant/oid or invalid signature", async () => {
@@ -78,9 +74,7 @@ describe("@hermes365/auth", () => {
       .setExpirationTime("5m")
       .sign(privateKey);
 
-    await expect(verifier.verifyBearerHeader(`Bearer ${unauthorizedUserJwt}`)).rejects.toThrow(
-      AuthorizationError
-    );
+    await expect(verifier.verifyBearerHeader(`Bearer ${unauthorizedUserJwt}`)).rejects.toThrow(AuthorizationError);
 
     await expect(verifier.verifyBearerHeader(undefined)).rejects.toThrow(AuthenticationError);
   });

@@ -1,0 +1,24 @@
+# Build context hygiene: never upload secrets, VCS, or host build trees.
+.git
+.github
+node_modules
+**/node_modules
+dist
+**/dist
+build
+**/build
+apps/macos/.build
+apps/teams/*.zip
+coverage
+.hermes365
+.hermes
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+assets
+docs/assets
+*.tsbuildinfo
+.DS_Store

@@ -1,0 +1,356 @@
+/**
+ * Detects external Kanban board changes (agents/users acting via Hermes CLI
+ * or other clients) by diffing `hermes kanban stats --json` fingerprints.
+ *
+ * Intentionally count-based (by_status/by_assignee) for the scheduled poll:
+ * title-only edits that keep counts identical are not detected there. Two
+ * detection paths share the same fingerprint processing:
+ *  - a scheduled full poll (default 30s), and
+ *  - optional native `hermes kanban watch` activity hints (banner skipped,
+ *    heartbeat events filtered at the bridge, every other event line is a
+ *    "re-check this board now" hint) which cut detection latency to ~1s
+ *    when a spawner is injected. Hint-triggered polls also force-emit a
+ *    refresh when counts are unchanged, so content edits (title/comment)
+ *    surface in clients that refetch on the event; scheduled polls never
+ *    force-emit. The scheduled poll remains the safety net if a watch
+ *    process dies (watches respawn with backoff; stop() tears down all).
+ */
+
+export type KanbanStatsFetcher = (boardSlug: string) => Promise<unknown>;
+
+/** Starts a board watch; returns a stop function. onExit fires once at end. */
+export type KanbanBoardWatcher = (
+  boardSlug: string,
+  onActivity: () => void,
+  onExit: (error?: Error) => void,
+) => () => void;
+
+export interface KanbanChangeEvent {
+  boardSlug: string;
+  previous: unknown;
+  current: unknown;
+}
+
+/** Point-in-time watcher health for metrics surfacing. */
+export interface KanbanWatcherState {
+  /** Native watch processes currently registered (0 when unwired/stopped). */
+  aliveWatches: number;
+  /** Boards at ≥3 consecutive fetch failures (the onError streak threshold). */
+  failingBoards: string[];
+}
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(",")}}`;
+}
+
+/** Fingerprint over the change-relevant stats fields only (ignores `now`/ages). */
+export function kanbanStatsFingerprint(stats: unknown): string {
+  if (stats === null || typeof stats !== "object") return stableStringify(stats);
+  const s = stats as Record<string, unknown>;
+  return stableStringify({ by_status: s.by_status ?? null, by_assignee: s.by_assignee ?? null });
+}
+
+type FetchResult = { ok: true; stats: unknown } | { ok: false };
+
+interface WatchEntry {
+  stop: () => void;
+  retryTimer: ReturnType<typeof setTimeout> | null;
+  backoffMs: number;
+  spawnedAt: number;
+  /** False once the child exited (respawn pending) or failed to spawn. */
+  alive: boolean;
+}
+
+export class KanbanChangeWatcher {
+  private readonly boards: () => string[];
+  private readonly fetchStats: KanbanStatsFetcher;
+  private readonly onChange: (event: KanbanChangeEvent) => void;
+  private readonly onError?: (boardSlug: string, consecutiveFailures: number) => void;
+  private readonly intervalMs: number;
+  private readonly maxConcurrentFetches: number;
+  private readonly watchBoard?: KanbanBoardWatcher;
+  private readonly lastFingerprint = new Map<string, string>();
+  private readonly consecutiveFailures = new Map<string, number>();
+  private readonly watches = new Map<string, WatchEntry>();
+  private readonly hintTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Boards whose hint arrived while a poll was already running; drained
+   * when the poll finishes instead of being dropped after retry attempts. */
+  private readonly pendingHints = new Set<string>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private polling = false;
+  private stopping = false;
+
+  constructor(options: {
+    boards: () => string[];
+    fetchStats: KanbanStatsFetcher;
+    onChange: (event: KanbanChangeEvent) => void;
+    /** Called once per failure streak, when it reaches 3 consecutive failures. */
+    onError?: (boardSlug: string, consecutiveFailures: number) => void;
+    intervalMs?: number;
+    /** Bound on simultaneous stats CLI spawns per poll (default 4). */
+    maxConcurrentFetches?: number;
+    /** Optional native watch spawner; hints trigger single-board polls. */
+    watchBoard?: KanbanBoardWatcher;
+  }) {
+    this.boards = options.boards;
+    this.fetchStats = options.fetchStats;
+    this.onChange = options.onChange;
+    this.onError = options.onError;
+    this.intervalMs = options.intervalMs ?? 30_000;
+    this.maxConcurrentFetches = Math.max(1, options.maxConcurrentFetches ?? 4);
+    this.watchBoard = options.watchBoard;
+  }
+
+  /** Polls every configured board once; returns slugs whose fingerprint changed. */
+  async pollOnce(): Promise<string[]> {
+    if (this.polling) return [];
+    this.polling = true;
+    const changed: string[] = [];
+    try {
+      const boards = [...new Set(this.boards())];
+      this.syncWatches(boards);
+      // Bounded-concurrent fetch phase (the CLI spawns are the slow part);
+      // the processing loop below stays sequential in board order, so
+      // fingerprints, failure streaks, and onChange order are unchanged.
+      const results = new Array<FetchResult>(boards.length);
+      let next = 0;
+      const workerCount = Math.min(this.maxConcurrentFetches, boards.length);
+      const workers = Array.from({ length: workerCount }, async () => {
+        while (next < boards.length) {
+          const index = next++;
+          const boardSlug = boards[index];
+          if (boardSlug === undefined) break;
+          try {
+            results[index] = { ok: true, stats: await this.fetchStats(boardSlug) };
+          } catch {
+            results[index] = { ok: false };
+          }
+        }
+      });
+      await Promise.all(workers);
+
+      for (let i = 0; i < boards.length; i++) {
+        const boardSlug = boards[i] ?? "";
+        const result = results[i] ?? { ok: false as const };
+        if (this.processBoardResult(boardSlug, result)) changed.push(boardSlug);
+      }
+      // Forget removed boards so a re-added board re-baselines quietly.
+      for (const known of [...this.lastFingerprint.keys()]) {
+        if (!boards.includes(known)) this.lastFingerprint.delete(known);
+      }
+      for (const known of [...this.consecutiveFailures.keys()]) {
+        if (!boards.includes(known)) this.consecutiveFailures.delete(known);
+      }
+      return changed;
+    } finally {
+      this.polling = false;
+      this.drainPendingHints();
+    }
+  }
+
+  /** Single-board fetch + process (watch-hint path). */
+  private async pollBoard(boardSlug: string, opts?: { forceEmitOnUnchanged?: boolean }): Promise<void> {
+    let result: FetchResult;
+    try {
+      result = { ok: true, stats: await this.fetchStats(boardSlug) };
+    } catch {
+      result = { ok: false };
+    }
+    this.processBoardResult(boardSlug, result, opts);
+  }
+
+  /** Applies one board's fetch outcome; returns true when a change emitted. */
+  private processBoardResult(
+    boardSlug: string,
+    result: FetchResult,
+    opts?: { forceEmitOnUnchanged?: boolean },
+  ): boolean {
+    if (!result.ok) {
+      const failures = (this.consecutiveFailures.get(boardSlug) ?? 0) + 1;
+      this.consecutiveFailures.set(boardSlug, failures);
+      if (failures === 3) {
+        try {
+          this.onError?.(boardSlug, failures);
+        } catch {
+          // Listener errors must not break the polling loop.
+        }
+      }
+      return false; // Transient CLI failure: keep last fingerprint.
+    }
+    this.consecutiveFailures.delete(boardSlug);
+    const stats = result.stats;
+    const fingerprint = kanbanStatsFingerprint(stats);
+    const previousFingerprint = this.lastFingerprint.get(boardSlug);
+    if (previousFingerprint === undefined) {
+      this.lastFingerprint.set(boardSlug, fingerprint);
+      return false; // Baseline: first observation is not a change.
+    }
+    if (fingerprint !== previousFingerprint) {
+      this.lastFingerprint.set(boardSlug, fingerprint);
+      try {
+        this.onChange({ boardSlug, previous: previousFingerprint, current: stats });
+      } catch {
+        // Listener errors must not break the polling loop.
+      }
+      return true;
+    }
+    // Hint-triggered polls force-emit even when counts are unchanged: a
+    // native-watch mutation event (edit/comment/attach) proves the board
+    // content changed in ways the count fingerprint cannot see, and
+    // listeners refetch the board on kanban.updated. Scheduled polls
+    // never force-emit.
+    if (opts?.forceEmitOnUnchanged) {
+      try {
+        this.onChange({ boardSlug, previous: previousFingerprint, current: stats });
+      } catch {
+        // Listener errors must not break the polling loop.
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private syncWatches(boards: string[]): void {
+    if (!this.watchBoard || this.stopping) return;
+    const wanted = new Set(boards);
+    for (const [slug, entry] of [...this.watches]) {
+      if (!wanted.has(slug)) {
+        entry.stop();
+        if (entry.retryTimer) clearTimeout(entry.retryTimer);
+        this.watches.delete(slug);
+      }
+    }
+    for (const slug of wanted) {
+      if (!this.watches.has(slug)) this.spawnWatch(slug, 1_000);
+    }
+  }
+
+  private spawnWatch(boardSlug: string, backoffMs: number): void {
+    if (!this.watchBoard || this.stopping) return;
+    const spawnedAt = Date.now();
+    let stopFn: () => void = () => undefined;
+    const entry: WatchEntry = { stop: () => stopFn(), retryTimer: null, backoffMs, spawnedAt, alive: false };
+    try {
+      stopFn = this.watchBoard(
+        boardSlug,
+        () => this.onWatchHint(boardSlug),
+        () => {
+          entry.alive = false;
+          if (this.stopping) return;
+          // A removed board's child exit must not respawn it: only the
+          // currently-registered entry may schedule a retry.
+          if (this.watches.get(boardSlug) !== entry) return;
+          const uptimeMs = Date.now() - spawnedAt;
+          const nextBackoff = uptimeMs > 10_000 ? 1_000 : Math.min(backoffMs * 2, 30_000);
+          entry.retryTimer = setTimeout(() => {
+            if (!this.stopping) this.spawnWatch(boardSlug, nextBackoff);
+          }, nextBackoff);
+          entry.retryTimer.unref?.();
+        },
+      );
+      entry.alive = true;
+    } catch (err) {
+      // A synchronous spawn throw (e.g. an invalid slug in stored data) must
+      // not abort syncWatches for every other board. Log, keep the entry
+      // registered (dead), and retry with backoff like a fast-exiting child.
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          event: "kanban_watch_spawn_failed",
+          boardSlug,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+      const nextBackoff = Math.min(backoffMs * 2, 30_000);
+      entry.retryTimer = setTimeout(() => {
+        if (!this.stopping && this.watches.get(boardSlug) === entry) this.spawnWatch(boardSlug, nextBackoff);
+      }, nextBackoff);
+      entry.retryTimer.unref?.();
+    }
+    this.watches.set(boardSlug, entry);
+  }
+
+  /** Re-runs hint polls that arrived while a scheduled/hint poll was busy. */
+  private drainPendingHints(): void {
+    if (this.stopping || this.pendingHints.size === 0) return;
+    const slugs = [...this.pendingHints];
+    this.pendingHints.clear();
+    void (async () => {
+      for (const slug of slugs) {
+        await this.pollBoardAfterHint(slug, 0);
+      }
+    })();
+  }
+
+  private onWatchHint(boardSlug: string): void {
+    if (this.stopping) return;
+    const existing = this.hintTimers.get(boardSlug);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.hintTimers.delete(boardSlug);
+      void this.pollBoardAfterHint(boardSlug, 0);
+    }, 250);
+    timer.unref?.();
+    this.hintTimers.set(boardSlug, timer);
+  }
+
+  private async pollBoardAfterHint(boardSlug: string, attempt: number): Promise<void> {
+    if (this.stopping) return;
+    if (this.polling) {
+      if (attempt >= 5) {
+        // Don't drop the hint: park it and drain when the busy poll ends
+        // (the scheduled poll's fingerprint pass may still cover the counts,
+        // but the force-emit content-edit signal would be lost).
+        this.pendingHints.add(boardSlug);
+        return;
+      }
+      const retry = setTimeout(() => void this.pollBoardAfterHint(boardSlug, attempt + 1), 300);
+      retry.unref?.();
+      return;
+    }
+    this.polling = true;
+    try {
+      await this.pollBoard(boardSlug, { forceEmitOnUnchanged: true });
+    } finally {
+      this.polling = false;
+      this.drainPendingHints();
+    }
+  }
+
+  snapshot(): KanbanWatcherState {
+    return {
+      // Only running children count as alive; entries sitting in
+      // respawn backoff have a dead (or never-started) child.
+      aliveWatches: [...this.watches.values()].filter((e) => e.alive).length,
+      failingBoards: [...this.consecutiveFailures.entries()].filter(([, n]) => n >= 3).map(([slug]) => slug),
+    };
+  }
+
+  start(): void {
+    if (this.timer) return;
+    this.stopping = false;
+    void this.pollOnce();
+    this.timer = setInterval(() => {
+      void this.pollOnce();
+    }, this.intervalMs);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    this.stopping = true;
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+    for (const timer of this.hintTimers.values()) clearTimeout(timer);
+    this.hintTimers.clear();
+    for (const entry of this.watches.values()) {
+      if (entry.retryTimer) clearTimeout(entry.retryTimer);
+      entry.stop();
+    }
+    this.watches.clear();
+  }
+}

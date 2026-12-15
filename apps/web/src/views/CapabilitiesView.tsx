@@ -1,4 +1,3 @@
-import { useEffect, useMemo, useState } from "react";
 import {
   Badge,
   Button,
@@ -9,8 +8,12 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
+  Dropdown,
   Input,
   makeStyles,
+  Option,
+  Skeleton,
+  SkeletonItem,
   Tab,
   TabList,
   Text,
@@ -28,6 +31,7 @@ import {
 } from "@fluentui/react-icons";
 import type { AgentProfile } from "@hermes365/contracts";
 import { EmptyState, PageHeader } from "@hermes365/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Hermes365ApiClient, SkillDto, ToolsetDto } from "../api/client.js";
 
 const useStyles = makeStyles({
@@ -35,8 +39,11 @@ const useStyles = makeStyles({
     display: "flex",
     flexDirection: "column",
     gap: "20px",
-    padding: "24px 32px 32px",
+    padding: "24px clamp(16px, 4vw, 32px) 32px",
     maxWidth: "1160px",
+    "@media (min-width: 1600px)": {
+      maxWidth: "none",
+    },
     margin: "0 auto",
   },
   toolbar: {
@@ -48,6 +55,17 @@ const useStyles = makeStyles({
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     paddingBottom: "8px",
   },
+  tabsScroll: {
+    overflowX: "auto",
+    maxWidth: "100%",
+    minWidth: 0,
+    "& [role='tab']": { minHeight: "36px" },
+  },
+  search: {
+    minWidth: 0,
+    flex: "1 1 180px",
+    minHeight: "36px",
+  },
   list: {
     display: "flex",
     flexDirection: "column",
@@ -57,13 +75,17 @@ const useStyles = makeStyles({
     gridTemplateColumns: "minmax(200px, 1fr) minmax(0, 1.8fr) auto",
     alignItems: "center",
     gap: "16px",
-    padding: "12px 10px",
+    padding: "10px 10px",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     borderRadius: tokens.borderRadiusSmall,
-    transitionProperty: "background-color",
-    transitionDuration: "100ms",
+    transitionProperty: "opacity",
+    transitionDuration: "150ms",
+    transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
     ":hover": {
       backgroundColor: tokens.colorNeutralBackground1Hover,
+    },
+    "@media (prefers-reduced-motion: reduce)": {
+      transitionDuration: "0ms",
     },
     "@media (max-width: 820px)": {
       gridTemplateColumns: "1fr",
@@ -74,24 +96,71 @@ const useStyles = makeStyles({
     display: "flex",
     flexDirection: "column",
     gap: "10px",
-    padding: "16px",
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
+    paddingTop: "14px",
+    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
+  banner: {
+    padding: "10px 12px",
+    borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorPaletteRedBackground1,
+    border: `1px solid ${tokens.colorPaletteRedBorderActive}`,
+    display: "flex",
+    flexDirection: "column",
+    gap: "4px",
+  },
+  bannerRow: {
+    display: "flex",
+    gap: "8px",
+    alignItems: "center",
+    flexWrap: "wrap",
+  },
+  actionBtn: {
+    minHeight: "44px",
   },
   subtle: {
     color: tokens.colorNeutralForeground3,
   },
+  nums: {
+    fontVariantNumeric: "tabular-nums",
+  },
   pre: {
     whiteSpace: "pre-wrap",
-    fontFamily: "SF Mono, Cascadia Code, ui-monospace, monospace",
+    overflowWrap: "anywhere",
+    fontFamily: tokens.fontFamilyMonospace,
     fontSize: "12.5px",
     lineHeight: "1.55",
+    fontVariantNumeric: "tabular-nums",
     maxHeight: "60vh",
     overflowY: "auto",
     padding: "14px",
     borderRadius: tokens.borderRadiusMedium,
     backgroundColor: tokens.colorNeutralBackground2,
     border: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
+  // Mount stagger: fade + 6px rise, transform/opacity only, fill backwards so
+  // the from-state applies during each row's delay. Delay lives in classes
+  // (never inline) so the reduced-motion guard can zero duration AND delay.
+  mountIn: {
+    animationName: {
+      from: { opacity: 0, transform: "translateY(6px)" },
+      to: { opacity: 1, transform: "translateY(0px)" },
+    },
+    animationDuration: "200ms",
+    animationTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+    animationFillMode: "backwards",
+    "@media (prefers-reduced-motion: reduce)": { animationDuration: "0ms" },
+  },
+  mountIn40: {
+    animationDelay: "40ms",
+    "@media (prefers-reduced-motion: reduce)": { animationDelay: "0ms", animationDuration: "0ms" },
+  },
+  mountIn80: {
+    animationDelay: "80ms",
+    "@media (prefers-reduced-motion: reduce)": { animationDelay: "0ms", animationDuration: "0ms" },
+  },
+  mountIn120: {
+    animationDelay: "120ms",
+    "@media (prefers-reduced-motion: reduce)": { animationDelay: "0ms", animationDuration: "0ms" },
   },
 });
 
@@ -102,21 +171,24 @@ export interface CapabilitiesViewProps {
   onUseSkillInChat: (skillSlug: string) => void;
 }
 
-export function CapabilitiesView({
-  api,
-  agents,
-  activeProfileSlug,
-  onUseSkillInChat,
-}: CapabilitiesViewProps) {
+export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInChat }: CapabilitiesViewProps) {
   const styles = useStyles();
+  const mountStagger = ["", styles.mountIn40, styles.mountIn80, styles.mountIn120];
   const [profileSlug, setProfileSlug] = useState(activeProfileSlug);
   const [tab, setTab] = useState<"skills" | "toolsets" | "memory" | "artifacts">("skills");
   const [skills, setSkills] = useState<SkillDto[]>([]);
+  const [installOpen, setInstallOpen] = useState(false);
+  const [installId, setInstallId] = useState("");
+  const [installCategory, setInstallCategory] = useState("");
+  const [installMsg, setInstallMsg] = useState<string | null>(null);
+  const [installBusy, setInstallBusy] = useState(false);
   const [toolsets, setToolsets] = useState<ToolsetDto[]>([]);
   const [memories, setMemories] = useState<
     Array<{ name: string; scope: "profile" | "global"; sizeBytes: number; updatedAt: string; content: string }>
   >([]);
-  const [editingMemory, setEditingMemory] = useState<{ fileName: "MEMORY.md" | "USER.md"; content: string } | null>(null);
+  const [editingMemory, setEditingMemory] = useState<{ fileName: "MEMORY.md" | "USER.md"; content: string } | null>(
+    null,
+  );
   const [memoryStatus, setMemoryStatus] = useState<string | null>(null);
   const [artifacts, setArtifacts] = useState<
     Array<{
@@ -138,31 +210,62 @@ export function CapabilitiesView({
     scope: string;
     content: string;
   } | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     setProfileSlug(activeProfileSlug);
   }, [activeProfileSlug]);
 
-  const loadAll = (slug: string) => {
-    void api.listSkills(slug).then(setSkills).catch(() => setSkills([]));
-    void api.listToolsets(slug).then(setToolsets).catch(() => setToolsets([]));
-    void api.listAgentMemory(slug).then(setMemories).catch(() => setMemories([]));
-    void api.listArtifacts(slug).then(setArtifacts).catch(() => setArtifacts([]));
-  };
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const onLoadFail = useCallback((e: unknown) => {
+    setLoadError((prev) => prev ?? (e instanceof Error ? e.message : "Could not load capabilities."));
+  }, []);
+  // Generation guard: switching profiles mid-load must not let the previous
+  // profile's slower responses overwrite the newly selected profile's data.
+  const loadGenRef = useRef(0);
+  const loadAll = useCallback(
+    (slug: string) => {
+      const gen = ++loadGenRef.current;
+      const current = () => gen === loadGenRef.current;
+      setLoadError(null);
+      setLoaded(false);
+      let settled = 0;
+      const track = (p: Promise<unknown>) => {
+        void p
+          .then(() => undefined)
+          .catch(() => undefined)
+          .finally(() => {
+            if (!current()) return;
+            settled += 1;
+            if (settled === 4) setLoaded(true);
+          });
+      };
+      const guard =
+        <T,>(apply: (v: T) => void) =>
+        (v: T) => {
+          if (current()) apply(v);
+        };
+      const guardFail = (e: unknown) => {
+        if (current()) onLoadFail(e);
+      };
+      track(api.listSkills(slug).then(guard(setSkills)).catch(guardFail));
+      track(api.listToolsets(slug).then(guard(setToolsets)).catch(guardFail));
+      track(api.listAgentMemory(slug).then(guard(setMemories)).catch(guardFail));
+      track(api.listArtifacts(slug).then(guard(setArtifacts)).catch(guardFail));
+    },
+    [api, onLoadFail],
+  );
 
   useEffect(() => {
     loadAll(profileSlug);
-  }, [api, profileSlug]);
+  }, [loadAll, profileSlug]);
 
   const filteredSkills = useMemo(() => {
     const q = query.trim().toLowerCase();
     return skills.filter((s) => {
       if (scopeFilter !== "all" && s.scope !== scopeFilter) return false;
       if (!q) return true;
-      return [s.slug, s.name, s.description, s.category ?? "", ...s.tags]
-        .join(" ")
-        .toLowerCase()
-        .includes(q);
+      return [s.slug, s.name, s.description, s.category ?? "", ...s.tags].join(" ").toLowerCase().includes(q);
     });
   }, [skills, query, scopeFilter]);
 
@@ -170,8 +273,8 @@ export function CapabilitiesView({
     try {
       const detail = await api.getSkillDetail(slug, profileSlug);
       setInspectedSkill(detail);
-    } catch {
-      // Ignore read failure
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : `Couldn't read SKILL.md for /${slug}. Try again.`);
     }
   };
 
@@ -184,7 +287,7 @@ export function CapabilitiesView({
       setEditingMemory(null);
       loadAll(profileSlug);
     } catch (err) {
-      setMemoryStatus(err instanceof Error ? err.message : "Failed to save memory file");
+      setMemoryStatus(`We couldn't save that memory file. ${err instanceof Error ? err.message : "Try again."}`);
     }
   };
 
@@ -192,25 +295,39 @@ export function CapabilitiesView({
     <div className={styles.page}>
       <PageHeader
         title="Capabilities"
+        titleAccent="Capabilities"
         subtitle={`Skills, toolsets, persistent memory, and artifacts for ${profileSlug}.`}
         actions={
-          <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+          <div
+            style={{
+              display: "flex",
+              gap: "8px",
+              alignItems: "center",
+              flexWrap: "wrap",
+              minWidth: 0,
+              maxWidth: "100%",
+            }}
+          >
             {agents.length > 0 && (
-              <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                {agents.slice(0, 4).map((a) => (
-                  <Button
-                    key={a.slug}
-                    size="small"
-                    appearance={profileSlug === a.slug ? "primary" : "subtle"}
-                    onClick={() => setProfileSlug(a.slug)}
-                  >
+              <Dropdown
+                aria-label="Choose agent profile"
+                selectedOptions={[profileSlug]}
+                value={agents.find((a) => a.slug === profileSlug)?.displayName ?? profileSlug}
+                onOptionSelect={(_ev, data) => {
+                  if (typeof data.optionValue === "string") setProfileSlug(data.optionValue);
+                }}
+                style={{ flex: "0 1 200px", minWidth: 0, maxWidth: "280px", minHeight: "36px" }}
+              >
+                {agents.map((a) => (
+                  <Option key={a.slug} value={a.slug} text={a.displayName}>
                     {a.displayName}
-                  </Button>
+                  </Option>
                 ))}
-              </div>
+              </Dropdown>
             )}
             {tab === "skills" && (
               <Input
+                className={styles.search}
                 contentBefore={<SearchRegular />}
                 placeholder="Search skills..."
                 aria-label="Search skills"
@@ -222,26 +339,54 @@ export function CapabilitiesView({
         }
       />
 
+      {loadError && (
+        <div role="alert" className={styles.banner}>
+          <div className={styles.bannerRow}>
+            <Text size={300} style={{ color: tokens.colorPaletteRedForeground1 }}>
+              We couldn't load capabilities.
+            </Text>
+            <Button
+              size="small"
+              appearance="secondary"
+              className={styles.actionBtn}
+              onClick={() => loadAll(profileSlug)}
+            >
+              Retry
+            </Button>
+          </div>
+          <details>
+            <summary>Details</summary>
+            <Caption1 className={styles.subtle}>{loadError}</Caption1>
+          </details>
+        </div>
+      )}
       <div className={styles.toolbar}>
-        <TabList
-          size="small"
-          selectedValue={tab}
-          onTabSelect={(_ev, d) => setTab(d.value as "skills" | "toolsets" | "memory" | "artifacts")}
-          aria-label="Capabilities sections"
-        >
-          <Tab value="skills">Skills ({skills.length})</Tab>
-          <Tab value="toolsets">Toolsets ({toolsets.length})</Tab>
-          <Tab value="memory">Memory ({memories.length})</Tab>
-          <Tab value="artifacts">Artifacts ({artifacts.length})</Tab>
-        </TabList>
+        <div className={styles.tabsScroll}>
+          <TabList
+            size="small"
+            selectedValue={tab}
+            onTabSelect={(_ev, d) => setTab(d.value as "skills" | "toolsets" | "memory" | "artifacts")}
+            aria-label="Capabilities sections"
+          >
+            <Tab value="skills">Skills ({skills.length})</Tab>
+            <Tab value="toolsets">Toolsets ({toolsets.length})</Tab>
+            <Tab value="memory">Memory ({memories.length})</Tab>
+            <Tab value="artifacts">Artifacts ({artifacts.length})</Tab>
+          </TabList>
+        </div>
 
         {tab === "skills" && (
-          <div style={{ display: "flex", gap: "6px" }}>
+          <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", minWidth: 0 }}>
+            <Button size="small" appearance="outline" className={styles.actionBtn} onClick={() => setInstallOpen(true)}>
+              Install Skill…
+            </Button>
             {(["all", "profile", "global"] as const).map((scope) => (
               <Button
                 key={scope}
                 size="small"
-                appearance={scopeFilter === scope ? "primary" : "subtle"}
+                className={styles.actionBtn}
+                aria-pressed={scopeFilter === scope}
+                appearance={scopeFilter === scope ? "primary" : "outline"}
                 onClick={() => setScopeFilter(scope)}
               >
                 {scope === "all" ? "All" : scope === "profile" ? "Profile" : "Global"}
@@ -251,207 +396,309 @@ export function CapabilitiesView({
         )}
       </div>
 
-      {tab === "skills" &&
-        (filteredSkills.length === 0 ? (
-          <EmptyState
-            icon={<AppsRegular />}
-            title="No skills found"
-            description="No installed Hermes skills match your current filter."
-          />
-        ) : (
-          <div className={styles.list}>
-            {filteredSkills.map((skill) => (
-              <div key={`${skill.scope}-${skill.slug}`} className={styles.row}>
-                <div style={{ display: "flex", flexDirection: "column", gap: "2px", minWidth: 0 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <Text weight="semibold" size={300}>
-                      /{skill.slug}
-                    </Text>
-                    <Badge appearance="tint" color={skill.scope === "profile" ? "brand" : "subtle"} size="small">
-                      {skill.scope}
-                    </Badge>
-                  </div>
-                  {skill.category && <Caption1 className={styles.subtle}>{skill.category}</Caption1>}
-                </div>
-                <Caption1 className={styles.subtle}>{skill.description || skill.name}</Caption1>
-                <div style={{ display: "flex", gap: "6px", justifyContent: "flex-end" }}>
-                  <Button
-                    size="small"
-                    appearance="subtle"
-                    icon={<DocumentTextRegular />}
-                    onClick={() => void inspectSkill(skill.slug)}
-                  >
-                    SKILL.md
-                  </Button>
-                  <Button
-                    size="small"
-                    appearance="secondary"
-                    icon={<ChatRegular />}
-                    onClick={() => onUseSkillInChat(skill.slug)}
-                  >
-                    Use in chat
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        ))}
-
-      {tab === "toolsets" &&
-        (toolsets.length === 0 ? (
-          <EmptyState
-            icon={<AppsRegular />}
-            title="No toolsets reported"
-            description="Hermes did not report any toolsets for this profile."
-          />
-        ) : (
-          <div className={styles.list}>
-            {toolsets.map((ts) => (
-              <div key={ts.name} className={styles.row}>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <Text weight="semibold" size={300}>
-                    {ts.label || ts.name}
-                  </Text>
-                  <Badge appearance="tint" color={ts.enabled ? "success" : "subtle"} size="small">
-                    {ts.enabled ? "Enabled" : "Disabled"}
-                  </Badge>
-                </div>
-                <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-                  <Caption1 className={styles.subtle}>{ts.description}</Caption1>
-                  <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                    {ts.tools.slice(0, 6).map((tool) => (
-                      <Badge key={tool} appearance="outline" size="small">
-                        {tool}
-                      </Badge>
-                    ))}
-                    {ts.tools.length > 6 && (
-                      <Caption1 className={styles.subtle}>+{ts.tools.length - 6} more</Caption1>
-                    )}
-                  </div>
-                </div>
-                <Caption1 className={styles.subtle}>{ts.tools.length} tools</Caption1>
-              </div>
-            ))}
-          </div>
-        ))}
-
-      {tab === "memory" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-            <Button
-              size="small"
-              appearance="secondary"
-              onClick={() => {
-                const existing = memories.find((m) => m.scope === "profile" && m.name === "MEMORY.md");
-                setEditingMemory({ fileName: "MEMORY.md", content: existing?.content ?? "" });
-              }}
-            >
-              Edit MEMORY.md
-            </Button>
-            <Button
-              size="small"
-              appearance="secondary"
-              onClick={() => {
-                const existing = memories.find((m) => m.scope === "profile" && m.name === "USER.md");
-                setEditingMemory({ fileName: "USER.md", content: existing?.content ?? "" });
-              }}
-            >
-              Edit USER.md
-            </Button>
-            {memoryStatus && <Caption1 className={styles.subtle}>{memoryStatus}</Caption1>}
-          </div>
-
-          {editingMemory && (
-            <div className={styles.memoryEditor}>
-              <Text weight="semibold" size={300}>
-                Editing {profileSlug}/memories/{editingMemory.fileName}
-              </Text>
-              <Textarea
-                rows={10}
-                value={editingMemory.content}
-                onChange={(_ev, d) => setEditingMemory({ ...editingMemory, content: d.value })}
-              />
-              <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
-                <Button size="small" appearance="subtle" onClick={() => setEditingMemory(null)}>
-                  Cancel
-                </Button>
-                <Button size="small" appearance="primary" icon={<SaveRegular />} onClick={() => void saveMemory()}>
-                  Save memory
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {memories.length === 0 ? (
-            <EmptyState
-              icon={<BrainCircuitRegular />}
-              title="No memory files yet"
-              description={`No MEMORY.md or USER.md files exist yet for ${profileSlug}. Use Edit above to create one.`}
-            />
-          ) : (
-            <div className={styles.list}>
-              {memories.map((mem) => (
-                <div key={`${mem.scope}-${mem.name}`} className={styles.row}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <Text weight="semibold" size={300}>
-                      {mem.name}
-                    </Text>
-                    <Badge appearance="tint" color={mem.scope === "profile" ? "brand" : "subtle"} size="small">
-                      {mem.scope}
-                    </Badge>
-                  </div>
-                  <Caption1 className={styles.subtle} truncate wrap={false}>
-                    {mem.content.slice(0, 140) || "(empty)"}
-                  </Caption1>
-                  <Caption1 className={styles.subtle}>{mem.sizeBytes} bytes</Caption1>
-                </div>
-              ))}
-            </div>
-          )}
+      {!loaded ? (
+        <div
+          role="status"
+          aria-label="Loading capabilities"
+          style={{ display: "flex", flexDirection: "column", gap: "8px" }}
+        >
+          {[0, 1, 2, 3].map((n) => (
+            <Skeleton key={`capability-skeleton-${n}`} aria-hidden="true">
+              <SkeletonItem style={{ height: "48px", width: "100%" }} />
+            </Skeleton>
+          ))}
+          <Caption1 className={styles.subtle}>Loading capabilities for {profileSlug}…</Caption1>
         </div>
-      )}
-
-      {tab === "artifacts" &&
-        (artifacts.length === 0 ? (
-          <EmptyState
-            icon={<FolderRegular />}
-            title="No artifacts found"
-            description="Generated Hermes artifacts in ~/.hermes/artifacts/ or profile artifact folders will appear here."
-          />
-        ) : (
-          <div className={styles.list}>
-            {artifacts.map((art) => (
-              <div key={art.id} className={styles.row}>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <Text weight="semibold" size={300}>
-                    {art.name}
-                  </Text>
-                  <Badge appearance="tint" size="small">
-                    {art.scope}
-                  </Badge>
-                </div>
-                <Caption1 className={styles.subtle}>
-                  {art.sizeBytes} bytes · Updated {new Date(art.updatedAt).toLocaleString()}
-                </Caption1>
-                <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                  <Button
-                    size="small"
-                    appearance="secondary"
-                    disabled={!art.previewable}
-                    onClick={() =>
-                      void api
-                        .getArtifactContent(art.id)
-                        .then((res) => setPreviewArtifact({ name: res.name, content: res.content }))
-                        .catch(() => undefined)
-                    }
+      ) : (
+        <>
+          {tab === "skills" &&
+            (filteredSkills.length === 0 ? (
+              skills.length === 0 ? (
+                <EmptyState
+                  icon={<AppsRegular />}
+                  title="No skills installed yet"
+                  description={`This profile doesn't have any Hermes skills yet. Install one to give ${profileSlug} new instructions it can follow in chat.`}
+                  action={
+                    <Button
+                      appearance="secondary"
+                      size="small"
+                      className={styles.actionBtn}
+                      onClick={() => setInstallOpen(true)}
+                    >
+                      Install a skill…
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  icon={<AppsRegular />}
+                  title="No skills match"
+                  description="No installed skills match your search and scope filter. Try a different search, or show all skills again."
+                  action={
+                    <Button
+                      appearance="secondary"
+                      size="small"
+                      className={styles.actionBtn}
+                      onClick={() => {
+                        setQuery("");
+                        setScopeFilter("all");
+                      }}
+                    >
+                      Reset search
+                    </Button>
+                  }
+                />
+              )
+            ) : (
+              <div className={styles.list}>
+                {filteredSkills.map((skill, index) => (
+                  <div
+                    key={`${skill.scope}-${skill.slug}`}
+                    className={`${styles.row} ${styles.mountIn} ${mountStagger[index % 4]}`}
                   >
-                    Preview
-                  </Button>
-                </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "2px", minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: 0 }}>
+                        <Text weight="semibold" size={300} style={{ overflowWrap: "anywhere" }}>
+                          /{skill.slug}
+                        </Text>
+                        <Badge appearance="tint" color={skill.scope === "profile" ? "brand" : "subtle"} size="small">
+                          {skill.scope}
+                        </Badge>
+                      </div>
+                      {skill.category && <Caption1 className={styles.subtle}>{skill.category}</Caption1>}
+                    </div>
+                    <Caption1 className={styles.subtle} style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                      {skill.description || skill.name}
+                    </Caption1>
+                    <div style={{ display: "flex", gap: "6px", justifyContent: "flex-end", flexWrap: "wrap" }}>
+                      <Button
+                        size="small"
+                        appearance="subtle"
+                        className={styles.actionBtn}
+                        icon={<DocumentTextRegular />}
+                        aria-label={`Read SKILL.md for /${skill.slug}`}
+                        onClick={() => void inspectSkill(skill.slug)}
+                      >
+                        SKILL.md
+                      </Button>
+                      <Button
+                        size="small"
+                        appearance="secondary"
+                        className={styles.actionBtn}
+                        icon={<ChatRegular />}
+                        aria-label={`Use in chat: skill /${skill.slug}`}
+                        onClick={() => onUseSkillInChat(skill.slug)}
+                      >
+                        Use in chat
+                      </Button>
+                    </div>
+                  </div>
+                ))}
               </div>
             ))}
-          </div>
-        ))}
+
+          {tab === "toolsets" &&
+            (toolsets.length === 0 ? (
+              <EmptyState
+                icon={<AppsRegular />}
+                title="No toolsets reported"
+                description={`Hermes didn't report any toolsets for ${profileSlug}. Toolsets appear here once this profile has web or local tools enabled. Enable them in the profile config, then reload.`}
+                action={
+                  <Button
+                    appearance="secondary"
+                    size="small"
+                    className={styles.actionBtn}
+                    onClick={() => loadAll(profileSlug)}
+                  >
+                    Reload
+                  </Button>
+                }
+              />
+            ) : (
+              <div className={styles.list}>
+                {toolsets.map((ts, index) => (
+                  <div key={ts.name} className={`${styles.row} ${styles.mountIn} ${mountStagger[index % 4]}`}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: 0 }}>
+                      <Text weight="semibold" size={300} style={{ overflowWrap: "anywhere" }}>
+                        {ts.label || ts.name}
+                      </Text>
+                      <Badge appearance="tint" color={ts.enabled ? "success" : "subtle"} size="small">
+                        {ts.enabled ? "Enabled" : "Disabled"}
+                      </Badge>
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: 0 }}>
+                      <Caption1 className={styles.subtle}>{ts.description}</Caption1>
+                      <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                        {ts.tools.slice(0, 6).map((tool) => (
+                          <Badge key={tool} appearance="outline" size="small">
+                            {tool}
+                          </Badge>
+                        ))}
+                        {ts.tools.length > 6 && (
+                          <Caption1 className={`${styles.subtle} ${styles.nums}`}>+{ts.tools.length - 6} more</Caption1>
+                        )}
+                      </div>
+                    </div>
+                    <Caption1 className={`${styles.subtle} ${styles.nums}`}>{ts.tools.length} tools</Caption1>
+                  </div>
+                ))}
+              </div>
+            ))}
+
+          {tab === "memory" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+              <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                <Button
+                  size="small"
+                  appearance="secondary"
+                  className={styles.actionBtn}
+                  onClick={() => {
+                    const existing = memories.find((m) => m.scope === "profile" && m.name === "MEMORY.md");
+                    setEditingMemory({ fileName: "MEMORY.md", content: existing?.content ?? "" });
+                  }}
+                >
+                  Edit MEMORY.md
+                </Button>
+                <Button
+                  size="small"
+                  appearance="secondary"
+                  className={styles.actionBtn}
+                  onClick={() => {
+                    const existing = memories.find((m) => m.scope === "profile" && m.name === "USER.md");
+                    setEditingMemory({ fileName: "USER.md", content: existing?.content ?? "" });
+                  }}
+                >
+                  Edit USER.md
+                </Button>
+                {memoryStatus && (
+                  <Caption1 className={styles.subtle} role="status">
+                    {memoryStatus}
+                  </Caption1>
+                )}
+              </div>
+
+              {editingMemory && (
+                <div className={styles.memoryEditor}>
+                  <Text weight="semibold" size={300}>
+                    Editing {profileSlug}/memories/{editingMemory.fileName}
+                  </Text>
+                  <Caption1 className={styles.subtle}>Saved changes apply to new runs for this profile.</Caption1>
+                  <Textarea
+                    aria-label={`Edit ${editingMemory.fileName} content`}
+                    rows={10}
+                    value={editingMemory.content}
+                    onChange={(_ev, d) => setEditingMemory({ ...editingMemory, content: d.value })}
+                  />
+                  <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end", flexWrap: "wrap" }}>
+                    <Button
+                      size="small"
+                      appearance="subtle"
+                      className={styles.actionBtn}
+                      onClick={() => setEditingMemory(null)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      size="small"
+                      appearance="primary"
+                      className={styles.actionBtn}
+                      icon={<SaveRegular />}
+                      onClick={() => void saveMemory()}
+                    >
+                      Save memory
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {memories.length === 0 ? (
+                <EmptyState
+                  icon={<BrainCircuitRegular />}
+                  title="No memory files yet"
+                  description={`No MEMORY.md or USER.md files exist yet for ${profileSlug}. Choose Edit above to create one. Start with what this agent should always remember.`}
+                />
+              ) : (
+                <div className={styles.list}>
+                  {memories.map((mem) => (
+                    <div key={`${mem.scope}-${mem.name}`} className={styles.row}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: 0 }}>
+                        <Text weight="semibold" size={300} style={{ overflowWrap: "anywhere" }}>
+                          {mem.name}
+                        </Text>
+                        <Badge appearance="tint" color={mem.scope === "profile" ? "brand" : "subtle"} size="small">
+                          {mem.scope}
+                        </Badge>
+                      </div>
+                      <Caption1 className={styles.subtle} truncate wrap={false} style={{ minWidth: 0 }}>
+                        {mem.content.slice(0, 140) || "(empty)"}
+                      </Caption1>
+                      <Caption1 className={`${styles.subtle} ${styles.nums}`}>
+                        {mem.sizeBytes.toLocaleString()} bytes
+                      </Caption1>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "artifacts" &&
+            (artifacts.length === 0 ? (
+              <EmptyState
+                icon={<FolderRegular />}
+                title="No artifacts yet"
+                description="Generated Hermes artifacts in ~/.hermes/artifacts/ or profile artifact folders will appear here once an agent creates a file."
+              />
+            ) : (
+              <div className={styles.list}>
+                {artifacts.map((art) => (
+                  <div key={art.id} className={styles.row}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: 0 }}>
+                      <Text weight="semibold" size={300} style={{ overflowWrap: "anywhere" }}>
+                        {art.name}
+                      </Text>
+                      <Badge appearance="tint" size="small">
+                        {art.scope}
+                      </Badge>
+                    </div>
+                    <Caption1
+                      className={`${styles.subtle} ${styles.nums}`}
+                      style={{ minWidth: 0, overflowWrap: "anywhere" }}
+                    >
+                      {art.sizeBytes.toLocaleString()} bytes · Updated {new Date(art.updatedAt).toLocaleString()}
+                    </Caption1>
+                    <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                      <Button
+                        size="small"
+                        appearance="secondary"
+                        className={styles.actionBtn}
+                        disabled={!art.previewable}
+                        aria-label={`Preview ${art.name}`}
+                        onClick={() => {
+                          const gen = loadGenRef.current;
+                          void api
+                            .getArtifactContent(art.id)
+                            .then((res) => {
+                              if (gen === loadGenRef.current) {
+                                setPreviewArtifact({ name: res.name, content: res.content });
+                              }
+                            })
+                            .catch((e) => {
+                              if (gen === loadGenRef.current) {
+                                setLoadError(e instanceof Error ? e.message : "Could not load the artifact preview.");
+                              }
+                            });
+                        }}
+                      >
+                        Preview
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ))}
+        </>
+      )}
 
       <Dialog
         open={Boolean(inspectedSkill)}
@@ -461,7 +708,7 @@ export function CapabilitiesView({
       >
         <DialogSurface style={{ maxWidth: "740px", width: "92vw" }}>
           <DialogBody>
-            <DialogTitle>
+            <DialogTitle style={{ overflowWrap: "anywhere" }}>
               /{inspectedSkill?.slug}{" "}
               {inspectedSkill && (
                 <Badge appearance="tint" size="small" style={{ marginLeft: "8px" }}>
@@ -473,13 +720,15 @@ export function CapabilitiesView({
               <pre className={styles.pre}>{inspectedSkill?.content}</pre>
             </DialogContent>
             <DialogActions>
-              <Button appearance="secondary" onClick={() => setInspectedSkill(null)}>
+              <Button appearance="secondary" className={styles.actionBtn} onClick={() => setInspectedSkill(null)}>
                 Close
               </Button>
               {inspectedSkill && (
                 <Button
                   appearance="primary"
+                  className={styles.actionBtn}
                   icon={<ChatRegular />}
+                  aria-label={`Use in chat: skill /${inspectedSkill.slug}`}
                   onClick={() => {
                     const slug = inspectedSkill.slug;
                     setInspectedSkill(null);
@@ -494,6 +743,70 @@ export function CapabilitiesView({
         </DialogSurface>
       </Dialog>
 
+      <Dialog open={installOpen} onOpenChange={(_ev, d) => !d.open && setInstallOpen(false)}>
+        <DialogSurface style={{ maxWidth: "520px", width: "92vw" }}>
+          <DialogBody>
+            <DialogTitle>Install Hermes Skill</DialogTitle>
+            <DialogContent style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+              <Caption1 className={styles.subtle}>
+                Installing a skill gives its instructions influence over your agents. Only install identifiers you trust
+                (registry path like `openai/skills/skill-creator` or an https SKILL.md URL). Blocked-scan skills remain
+                blocked, since Hermes 365 never passes --force.
+              </Caption1>
+              <Input
+                aria-label="Skill identifier"
+                placeholder="Skill identifier or SKILL.md URL"
+                value={installId}
+                onChange={(_ev, d) => setInstallId(d.value)}
+              />
+              <Input
+                aria-label="Install category (optional)"
+                placeholder="Category folder (optional)"
+                value={installCategory}
+                onChange={(_ev, d) => setInstallCategory(d.value)}
+              />
+              {installMsg && (
+                <Text size={300} role="status">
+                  {installMsg}
+                </Text>
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button appearance="secondary" className={styles.actionBtn} onClick={() => setInstallOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                appearance="primary"
+                className={styles.actionBtn}
+                disabled={!installId.trim() || installBusy}
+                onClick={() => {
+                  setInstallBusy(true);
+                  setInstallMsg(null);
+                  void api
+                    .installSkill({
+                      identifier: installId.trim(),
+                      category: installCategory.trim() || undefined,
+                      confirmed: true,
+                    })
+                    .then(() => {
+                      setInstallMsg("Skill installed. Refreshing the list…");
+                      setInstallId("");
+                      setInstallCategory("");
+                      loadAll(profileSlug);
+                    })
+                    .catch((e) =>
+                      setInstallMsg(`We couldn't install that skill. ${e instanceof Error ? e.message : "Try again."}`),
+                    )
+                    .finally(() => setInstallBusy(false));
+                }}
+              >
+                {installBusy ? "Installing…" : "Install Skill"}
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
+
       <Dialog
         open={Boolean(previewArtifact)}
         onOpenChange={(_ev, d) => {
@@ -502,12 +815,12 @@ export function CapabilitiesView({
       >
         <DialogSurface style={{ maxWidth: "760px", width: "92vw" }}>
           <DialogBody>
-            <DialogTitle>{previewArtifact?.name}</DialogTitle>
+            <DialogTitle style={{ overflowWrap: "anywhere" }}>{previewArtifact?.name}</DialogTitle>
             <DialogContent>
               <pre className={styles.pre}>{previewArtifact?.content}</pre>
             </DialogContent>
             <DialogActions>
-              <Button appearance="secondary" onClick={() => setPreviewArtifact(null)}>
+              <Button appearance="secondary" className={styles.actionBtn} onClick={() => setPreviewArtifact(null)}>
                 Close
               </Button>
             </DialogActions>

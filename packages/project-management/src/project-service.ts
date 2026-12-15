@@ -6,7 +6,7 @@ import type { HermesCliBridge } from "./hermes-cli-bridge.js";
 export class ProjectService {
   constructor(
     private readonly store: Hermes365Store,
-    private readonly cliBridge: HermesCliBridge
+    private readonly cliBridge: HermesCliBridge,
   ) {}
 
   listProjects(): ProjectContext[] {
@@ -22,9 +22,17 @@ export class ProjectService {
    */
   async importFromHermes(): Promise<ProjectContext[]> {
     const discovered = await this.cliBridge.listProjects();
-    const existingBySlug = new Map(
-      this.store.listProjects().map((p) => [p.hermesProjectSlug ?? p.slug, p])
-    );
+    const existingBySlug = new Map(this.store.listProjects().map((p) => [p.hermesProjectSlug ?? p.slug, p]));
+
+    // Resolve each Hermes project's bound Kanban board via the board's
+    // project_id binding (hermes project bind-board). Projects without a
+    // binding stay unbound (null). Never silently point every project at
+    // the "default" board, which would show one project's tasks everywhere.
+    const boards = await this.cliBridge.listKanbanBoards().catch(() => []);
+    const boardByProjectId = new Map<string, string>();
+    for (const board of boards) {
+      if (board.projectId) boardByProjectId.set(board.projectId, board.slug);
+    }
 
     const imported: ProjectContext[] = [];
     const now = new Date().toISOString();
@@ -33,8 +41,19 @@ export class ProjectService {
       const safeSlug = item.slug.toLowerCase().replace(/[^a-z0-9-]/g, "-");
       const prev = existingBySlug.get(item.slug) ?? existingBySlug.get(safeSlug);
 
+      const hermesProjectId = await this.cliBridge
+        .showProject(item.slug)
+        .then((show) => show.projectId)
+        .catch(() => null);
+      const boundBoard = hermesProjectId ? (boardByProjectId.get(hermesProjectId) ?? null) : null;
+      // Hermes binding is authoritative when present. Without one, keep a
+      // manually chosen non-default board from an earlier import/settings
+      // edit; a legacy stored "default" is not a binding, so drop it to null.
+      const hermesKanbanBoard =
+        boundBoard ?? (prev?.hermesKanbanBoard && prev.hermesKanbanBoard !== "default" ? prev.hermesKanbanBoard : null);
+
       const project: ProjectContext = prev
-        ? { ...prev, name: item.name, updatedAt: now }
+        ? { ...prev, name: item.name, hermesKanbanBoard, updatedAt: now }
         : {
             id: randomUUID(),
             slug: safeSlug,
@@ -43,7 +62,7 @@ export class ProjectService {
             status: "active",
             priority: "medium",
             hermesProjectSlug: item.slug,
-            hermesKanbanBoard: "default",
+            hermesKanbanBoard,
             teamsChannelId: null,
             teamsTeamId: null,
             localWorkspacePath: null,

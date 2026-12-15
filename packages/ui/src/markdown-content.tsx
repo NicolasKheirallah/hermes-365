@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Caption1, makeStyles, tokens } from "@fluentui/react-components";
 import { CheckmarkRegular, CopyRegular } from "@fluentui/react-icons";
 
@@ -6,57 +6,64 @@ const useStyles = makeStyles({
   root: {
     display: "flex",
     flexDirection: "column",
-    gap: "10px",
+    gap: "12px",
     fontSize: tokens.fontSizeBase300,
-    lineHeight: tokens.lineHeightBase300,
+    lineHeight: tokens.lineHeightBase400,
     color: tokens.colorNeutralForeground1,
     wordBreak: "break-word",
   },
   h1: {
-    margin: "8px 0 2px",
+    margin: "12px 0 2px",
     fontSize: tokens.fontSizeBase500,
     fontWeight: tokens.fontWeightSemibold,
     lineHeight: tokens.lineHeightBase500,
     letterSpacing: "-0.015em",
   },
   h2: {
-    margin: "6px 0 2px",
+    margin: "10px 0 2px",
     fontSize: tokens.fontSizeBase400,
     fontWeight: tokens.fontWeightSemibold,
     lineHeight: tokens.lineHeightBase400,
     letterSpacing: "-0.01em",
   },
   h3: {
-    margin: "4px 0 0",
+    margin: "8px 0 0",
     fontSize: tokens.fontSizeBase300,
     fontWeight: tokens.fontWeightSemibold,
     lineHeight: tokens.lineHeightBase300,
   },
   p: {
     margin: 0,
+    lineHeight: tokens.lineHeightBase400,
   },
   ul: {
     margin: 0,
     paddingLeft: "20px",
     display: "flex",
     flexDirection: "column",
-    gap: "4px",
+    gap: "6px",
+    lineHeight: tokens.lineHeightBase400,
   },
   ol: {
     margin: 0,
     paddingLeft: "20px",
     display: "flex",
     flexDirection: "column",
-    gap: "4px",
+    gap: "6px",
+    lineHeight: tokens.lineHeightBase400,
   },
   blockquote: {
     margin: 0,
-    paddingLeft: "12px",
-    borderLeft: `3px solid ${tokens.colorBrandStroke1}`,
+    paddingLeft: "16px",
+    borderLeft: `3px solid ${tokens.colorBrandStroke2}`,
     color: tokens.colorNeutralForeground2,
+    fontFamily: "tokens.fontFamilyBase",
+    fontStyle: "italic",
+    fontSize: "1.05em",
+    lineHeight: "1.6",
   },
   inlineCode: {
-    fontFamily: "SF Mono, Cascadia Code, ui-monospace, monospace",
+    fontFamily: tokens.fontFamilyMonospace,
     fontSize: "0.875em",
     padding: "1px 5px",
     borderRadius: tokens.borderRadiusSmall,
@@ -81,7 +88,7 @@ const useStyles = makeStyles({
     margin: 0,
     padding: "12px 14px",
     overflowX: "auto",
-    fontFamily: "SF Mono, Cascadia Code, ui-monospace, monospace",
+    fontFamily: tokens.fontFamilyMonospace,
     fontSize: "12.5px",
     lineHeight: "1.55",
     color: tokens.colorNeutralForeground1,
@@ -89,31 +96,60 @@ const useStyles = makeStyles({
   link: {
     color: tokens.colorBrandForegroundLink,
     textDecorationLine: "underline",
+    textUnderlineOffset: "3px",
+    ":hover": {
+      color: tokens.colorBrandForegroundLinkHover,
+    },
   },
   hr: {
     border: "none",
     borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
     margin: "4px 0",
   },
+  tableWrap: {
+    overflowX: "auto",
+    borderRadius: tokens.borderRadiusMedium,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
+  table: {
+    borderCollapse: "collapse",
+    width: "100%",
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase200,
+  },
+  th: {
+    textAlign: "left",
+    fontWeight: tokens.fontWeightSemibold,
+    backgroundColor: tokens.colorNeutralBackground2,
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    padding: "6px 10px",
+  },
+  td: {
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    padding: "6px 10px",
+    verticalAlign: "top",
+  },
 });
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const styles = useStyles();
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
 
   const handleCopy = () => {
     void navigator.clipboard?.writeText(code).then(() => {
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
+      window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1600);
     });
   };
 
   return (
     <div className={styles.codeBlock}>
       <div className={styles.codeHeader}>
-        <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>
-          {lang || "code"}
-        </Caption1>
+        <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>{lang || "code"}</Caption1>
         <Button
           size="small"
           appearance="subtle"
@@ -134,10 +170,10 @@ function renderInline(text: string, inlineCodeClass: string, linkClass: string):
   const nodes: ReactNode[] = [];
   const tokenRegex = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
   let lastIndex = 0;
-  let match: RegExpExecArray | null;
   let key = 0;
+  let match = tokenRegex.exec(text);
 
-  while ((match = tokenRegex.exec(text)) !== null) {
+  while (match !== null) {
     if (match.index > lastIndex) {
       nodes.push(text.slice(lastIndex, match.index));
     }
@@ -146,7 +182,7 @@ function renderInline(text: string, inlineCodeClass: string, linkClass: string):
       nodes.push(
         <code key={key++} className={inlineCodeClass}>
           {raw.slice(1, -1)}
-        </code>
+        </code>,
       );
     } else if (raw.startsWith("**")) {
       nodes.push(<strong key={key++}>{raw.slice(2, -2)}</strong>);
@@ -154,18 +190,13 @@ function renderInline(text: string, inlineCodeClass: string, linkClass: string):
       nodes.push(<em key={key++}>{raw.slice(1, -1)}</em>);
     } else if (match[2] && match[3]) {
       nodes.push(
-        <a
-          key={key++}
-          href={match[3]}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={linkClass}
-        >
+        <a key={key++} href={match[3]} target="_blank" rel="noopener noreferrer" className={linkClass}>
           {match[2]}
-        </a>
+        </a>,
       );
     }
     lastIndex = match.index + raw.length;
+    match = tokenRegex.exec(text);
   }
 
   if (lastIndex < text.length) {
@@ -218,9 +249,24 @@ export function MarkdownContent({ text }: MarkdownContentProps) {
     if (heading) {
       const level = heading[1]?.length ?? 2;
       const content = renderInline(heading[2] ?? "", styles.inlineCode, styles.link);
-      if (level === 1) blocks.push(<h2 key={key++} className={styles.h1}>{content}</h2>);
-      else if (level === 2) blocks.push(<h3 key={key++} className={styles.h2}>{content}</h3>);
-      else blocks.push(<h4 key={key++} className={styles.h3}>{content}</h4>);
+      if (level === 1)
+        blocks.push(
+          <h2 key={key++} className={styles.h1}>
+            {content}
+          </h2>,
+        );
+      else if (level === 2)
+        blocks.push(
+          <h3 key={key++} className={styles.h2}>
+            {content}
+          </h3>,
+        );
+      else
+        blocks.push(
+          <h4 key={key++} className={styles.h3}>
+            {content}
+          </h4>,
+        );
       i++;
       continue;
     }
@@ -234,7 +280,7 @@ export function MarkdownContent({ text }: MarkdownContentProps) {
       blocks.push(
         <blockquote key={key++} className={styles.blockquote}>
           {renderInline(quoteLines.join(" "), styles.inlineCode, styles.link)}
-        </blockquote>
+        </blockquote>,
       );
       continue;
     }
@@ -246,7 +292,11 @@ export function MarkdownContent({ text }: MarkdownContentProps) {
         items.push(<li key={items.length}>{renderInline(itemText, styles.inlineCode, styles.link)}</li>);
         i++;
       }
-      blocks.push(<ul key={key++} className={styles.ul}>{items}</ul>);
+      blocks.push(
+        <ul key={key++} className={styles.ul}>
+          {items}
+        </ul>,
+      );
       continue;
     }
 
@@ -257,7 +307,58 @@ export function MarkdownContent({ text }: MarkdownContentProps) {
         items.push(<li key={items.length}>{renderInline(itemText, styles.inlineCode, styles.link)}</li>);
         i++;
       }
-      blocks.push(<ol key={key++} className={styles.ol}>{items}</ol>);
+      blocks.push(
+        <ol key={key++} className={styles.ol}>
+          {items}
+        </ol>,
+      );
+      continue;
+    }
+
+    // GFM table: header row followed by a separator row of dashes/pipes/colons
+    const isSeparatorRow = (candidate: string) =>
+      /^\s*\|?[\s:|-]+\|?\s*$/.test(candidate) && candidate.includes("-") && candidate.includes("|");
+    if (line.includes("|") && i + 1 < lines.length && isSeparatorRow(lines[i + 1] ?? "")) {
+      const splitRow = (row: string) =>
+        row
+          .trim()
+          .replace(/^\|/, "")
+          .replace(/\|$/, "")
+          .split("|")
+          .map((c) => c.trim());
+      const header = splitRow(line);
+      i += 2;
+      const bodyRows: string[][] = [];
+      while (i < lines.length && (lines[i] ?? "").includes("|") && (lines[i] ?? "").trim()) {
+        bodyRows.push(splitRow(lines[i] ?? ""));
+        i++;
+      }
+      blocks.push(
+        <div key={key++} className={styles.tableWrap}>
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                {header.map((cell) => (
+                  <th key={cell} scope="col" className={styles.th}>
+                    {renderInline(cell, styles.inlineCode, styles.link)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {bodyRows.map((row) => (
+                <tr key={row.join(" | ")}>
+                  {row.map((cell, ci) => (
+                    <td key={`${header[ci] ?? "col"}:${cell}`} className={styles.td}>
+                      {renderInline(cell, styles.inlineCode, styles.link)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
       continue;
     }
 
@@ -271,7 +372,14 @@ export function MarkdownContent({ text }: MarkdownContentProps) {
       !/^#{1,3}\s+/.test(lines[i] ?? "") &&
       !/^[-*]\s+/.test((lines[i] ?? "").trim()) &&
       !/^\d+\.\s+/.test((lines[i] ?? "").trim()) &&
-      !(lines[i] ?? "").startsWith("> ")
+      !(lines[i] ?? "").startsWith("> ") &&
+      // Stop before a table header row (pipe row followed by separator row).
+      !(
+        (lines[i] ?? "").includes("|") &&
+        i + 1 < lines.length &&
+        /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1] ?? "") &&
+        (lines[i + 1] ?? "").includes("-")
+      )
     ) {
       paraLines.push(lines[i] ?? "");
       i++;
@@ -279,7 +387,7 @@ export function MarkdownContent({ text }: MarkdownContentProps) {
     blocks.push(
       <p key={key++} className={styles.p}>
         {renderInline(paraLines.join("\n"), styles.inlineCode, styles.link)}
-      </p>
+      </p>,
     );
   }
 

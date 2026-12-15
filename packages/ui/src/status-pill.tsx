@@ -1,4 +1,4 @@
-import { Badge, makeStyles, tokens } from "@fluentui/react-components";
+import { Badge, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 
 const useStyles = makeStyles({
   pill: {
@@ -20,21 +20,16 @@ const useStyles = makeStyles({
 export interface StatusPillProps {
   state: "healthy" | "degraded" | "offline" | "running";
   label: string;
+  className?: string;
 }
 
-export function StatusPill({ state, label }: StatusPillProps) {
+export function StatusPill({ state, label, className }: StatusPillProps) {
   const styles = useStyles();
   const color =
-    state === "healthy"
-      ? "success"
-      : state === "degraded"
-        ? "warning"
-        : state === "running"
-          ? "brand"
-          : "danger";
+    state === "healthy" ? "success" : state === "degraded" ? "warning" : state === "running" ? "brand" : "danger";
 
   return (
-    <Badge appearance="tint" color={color} className={styles.pill}>
+    <Badge appearance="tint" color={color} className={mergeClasses(styles.pill, className)}>
       <span className={`${styles.dot} ${styles[state]}`} aria-hidden="true" />
       {label}
     </Badge>

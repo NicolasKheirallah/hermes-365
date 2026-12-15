@@ -3,8 +3,8 @@ export {
   buildApprovalCard,
   buildApprovalDecisionReceiptCard,
   buildOfflineCard,
-  buildStatusCard,
   buildProjectProposalCard,
+  buildProposalProblemCard,
   buildTaskAssignmentCard,
   buildExecutionProgressCard,
   buildArchitectureProposalCard,
@@ -34,4 +34,5 @@ export {
   type ProactiveSender,
   type TeamsBotHandlerOptions,
   type BotActivityResponse,
+  type SuspendedDeliveryOutcome,
 } from "./bot-handler.js";

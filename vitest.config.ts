@@ -13,11 +13,52 @@ export default defineConfig({
       "@hermes365/teams-adapter": resolve(__dirname, "packages/teams-adapter/src/index.ts"),
       "@hermes365/ui": resolve(__dirname, "packages/ui/src/index.ts"),
       jose: resolve(__dirname, "packages/auth/node_modules/jose"),
+      react: resolve(__dirname, "apps/web/node_modules/react"),
+      "react-dom": resolve(__dirname, "apps/web/node_modules/react-dom"),
+      "react/jsx-runtime": resolve(__dirname, "apps/web/node_modules/react/jsx-runtime.js"),
+      "react/jsx-dev-runtime": resolve(
+        __dirname,
+        "apps/web/node_modules/react/jsx-dev-runtime.js"
+      ),
     },
   },
   test: {
+    coverage: {
+      provider: "v8",
+      reporter: ["text-summary"],
+      thresholds: {
+        // Global ratchet (measured 59.0/52.1/56.8/61.0 at Round-60 raise;
+        // 54.4/46.2/50.2/55.9 at Round-19; originally 48.6/40.7/47.3/50.1).
+        statements: 55,
+        branches: 48,
+        functions: 53,
+        lines: 57,
+        // Per-package floors, each ~4pts below the measured actual
+        // (Round-60 re-measure, lines/branches): auth 92.5/75.9, contracts
+        // 100/100, hermes-client 82.6/57.6, microsoft-graph 84.6/63.4,
+        // persistence 87.8/69.3, project-management 65.3/54.4,
+        // teams-adapter 69.2/53.7, ui 68.1/48.1, integration 46.3/40.8.
+        // (Round-19 floors kept where they were already within 4pts:
+        // persistence, contracts.)
+        // apps/web carries no floor (only incidental unit-test imports).
+        "packages/auth/**": { statements: 88, branches: 71, functions: 96, lines: 88 },
+        "packages/contracts/**": { statements: 95, branches: 95, functions: 95, lines: 95 },
+        "packages/hermes-client/**": { statements: 71, branches: 53, functions: 66, lines: 78 },
+        "packages/microsoft-graph/**": { statements: 75, branches: 59, functions: 63, lines: 80 },
+        "packages/persistence/**": { statements: 82, branches: 65, functions: 84, lines: 84 },
+        "packages/project-management/**": { statements: 58, branches: 50, functions: 56, lines: 61 },
+        "packages/teams-adapter/**": { statements: 63, branches: 49, functions: 69, lines: 65 },
+        "packages/ui/**": { statements: 62, branches: 44, functions: 62, lines: 64 },
+        "services/integration/**": { statements: 41, branches: 36, functions: 41, lines: 42 },
+      },
+    },
     environment: "node",
-    include: ["packages/**/src/**/*.test.ts", "services/**/src/**/*.test.ts", "tests/**/*.test.ts"],
+    include: [
+      "packages/**/src/**/*.test.ts",
+      "services/**/src/**/*.test.ts",
+      "tests/**/*.test.ts",
+      "tests/**/*.test.tsx",
+    ],
     globals: false,
     testTimeout: 15000,
     hookTimeout: 15000,

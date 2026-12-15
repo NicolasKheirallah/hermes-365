@@ -15,7 +15,6 @@ export function resolveTeamsTheme(mode: TeamsThemeMode): Theme {
       return teamsDarkTheme;
     case "contrast":
       return teamsHighContrastTheme;
-    case "default":
     default:
       return teamsLightTheme;
   }
@@ -30,7 +29,9 @@ export function HermesThemeProvider({ themeMode, children }: HermesThemeProvider
   return (
     <FluentProvider
       theme={resolveTeamsTheme(themeMode)}
-      style={{ height: "100vh", width: "100vw", overflow: "hidden" }}
+      // 100% (not 100vh/100vw) so mobile Teams webviews and browser chrome
+      // resizing never create a phantom second scrollbar or jump the shell.
+      style={{ height: "100%", width: "100%", overflow: "hidden" }}
     >
       {children}
     </FluentProvider>

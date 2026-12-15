@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { HermesGatewayClient, HermesOfflineError } from "@hermes365/hermes-client";
 import { Hermes365Store } from "@hermes365/persistence";
 
-describe("Phase 6 — Security, Resilience & Backup Hardening", () => {
+describe("Phase 6: Security, Resilience & Backup Hardening", () => {
   const tempDirs: string[] = [];
 
   afterEach(() => {
@@ -14,13 +14,13 @@ describe("Phase 6 — Security, Resilience & Backup Hardening", () => {
     }
   });
 
-  it("refuses non-loopback Hermes gateway URLs by default and reports honest offline state", async () => {
+  it("refuses non-loopback Hermes gateway URLs by default and reports offline state", async () => {
     expect(
       () =>
         new HermesGatewayClient({
           baseUrl: "https://public-gateway.example.com",
           apiServerKey: "strong-key-1234567890",
-        })
+        }),
     ).toThrow(/non-loopback/);
 
     const offlineClient = new HermesGatewayClient({
@@ -35,9 +35,9 @@ describe("Phase 6 — Security, Resilience & Backup Hardening", () => {
     expect(caps.gatewayReachable).toBe(false);
     expect(caps.runsApi).toBe(false);
 
-    await expect(
-      offlineClient.createRun({ profileSlug: "chief-of-staff", prompt: "ping" })
-    ).rejects.toThrow(HermesOfflineError);
+    await expect(offlineClient.createRun({ profileSlug: "chief-of-staff", prompt: "ping" })).rejects.toThrow(
+      HermesOfflineError,
+    );
   });
 
   it("persists project decisions (Migration v2) and backs up SQLite cleanly", async () => {
@@ -78,6 +78,8 @@ describe("Phase 6 — Security, Resilience & Backup Hardening", () => {
       expect(decision.title).toBe("Use Tailscale Funnel");
 
       await store.backupTo(backupPath);
+      // Atomic publish leaves no temp siblings behind on success.
+      expect(readdirSync(dir).filter((f) => f.includes(".tmp-"))).toEqual([]);
     } finally {
       store.close();
     }

@@ -18,9 +18,7 @@ export function assertPathWithinRoot(allowedRoot: string, targetPath: string): s
   const canonicalTarget = existsSync(candidate) ? realpathSync(candidate) : candidate;
 
   if (canonicalTarget !== canonicalRoot && !canonicalTarget.startsWith(canonicalRoot + sep)) {
-    throw new PathBoundaryError(
-      `Path escapes authorized project root: ${targetPath}`
-    );
+    throw new PathBoundaryError(`Path escapes authorized project root: ${targetPath}`);
   }
   return canonicalTarget;
 }
@@ -47,10 +45,7 @@ export function planIsolatedWorktree(params: {
   }
 
   const branchName = `h365/${safeProject}/${safeTask}`;
-  const worktreePath = assertPathWithinRoot(
-    params.worktreesRoot,
-    `${safeProject}/${safeTask}`
-  );
+  const worktreePath = assertPathWithinRoot(params.worktreesRoot, `${safeProject}/${safeTask}`);
 
   return {
     branchName,

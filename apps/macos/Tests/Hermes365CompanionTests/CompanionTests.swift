@@ -32,4 +32,29 @@ final class CompanionTests: XCTestCase {
         XCTAssertTrue(detected.found)
         XCTAssertEqual(detected.profileCount, 1)
     }
+
+    func testDiagTokenSourcePrecedence() {
+        // File token (server-generated) wins over a stale Keychain override.
+        XCTAssertEqual(
+            LaunchdServiceController.resolveDiagTokenSource(fileToken: " abc123\n", keychainToken: "stale"),
+            .file
+        )
+        // Whitespace-only file contents do not shadow the Keychain token.
+        XCTAssertEqual(
+            LaunchdServiceController.resolveDiagTokenSource(fileToken: "  \n", keychainToken: "from-keychain"),
+            .keychain
+        )
+        XCTAssertEqual(
+            LaunchdServiceController.resolveDiagTokenSource(fileToken: nil, keychainToken: "from-keychain"),
+            .keychain
+        )
+        XCTAssertEqual(
+            LaunchdServiceController.resolveDiagTokenSource(fileToken: "", keychainToken: nil),
+            .none
+        )
+        XCTAssertEqual(
+            LaunchdServiceController.resolveDiagTokenSource(fileToken: nil, keychainToken: nil),
+            .none
+        )
+    }
 }

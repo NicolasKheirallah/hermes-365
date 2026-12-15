@@ -1,4 +1,22 @@
-import type { AgentProfile, ApprovalRequest, HealthDetailed } from "@hermes365/contracts";
+/**
+ * Teams Adaptive Card builders.
+ *
+ * Wired in production flows (called from TeamsBotHandler / integration service):
+ * buildAgentResponseCard, buildApprovalCard, buildApprovalDecisionReceiptCard,
+ * buildProposalProblemCard, buildOfflineCard, buildProjectProposalCard,
+ * buildAgentQuestionCard.
+ *
+ * Library surface for external Hermes-pipeline producers (not yet called by
+ * Hermes 365's own flows; exercised by tests so the shapes stay valid):
+ * buildTaskAssignmentCard, buildExecutionProgressCard,
+ * buildArchitectureProposalCard, buildPullRequestReviewCard,
+ * buildMilestoneCompletionCard, buildBlockerEscalationCard.
+ * These are exported deliberately, since a future pipeline stage (e.g. a Hermes
+ * plugin or discussion orchestrator posting structured cards) can adopt them
+ * without new card code. Do not delete as "dead code" without checking for
+ * such producers first.
+ */
+import type { AgentProfile, ApprovalRequest } from "@hermes365/contracts";
 import { sanitizeForTeams } from "@hermes365/auth";
 
 export interface AdaptiveCardPayload {
@@ -67,10 +85,7 @@ export function buildAgentResponseCard(params: {
   };
 }
 
-export function buildApprovalCard(params: {
-  approval: ApprovalRequest;
-  deepLinkUrl?: string;
-}): AdaptiveCardPayload {
+export function buildApprovalCard(params: { approval: ApprovalRequest; deepLinkUrl?: string }): AdaptiveCardPayload {
   const { approval } = params;
   const actions: Array<Record<string, unknown>> = [
     {
@@ -174,6 +189,28 @@ export function buildApprovalDecisionReceiptCard(approval: ApprovalRequest): Ada
   };
 }
 
+export function buildProposalProblemCard(message: string): AdaptiveCardPayload {
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      {
+        type: "TextBlock",
+        text: "Proposal could not be completed",
+        weight: "Bolder",
+        size: "Medium",
+        color: "Attention",
+      },
+      {
+        type: "TextBlock",
+        text: sanitizeForTeams(message),
+        wrap: true,
+      },
+    ],
+  };
+}
+
 export function buildOfflineCard(reason: string): AdaptiveCardPayload {
   return {
     type: "AdaptiveCard",
@@ -203,33 +240,6 @@ export function buildOfflineCard(reason: string): AdaptiveCardPayload {
   };
 }
 
-export function buildStatusCard(health: HealthDetailed): AdaptiveCardPayload {
-  return {
-    type: "AdaptiveCard",
-    $schema: SCHEMA_URL,
-    version: "1.5",
-    body: [
-      {
-        type: "TextBlock",
-        text: `Hermes 365 Status — ${health.status.toUpperCase()}`,
-        weight: "Bolder",
-        size: "Medium",
-      },
-      {
-        type: "FactSet",
-        facts: [
-          { title: "Hermes Gateway", value: health.hermes.gatewayReachable ? "Connected" : "Offline" },
-          { title: "Hermes Version", value: health.hermes.hermesVersion ?? "Unavailable" },
-          { title: "Tunnel", value: `${health.tunnel.provider} (${health.tunnel.connected ? "connected" : "disconnected"})` },
-          { title: "Agents", value: `${health.discoveredAgentsCount.value ?? 0} (${health.discoveredAgentsCount.provenance})` },
-          { title: "Active Runs", value: `${health.activeRunsCount.value ?? 0} (${health.activeRunsCount.provenance})` },
-          { title: "Pending Approvals", value: `${health.pendingApprovalsCount.value ?? 0} (${health.pendingApprovalsCount.provenance})` },
-        ],
-      },
-    ],
-  };
-}
-
 export function buildProjectProposalCard(params: {
   proposalId: string;
   name: string;
@@ -242,7 +252,13 @@ export function buildProjectProposalCard(params: {
     $schema: SCHEMA_URL,
     version: "1.5",
     body: [
-      { type: "TextBlock", text: `Project Proposal: ${sanitizeForTeams(params.name)}`, weight: "Bolder", size: "Medium", wrap: true },
+      {
+        type: "TextBlock",
+        text: `Project Proposal: ${sanitizeForTeams(params.name)}`,
+        weight: "Bolder",
+        size: "Medium",
+        wrap: true,
+      },
       { type: "TextBlock", text: sanitizeForTeams(params.objectives), wrap: true },
       {
         type: "FactSet",
@@ -257,12 +273,28 @@ export function buildProjectProposalCard(params: {
         type: "Action.Submit",
         title: "Approve & Provision",
         style: "positive",
-        data: { action: "h365_project_proposal", proposalId: params.proposalId, nonce: params.nonce, decision: "approved" },
+        data: {
+          action: "h365_project_proposal",
+          proposalId: params.proposalId,
+          nonce: params.nonce,
+          decision: "approved",
+          name: params.name,
+          objectives: params.objectives,
+          recommendedAgents: params.recommendedAgents.join(","),
+        },
       },
       {
         type: "Action.Submit",
         title: "Decline",
-        data: { action: "h365_project_proposal", proposalId: params.proposalId, nonce: params.nonce, decision: "denied" },
+        data: {
+          action: "h365_project_proposal",
+          proposalId: params.proposalId,
+          nonce: params.nonce,
+          decision: "denied",
+          name: params.name,
+          objectives: params.objectives,
+          recommendedAgents: params.recommendedAgents.join(","),
+        },
       },
     ],
   };
@@ -322,7 +354,13 @@ export function buildArchitectureProposalCard(params: {
     $schema: SCHEMA_URL,
     version: "1.5",
     body: [
-      { type: "TextBlock", text: `Architecture Proposal: ${sanitizeForTeams(params.title)}`, weight: "Bolder", size: "Medium", wrap: true },
+      {
+        type: "TextBlock",
+        text: `Architecture Proposal: ${sanitizeForTeams(params.title)}`,
+        weight: "Bolder",
+        size: "Medium",
+        wrap: true,
+      },
       { type: "TextBlock", text: sanitizeForTeams(params.summary), wrap: true },
       {
         type: "FactSet",
@@ -394,7 +432,13 @@ export function buildMilestoneCompletionCard(params: {
     $schema: SCHEMA_URL,
     version: "1.5",
     body: [
-      { type: "TextBlock", text: `Milestone Completed: ${sanitizeForTeams(params.milestone)}`, weight: "Bolder", size: "Medium", color: "Good" },
+      {
+        type: "TextBlock",
+        text: `Milestone Completed: ${sanitizeForTeams(params.milestone)}`,
+        weight: "Bolder",
+        size: "Medium",
+        color: "Good",
+      },
       {
         type: "FactSet",
         facts: [

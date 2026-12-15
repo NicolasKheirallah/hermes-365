@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, type Dirent } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 
@@ -40,11 +40,11 @@ function scanSkillsDirectory(
   rootDir: string,
   scope: "global" | "profile",
   category: string | null = null,
-  depth = 0
+  depth = 0,
 ): DiscoveredSkill[] {
   if (!existsSync(rootDir) || depth > 2) return [];
   const results: DiscoveredSkill[] = [];
-  let entries;
+  let entries: Dirent[];
   try {
     entries = readdirSync(rootDir, { withFileTypes: true });
   } catch {
@@ -57,7 +57,10 @@ function scanSkillsDirectory(
     const skillFile = join(dirPath, "SKILL.md");
     if (existsSync(skillFile)) {
       try {
-        const raw = readFileSync(skillFile, "utf8");
+        const realRoot = realpathSync(rootDir);
+        const realFile = realpathSync(skillFile);
+        if (!realFile.startsWith(realRoot + sep)) continue;
+        const raw = readFileSync(realFile, "utf8");
         const fm = parseSkillFrontMatter(raw);
         results.push({
           slug: entry.name,
@@ -82,20 +85,32 @@ function scanSkillsDirectory(
  * Discovers installed Hermes skills from ~/.hermes/skills/ (global) and
  * ~/.hermes/profiles/<slug>/skills/ (profile-specific), strictly read-only.
  */
-export function discoverHermesSkills(options: {
-  hermesHome: string;
-  profileSlug?: string;
-}): DiscoveredSkill[] {
+export function discoverHermesSkills(options: { hermesHome: string; profileSlug?: string }): DiscoveredSkill[] {
   const bySlug = new Map<string, DiscoveredSkill>();
 
+  const realHome = (() => {
+    try {
+      return realpathSync(options.hermesHome);
+    } catch {
+      return null;
+    }
+  })();
+  const underHome = (dir: string) => {
+    if (!realHome || !existsSync(dir)) return false;
+    try {
+      return realpathSync(dir).startsWith(realHome + sep);
+    } catch {
+      return false;
+    }
+  };
   const globalSkillsDir = resolve(options.hermesHome, "skills");
-  for (const skill of scanSkillsDirectory(globalSkillsDir, "global")) {
+  for (const skill of underHome(globalSkillsDir) ? scanSkillsDirectory(globalSkillsDir, "global") : []) {
     bySlug.set(skill.slug, skill);
   }
 
   if (options.profileSlug && /^[a-zA-Z0-9._-]+$/.test(options.profileSlug)) {
     const profileSkillsDir = resolve(options.hermesHome, "profiles", options.profileSlug, "skills");
-    for (const skill of scanSkillsDirectory(profileSkillsDir, "profile")) {
+    for (const skill of underHome(profileSkillsDir) ? scanSkillsDirectory(profileSkillsDir, "profile") : []) {
       bySlug.set(skill.slug, skill);
     }
   }
@@ -108,7 +123,7 @@ export function discoverHermesSkills(options: {
 
 function findSkillFileInRoot(rootDir: string, targetSlug: string, depth = 0): string | null {
   if (!existsSync(rootDir) || depth > 2) return null;
-  let entries;
+  let entries: Dirent[];
   try {
     entries = readdirSync(rootDir, { withFileTypes: true });
   } catch {
@@ -152,6 +167,11 @@ export function readHermesSkillContent(options: {
     const found = findSkillFileInRoot(root.dir, options.slug);
     if (!found) continue;
     const realRoot = realpathSync(root.dir);
+    try {
+      if (!realRoot.startsWith(realpathSync(options.hermesHome) + sep)) continue;
+    } catch {
+      continue;
+    }
     const realFile = realpathSync(found);
     if (!realFile.startsWith(realRoot + sep)) continue;
     return {

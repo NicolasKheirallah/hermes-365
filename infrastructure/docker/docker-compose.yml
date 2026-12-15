@@ -5,9 +5,28 @@ services:
       dockerfile: infrastructure/docker/Dockerfile
     env_file:
       - ../../.env
+    # Container-local paths/URLs override any host paths in .env.
+    # The Hermes gateway must be reachable from the container (host loopback
+    # via host.docker.internal, or a gateway running on the Docker network).
+    environment:
+      HERMES_HOME: /home/hermes365/.hermes
+      HERMES365_DB_PATH: /home/hermes365/.hermes365/hermes365.db
+      HERMES_GATEWAY_URL: http://host.docker.internal:8642
+      HERMES365_HOST: 0.0.0.0
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:3978:3978"
+      # Loopback diagnostics (token-protected) for the macOS companion.
+      - "127.0.0.1:3979:3979"
     volumes:
-      - ~/.hermes:/root/.hermes:ro
-      - ~/.hermes365:/root/.hermes365
+      - ~/.hermes:/home/hermes365/.hermes:ro
+      - ~/.hermes365:/home/hermes365/.hermes365
+    # Map the container user to your host uid/gid so bind-mounted
+    # ~/.hermes365 (database, diag token) stays writable:
+    #   HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up -d
+    user: "${HOST_UID:-10001}:${HOST_GID:-10001}"
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp

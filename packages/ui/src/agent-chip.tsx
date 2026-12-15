@@ -1,12 +1,4 @@
-import {
-  Avatar,
-  Badge,
-  Caption1,
-  makeStyles,
-  mergeClasses,
-  Text,
-  tokens,
-} from "@fluentui/react-components";
+import { Avatar, Badge, Caption1, makeStyles, mergeClasses, Text, tokens } from "@fluentui/react-components";
 import type { AgentProfile } from "@hermes365/contracts";
 
 const useStyles = makeStyles({
@@ -37,6 +29,34 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground3,
     fontVariantNumeric: "tabular-nums",
   },
+  secondaryRow: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: "6px",
+    minWidth: 0,
+  },
+  runningGroup: {
+    display: "inline-flex",
+    alignItems: "baseline",
+    gap: "6px",
+    whiteSpace: "nowrap",
+    flexShrink: 0,
+  },
+  runningText: {
+    flexShrink: 0,
+    fontVariantNumeric: "tabular-nums",
+  },
+  srOnly: {
+    position: "absolute",
+    width: "1px",
+    height: "1px",
+    padding: "0",
+    margin: "-1px",
+    overflow: "hidden",
+    clip: "rect(0, 0, 0, 0)",
+    whiteSpace: "nowrap",
+    border: "0",
+  },
 });
 
 function mapPresence(status: AgentProfile["status"]): "available" | "busy" | "away" | "offline" | "unknown" {
@@ -55,17 +75,23 @@ function mapPresence(status: AgentProfile["status"]): "available" | "busy" | "aw
 }
 
 export interface AgentIdentityChipProps {
-  agent: Pick<
-    AgentProfile,
-    "slug" | "displayName" | "sectionName" | "model" | "status" | "isChiefOfStaff"
-  >;
+  agent: Pick<AgentProfile, "slug" | "displayName" | "sectionName" | "model" | "status" | "isChiefOfStaff"> & {
+    activeRunCount?: number;
+  };
+  activeRunCount?: number;
   compact?: boolean;
   className?: string;
 }
 
-export function AgentIdentityChip({ agent, compact = false, className }: AgentIdentityChipProps) {
+export function AgentIdentityChip({ agent, activeRunCount, compact = false, className }: AgentIdentityChipProps) {
   const styles = useStyles();
-  const secondaryParts = [agent.sectionName, agent.model].filter(Boolean);
+  const runCount = activeRunCount ?? agent.activeRunCount ?? 0;
+  const hasActiveRuns = runCount > 0;
+  const baseParts = [agent.sectionName, agent.model].filter(Boolean);
+  const secondaryText = baseParts.length > 0 ? baseParts.join(" · ") : agent.slug;
+  const statusText = `Status: ${agent.status.replace(/_/g, " ")}${
+    hasActiveRuns ? `, ${runCount} active ${runCount === 1 ? "run" : "runs"}` : ""
+  }`;
 
   return (
     <div className={mergeClasses(styles.chip, className)}>
@@ -80,6 +106,7 @@ export function AgentIdentityChip({ agent, compact = false, className }: AgentId
           <Text weight="semibold" size={300} className={styles.truncate}>
             {agent.displayName}
           </Text>
+          <span className={styles.srOnly}>{statusText}</span>
           {agent.isChiefOfStaff && (
             <Badge appearance="tint" color="brand" size="small">
               Chief of Staff
@@ -87,9 +114,19 @@ export function AgentIdentityChip({ agent, compact = false, className }: AgentId
           )}
         </div>
         {!compact && (
-          <Caption1 className={mergeClasses(styles.subText, styles.truncate)}>
-            {secondaryParts.length > 0 ? secondaryParts.join(" · ") : agent.slug}
-          </Caption1>
+          <div className={styles.secondaryRow}>
+            <Caption1 className={mergeClasses(styles.subText, styles.truncate)} title={secondaryText}>
+              {secondaryText}
+            </Caption1>
+            {hasActiveRuns && (
+              <span className={styles.runningGroup}>
+                <span aria-hidden="true" className={styles.subText}>
+                  ·
+                </span>
+                <Caption1 className={mergeClasses(styles.subText, styles.runningText)}>{runCount} running</Caption1>
+              </span>
+            )}
+          </div>
         )}
       </div>
     </div>

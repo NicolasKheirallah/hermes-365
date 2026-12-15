@@ -9,6 +9,7 @@ export {
   writeHermesMemory,
   discoverHermesArtifacts,
   readHermesArtifactContent,
+  SECRET_FILENAME_RE,
   type MemoryFileDto,
   type ArtifactSummaryDto,
 } from "./memory-and-artifacts.js";

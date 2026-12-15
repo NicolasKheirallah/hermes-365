@@ -1,7 +1,7 @@
 {
-  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.19/MicrosoftTeams.schema.json",
-  "manifestVersion": "1.19",
-  "version": "0.1.0",
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.22/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.22",
+  "version": "0.3.0",
   "id": "${TEAMS_APP_ID}",
   "developer": {
     "name": "Hermes 365 (Self-Hosted)",
@@ -15,7 +15,7 @@
   },
   "name": {
     "short": "Hermes 365",
-    "full": "Hermes 365 — Agent Collaboration Workspace"
+    "full": "Hermes 365: Agent Collaboration Workspace"
   },
   "description": {
     "short": "Collaborate with your local Hermes Agent organization in Teams.",
@@ -74,6 +74,26 @@
             {
               "title": "approvals",
               "description": "List pending human approval requests"
+            },
+            {
+              "title": "projects",
+              "description": "List registered Hermes 365 projects"
+            },
+            {
+              "title": "skills",
+              "description": "List skills available to the routed agent profile"
+            },
+            {
+              "title": "pause",
+              "description": "Emergency-pause Hermes dispatch (kill-switch)"
+            },
+            {
+              "title": "resume",
+              "description": "Resume Hermes dispatch after a pause"
+            },
+            {
+              "title": "help",
+              "description": "Show available Hermes 365 bot commands"
             }
           ]
         }
@@ -103,10 +123,25 @@
       ]
     }
   ],
+  "activities": {
+    "activityTypes": [
+      {
+        "type": "taskCreated",
+        "description": "Hermes 365 approval needed",
+        "templateText": "An agent action is waiting for your approval in Hermes 365."
+      }
+    ]
+  },
   "permissions": ["identity", "messageTeamMembers"],
   "validDomains": ["${PUBLIC_DOMAIN}"],
   "webApplicationInfo": {
     "id": "${ENTRA_CLIENT_ID}",
-    "resource": "api://${PUBLIC_DOMAIN}/${ENTRA_CLIENT_ID}"
+    "resource": "api://${PUBLIC_DOMAIN}/${ENTRA_CLIENT_ID}",
+    "nestedAppAuthInfo": [
+      {
+        "redirectUri": "https://${PUBLIC_DOMAIN}",
+        "scopes": ["api://${PUBLIC_DOMAIN}/${ENTRA_CLIENT_ID}/access_as_user"]
+      }
+    ]
   }
 }

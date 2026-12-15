@@ -48,7 +48,7 @@ describe("Evidence-based audit features (Memory, Artifacts, Settings, Persistent
         profileSlug: "chief-of-staff",
         fileName: ".env",
         content: "NOPE=1",
-      })
+      }),
     ).toBeNull();
 
     // Artifacts discovery skips .env and reads safe .md
@@ -58,10 +58,12 @@ describe("Evidence-based audit features (Memory, Artifacts, Settings, Persistent
 
     const artifacts = discoverHermesArtifacts({ hermesHome: fakeHome });
     expect(artifacts.map((a) => a.name)).toEqual(["brief.md"]);
+    const [onlyArtifact] = artifacts;
+    if (!onlyArtifact) throw new Error("expected exactly one discovered artifact");
 
     const preview = readHermesArtifactContent({
       hermesHome: fakeHome,
-      artifactId: artifacts[0]!.id,
+      artifactId: onlyArtifact.id,
     });
     expect(preview?.content).toContain("Executive Brief");
   });

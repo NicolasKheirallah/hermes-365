@@ -1,4 +1,3 @@
-import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Caption1,
   Dialog,
@@ -10,6 +9,7 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { SearchRegular } from "@fluentui/react-icons";
+import { Fragment, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 export interface CommandItem {
   id: string;
@@ -28,6 +28,7 @@ const useStyles = makeStyles({
     overflow: "hidden",
     border: `1px solid ${tokens.colorNeutralStroke2}`,
   },
+
   body: {
     display: "flex",
     flexDirection: "column",
@@ -41,15 +42,25 @@ const useStyles = makeStyles({
     width: "100%",
   },
   list: {
-    maxHeight: "360px",
+    maxHeight: "min(420px, 52dvh)",
     overflowY: "auto",
     padding: "6px",
+  },
+  groupHeading: {
+    padding: "10px 10px 4px",
+    color: tokens.colorNeutralForeground3,
+    fontWeight: tokens.fontWeightSemibold,
+    letterSpacing: "0.08em",
+    textTransform: "uppercase",
+    fontSize: "11px",
   },
   item: {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: "12px",
     width: "100%",
+    minHeight: "40px",
     padding: "8px 10px",
     borderRadius: tokens.borderRadiusMedium,
     border: "none",
@@ -57,8 +68,15 @@ const useStyles = makeStyles({
     textAlign: "left",
     cursor: "pointer",
     color: tokens.colorNeutralForeground1,
+    fontFamily: tokens.fontFamilyBase,
     ":hover": {
       backgroundColor: tokens.colorNeutralBackground1Hover,
+    },
+    ":focus-visible": {
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+      outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "-2px",
     },
   },
   itemActive: {
@@ -69,43 +87,135 @@ const useStyles = makeStyles({
     flexDirection: "column",
     gap: "2px",
     minWidth: 0,
+    flex: 1,
   },
   subtle: {
     color: tokens.colorNeutralForeground3,
   },
+  groupTag: {
+    color: tokens.colorNeutralForeground3,
+    flexShrink: 0,
+    fontVariantNumeric: "tabular-nums",
+  },
   empty: {
-    padding: "24px 12px",
+    padding: "32px 16px 24px",
     textAlign: "center",
     color: tokens.colorNeutralForeground3,
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    alignItems: "center",
+  },
+  footer: {
+    display: "flex",
+    alignItems: "center",
+    gap: "16px",
+    padding: "8px 14px",
+    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
+    color: tokens.colorNeutralForeground3,
+  },
+  kbd: {
+    fontFamily: tokens.fontFamilyMonospace,
+    fontSize: "11px",
+    padding: "1px 5px",
+    borderRadius: tokens.borderRadiusSmall,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground2,
+    color: tokens.colorNeutralForeground2,
   },
 });
 
+function isSubsequence(needle: string, haystack: string): boolean {
+  let i = 0;
+  for (const ch of haystack) {
+    if (ch === needle[i]) i += 1;
+    if (i >= needle.length) return true;
+  }
+  return needle.length === 0;
+}
+
+/**
+ * Fuzzy palette filter: exact substring beats keyword substring beats
+ * subsequence (e.g. "cos" matches "Chief of Staff"). Stable within a rank.
+ */
 export function filterCommandItems(items: CommandItem[], query: string): CommandItem[] {
   const q = query.trim().toLowerCase();
   if (!q) return items.slice(0, 40);
-  return items
-    .filter((item) => {
-      const hay = [item.label, item.subtitle ?? "", item.group, ...(item.keywords ?? [])]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    })
-    .slice(0, 40);
+  const terms = q.split(/\s+/).filter(Boolean);
+  const scored: Array<{ item: CommandItem; score: number; index: number }> = [];
+  items.forEach((item, index) => {
+    const label = item.label.toLowerCase();
+    const hay = [item.label, item.subtitle ?? "", item.group, ...(item.keywords ?? [])].join(" ").toLowerCase();
+    const initials = label
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean)
+      .map((w) => w[0])
+      .join("");
+    let score = -1;
+    if (terms.every((t) => label.includes(t))) score = 0;
+    else if (terms.every((t) => isSubsequence(t, initials))) score = 1;
+    else if (terms.every((t) => hay.includes(t))) score = 2;
+    else if (terms.every((t) => isSubsequence(t, label) || isSubsequence(t, hay))) score = 3;
+    if (score >= 0) scored.push({ item, score, index });
+  });
+  return scored
+    .sort((a, b) => a.score - b.score || a.index - b.index)
+    .slice(0, 40)
+    .map((entry) => entry.item);
 }
 
 export interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   items: CommandItem[];
+  recents?: CommandItem[];
+  onItemExecuted?: (id: string) => void;
+  /**
+   * Element that opened the palette (set by the owner before opening).
+   * Takes precedence over internal focus tracking, needed because the
+   * palette may mount lazily on first open, after which internal tracking
+   * never observed the invoker.
+   */
+  invokerRef?: RefObject<Element | null>;
 }
 
-export function CommandPalette({ open, onOpenChange, items }: CommandPaletteProps) {
+export function CommandPalette({
+  open,
+  onOpenChange,
+  items,
+  recents,
+  onItemExecuted,
+  invokerRef: externalInvokerRef,
+}: CommandPaletteProps) {
   const styles = useStyles();
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const keyboardNavRef = useRef(false);
+  const invokerRef = useRef<Element | null>(null);
 
-  const filtered = useMemo(() => filterCommandItems(items, query), [items, query]);
+  // Recents show only for an empty query; any typed query hides them
+  // entirely and the list behaves exactly as the plain filtered list.
+  const visibleRecents = useMemo<CommandItem[]>(() => {
+    if (query.trim() !== "") return [];
+    return recents && recents.length > 0 ? recents : [];
+  }, [query, recents]);
+  const showRecents = visibleRecents.length > 0;
+
+  const filtered = useMemo(() => {
+    const base = filterCommandItems(items, query);
+    if (visibleRecents.length === 0) return base;
+    const recentIdSet = new Set(visibleRecents.map((item) => item.id));
+    return base.filter((item) => !recentIdSet.has(item.id));
+  }, [items, query, visibleRecents]);
+
+  // Flat keyboard order: recents first, then the normal filtered list.
+  // selectedIndex / aria-activedescendant / Enter / mouseEnter all index
+  // this combined array so the Recent group is not a keyboard dead end.
+  const flatItems = useMemo(
+    () => (showRecents ? [...visibleRecents, ...filtered] : filtered),
+    [showRecents, visibleRecents, filtered],
+  );
 
   useEffect(() => {
     if (open) {
@@ -115,72 +225,189 @@ export function CommandPalette({ open, onOpenChange, items }: CommandPaletteProp
     }
   }, [open]);
 
+  // Remember the last focused element while closed so Escape/backdrop close
+  // can return focus there instead of dropping it on <body> (measured
+  // defect). Capturing on open is too late: Fluent's focus trap (child
+  // effect) moves focus into the dialog before this component's effect runs.
   useEffect(() => {
-    setSelectedIndex(0);
-  }, [query]);
+    if (open) return;
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target instanceof HTMLElement) invokerRef.current = e.target;
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, [open]);
+
+  const restoreInvokerFocus = () => {
+    // Deliberately does not clear invokerRef: the open→closed effect below
+    // re-applies focus after Fluent teardown and clears it there. Selection
+    // paths (Enter/click) clear it themselves before closing.
+    const invoker = externalInvokerRef?.current ?? invokerRef.current;
+    if (invoker instanceof HTMLElement && invoker.isConnected) {
+      window.setTimeout(() => invoker.focus(), 0);
+    }
+  };
+
+  // Fluent's dialog teardown can move focus to <body> after our close-time
+  // restore runs. Re-apply on the open→closed commit (post-unmount) via rAF.
+  const prevOpenRef = useRef(open);
+  useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (wasOpen && !open) {
+      const invoker = externalInvokerRef?.current ?? invokerRef.current;
+      invokerRef.current = null;
+      if (invoker instanceof HTMLElement && invoker.isConnected) {
+        requestAnimationFrame(() => invoker.focus());
+      }
+    }
+  }, [open, externalInvokerRef]);
+
+  useEffect(() => {
+    if (!open) return;
+    // Only keyboard navigation scrolls. Mouse hover moving the active item
+    // must never fight the pointer by scrolling the list under the cursor.
+    if (!keyboardNavRef.current) return;
+    keyboardNavRef.current = false;
+    const active = flatItems[selectedIndex];
+    if (active) {
+      document.getElementById(`palette-option-${active.id}`)?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [open, selectedIndex, flatItems]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setSelectedIndex((idx) => (filtered.length === 0 ? 0 : (idx + 1) % filtered.length));
+      keyboardNavRef.current = true;
+      setSelectedIndex((idx) => (flatItems.length === 0 ? 0 : (idx + 1) % flatItems.length));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setSelectedIndex((idx) =>
-        filtered.length === 0 ? 0 : (idx - 1 + filtered.length) % filtered.length
-      );
-    } else if (e.key === "Enter" && filtered[selectedIndex]) {
+      keyboardNavRef.current = true;
+      setSelectedIndex((idx) => (flatItems.length === 0 ? 0 : (idx - 1 + flatItems.length) % flatItems.length));
+    } else if (e.key === "Enter" && flatItems[selectedIndex]) {
       e.preventDefault();
-      filtered[selectedIndex].onSelect();
+      onItemExecuted?.(flatItems[selectedIndex].id);
+      flatItems[selectedIndex].onSelect();
+      // Selection navigates; the shell moves focus to <main>. Do not restore
+      // focus to the invoker here, since that would fight the view-change focus.
+      invokerRef.current = null;
       onOpenChange(false);
     }
   };
 
+  const showGroupHeadings = filtered.length > 2;
+  let lastGroup = "";
+
+  const renderOption = (item: CommandItem, combinedIndex: number) => (
+    <button
+      key={item.id}
+      type="button"
+      role="option"
+      id={`palette-option-${item.id}`}
+      tabIndex={-1}
+      aria-selected={combinedIndex === selectedIndex}
+      className={`${styles.item} ${combinedIndex === selectedIndex ? styles.itemActive : ""}`}
+      onMouseEnter={() => setSelectedIndex(combinedIndex)}
+      onClick={() => {
+        onItemExecuted?.(item.id);
+        item.onSelect();
+        invokerRef.current = null;
+        onOpenChange(false);
+      }}
+    >
+      <div className={styles.itemLeft}>
+        <Text weight="medium" size={300}>
+          {item.label}
+        </Text>
+        {item.subtitle && <Caption1 className={styles.subtle}>{item.subtitle}</Caption1>}
+      </div>
+      <Caption1 className={styles.groupTag}>{item.group}</Caption1>
+    </button>
+  );
+
   return (
-    <Dialog open={open} onOpenChange={(_ev, data) => onOpenChange(data.open)}>
+    <Dialog
+      open={open}
+      onOpenChange={(_ev, data) => {
+        if (!data.open) restoreInvokerFocus();
+        onOpenChange(data.open);
+      }}
+    >
       <DialogSurface className={styles.surface} onKeyDown={handleKeyDown}>
         <DialogBody className={styles.body}>
-          <div className={styles.inputWrap}>
-            <Input
-              ref={inputRef}
-              className={styles.input}
-              appearance="underline"
-              contentBefore={<SearchRegular />}
-              placeholder="Jump to agent, view, or action..."
-              aria-label="Command palette search"
-              value={query}
-              onChange={(_ev, data) => setQuery(data.value)}
-            />
-          </div>
-          <div className={styles.list} role="listbox" aria-label="Command results">
-            {filtered.length === 0 ? (
-              <div className={styles.empty}>
-                <Text size={200}>No matching agents or actions.</Text>
-              </div>
-            ) : (
-              filtered.map((item, idx) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="option"
-                  aria-selected={idx === selectedIndex}
-                  className={`${styles.item} ${idx === selectedIndex ? styles.itemActive : ""}`}
-                  onClick={() => {
-                    item.onSelect();
-                    onOpenChange(false);
-                  }}
-                >
-                  <div className={styles.itemLeft}>
-                    <Text weight="medium" size={300}>
-                      {item.label}
-                    </Text>
-                    {item.subtitle && (
-                      <Caption1 className={styles.subtle}>{item.subtitle}</Caption1>
-                    )}
-                  </div>
-                  <Caption1 className={styles.subtle}>{item.group}</Caption1>
-                </button>
-              ))
-            )}
+          {/* Own wrapper div: Fluent Dialog slot cloning drops custom
+              classes on Surface/Body (measured round 12), plain divs keep them. */}
+          <div className="h365-palette-surface">
+            <div className={styles.inputWrap}>
+              <Input
+                ref={inputRef}
+                className={styles.input}
+                appearance="underline"
+                contentBefore={<SearchRegular />}
+                placeholder="Jump to agent, view, or action..."
+                aria-label="Command palette search"
+                role="combobox"
+                aria-expanded={flatItems.length > 0}
+                aria-controls="hermes365-palette-listbox"
+                aria-activedescendant={
+                  flatItems[selectedIndex] ? `palette-option-${flatItems[selectedIndex]?.id}` : undefined
+                }
+                value={query}
+                onChange={(_ev, data) => {
+                  setQuery(data.value);
+                  setSelectedIndex(0);
+                }}
+              />
+            </div>
+            <div className={styles.list} role="listbox" id="hermes365-palette-listbox" aria-label="Command results">
+              {flatItems.length === 0 ? (
+                <div className={styles.empty}>
+                  <Text size={300} weight="semibold" style={{ color: tokens.colorNeutralForeground1 }}>
+                    Nothing matches{query.trim() ? ` “${query.trim()}”` : ""}
+                  </Text>
+                  <Caption1>Try an agent name, a skill, or a view.</Caption1>
+                </div>
+              ) : (
+                <>
+                  {showRecents && (
+                    <>
+                      {/* biome-ignore lint/a11y/useSemanticElements: a listbox group cannot be a <fieldset>; div role=group is the ARIA widget pattern here */}
+                      <div className={styles.groupHeading} role="group" aria-label="Recent">
+                        Recent
+                      </div>
+                      {visibleRecents.map((item, idx) => renderOption(item, idx))}
+                    </>
+                  )}
+                  {filtered.map((item, idx) => {
+                    const combinedIndex = visibleRecents.length + idx;
+                    const heading = showGroupHeadings && item.group !== lastGroup ? item.group : null;
+                    lastGroup = item.group;
+                    return (
+                      <Fragment key={item.id}>
+                        {heading && (
+                          // biome-ignore lint/a11y/useSemanticElements: a listbox group cannot be a <fieldset>; div role=group is the ARIA widget pattern here
+                          <div className={styles.groupHeading} role="group" aria-label={heading}>
+                            {heading}
+                          </div>
+                        )}
+                        {renderOption(item, combinedIndex)}
+                      </Fragment>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+            <div className={styles.footer} aria-hidden="true">
+              <Caption1>
+                <span className={styles.kbd}>↑↓</span> navigate
+              </Caption1>
+              <Caption1>
+                <span className={styles.kbd}>↵</span> open
+              </Caption1>
+              <Caption1>
+                <span className={styles.kbd}>esc</span> close
+              </Caption1>
+            </div>
           </div>
         </DialogBody>
       </DialogSurface>

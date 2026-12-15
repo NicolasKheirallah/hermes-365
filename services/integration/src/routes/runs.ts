@@ -1,0 +1,377 @@
+import type { Express, Response } from "express";
+import { randomUUID } from "node:crypto";
+import {
+  ApprovalDecisionInputSchema,
+  ClarifyRunBodySchema,
+  CreateRunInputSchema,
+  SteerRunBodySchema,
+  StopRunBodySchema,
+} from "@hermes365/contracts";
+import { computeApprovalPayloadHash, sanitizeForTeams } from "@hermes365/auth";
+import { handleError, type ApiContext, type AuthenticatedRequest } from "./context.js";
+
+const RUN_EVENT_TEXT_FIELDS = [
+  "text",
+  "outputText",
+  "error",
+  "message",
+  "question",
+  "summary",
+  "resourceTarget",
+] as const;
+
+/** Redacts secret-shaped content from every text-bearing run-event field before SSE egress. */
+function sanitizeRunEvent<T extends { type: string }>(evt: T): T {
+  const out: Record<string, unknown> = { ...(evt as unknown as Record<string, unknown>) };
+  for (const field of RUN_EVENT_TEXT_FIELDS) {
+    const value = out[field];
+    if (typeof value === "string") out[field] = sanitizeForTeams(value);
+  }
+  return out as T;
+}
+
+export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
+  const {
+    deps,
+    auditMutation,
+    events: { broadcastEvent, sseClients, sseByOid },
+    approvals: { forwardApprovalDecision, updateApprovalCard },
+    profiles: { getProfiles },
+    auth: { oidOf, tenantOf, requireEntraAuth, requireOwner, requireCollaborator },
+  } = ctx;
+
+  app.post("/api/v1/runs", requireEntraAuth, requireCollaborator, async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = CreateRunInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid run request", details: parsed.error.flatten() });
+      return;
+    }
+    const input = parsed.data;
+    const profiles = getProfiles();
+    if (!profiles.some((p) => p.slug === input.profileSlug)) {
+      res.status(404).json({ error: `Unknown Hermes profile: ${input.profileSlug}` });
+      return;
+    }
+    // Atomic slot reservation (synchronous) closes the check-then-create TOCTOU.
+    const slot = deps.store.tryReserveRunSlot(
+      { profileSlug: input.profileSlug, projectId: input.projectId ?? null },
+      deps.config.maxConcurrentRuns,
+    );
+    if (!slot) {
+      res.status(429).json({ error: "Maximum concurrent runs limit reached" });
+      return;
+    }
+
+    try {
+      const run = await deps.hermesClient.createRun({
+        ...input,
+        correlationId: input.correlationId ?? req.correlationId,
+        idempotencyKey: input.idempotencyKey ?? req.correlationId,
+      });
+      deps.store.confirmRunSlot(slot, run.runId);
+
+      deps.store.appendAuditEvent({
+        correlationId: req.correlationId ?? randomUUID(),
+        actorOid: oidOf(req),
+        tenantId: tenantOf(req),
+        projectId: input.projectId ?? null,
+        action: "run.create",
+        target: input.profileSlug,
+        outcome: "allowed",
+        metadata: { runId: run.runId },
+      });
+
+      res.status(202).json(run);
+    } catch (err) {
+      deps.store.releaseRunSlot(slot);
+      handleError(err, res, req.correlationId);
+    }
+  });
+
+  app.get("/api/v1/runs/:runId/events", requireEntraAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const profile = typeof req.query.profile === "string" ? req.query.profile : "";
+    if (!profile || !/^[a-zA-Z0-9._-]+$/.test(profile)) {
+      res.status(400).json({ error: "Valid query parameter ?profile=<slug> is required" });
+      return;
+    }
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+
+    const controller = new AbortController();
+    req.on("close", () => controller.abort());
+
+    try {
+      for await (const evt of deps.hermesClient.streamRunEvents(profile, String(req.params.runId), controller.signal)) {
+        const sanitized = sanitizeRunEvent(evt);
+        if (evt.type === "approval_required") {
+          // Surface web-originated approvals on the global bus too, so connected
+          // tabs can fire the Teams activity ping (de-duped per approval id).
+          broadcastEvent({
+            type: "approval.created",
+            payload: { approvalId: evt.approvalId, profileSlug: profile },
+          });
+        }
+        if (evt.type === "completed" || evt.type === "failed" || evt.type === "cancelled") {
+          deps.store.removeActiveRun(String(req.params.runId));
+        }
+        const canContinue = res.write(`event: ${sanitized.type}\ndata: ${JSON.stringify(sanitized)}\n\n`);
+        if (!canContinue) {
+          // Client backpressure: pause pulling from Hermes until the socket
+          // drains (bounded wait so a dead client cannot pin the loop).
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 10_000);
+            timer.unref?.();
+            res.once("drain", () => {
+              clearTimeout(timer);
+              resolve();
+            });
+          });
+          if (res.writableEnded || controller.signal.aborted) break;
+        }
+      }
+      res.end();
+    } catch (err) {
+      if (!res.headersSent) {
+        handleError(err, res, req.correlationId);
+      } else {
+        res.write(
+          `event: failed\ndata: ${JSON.stringify({ type: "failed", runId: req.params.runId, error: sanitizeForTeams(err instanceof Error ? err.message : "Stream error") })}\n\n`,
+        );
+        res.end();
+      }
+    }
+  });
+
+  app.get("/api/v1/approvals", requireEntraAuth, (req: AuthenticatedRequest, res: Response) => {
+    const projectId = typeof req.query.projectId === "string" ? req.query.projectId : undefined;
+    const approvals = deps.store.listPendingApprovals(projectId);
+    // Only owners may decide; never disclose single-use nonces to other roles.
+    const visible = req.principal?.role === "owner" ? approvals : approvals.map((a) => ({ ...a, nonce: "" }));
+    res.json({ approvals: visible });
+  });
+
+  app.post(
+    "/api/v1/approvals/:id/decide",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const parsed = ApprovalDecisionInputSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid approval decision", details: parsed.error.flatten() });
+        return;
+      }
+
+      const approvalId = String(req.params.id);
+      const existing = deps.store.getApprovalRequest(approvalId);
+      const expectedPayloadHash = existing
+        ? computeApprovalPayloadHash({
+            runId: existing.runId,
+            profileSlug: existing.profileSlug,
+            actionType: existing.actionType,
+            resourceTarget: existing.resourceTarget,
+            summary: existing.summary,
+          })
+        : undefined;
+      const updated = deps.store.decideApprovalAtomic({
+        id: approvalId,
+        nonce: parsed.data.nonce,
+        decision: parsed.data.decision,
+        decidedByOid: oidOf(req),
+        reason: parsed.data.reason,
+        expectedPayloadHash,
+      });
+
+      if (!updated) {
+        deps.store.appendAuditEvent({
+          correlationId: req.correlationId ?? randomUUID(),
+          actorOid: oidOf(req),
+          tenantId: tenantOf(req),
+          action: "approval.decide",
+          target: approvalId,
+          approvalId,
+          outcome: "denied",
+          metadata: { reason: "invalid_nonce_or_already_decided" },
+        });
+        res.status(409).json({ error: "Approval already decided, expired, or invalid nonce" });
+        return;
+      }
+
+      const forwarded = await forwardApprovalDecision(updated, parsed.data.decision, parsed.data.reason);
+
+      deps.store.appendAuditEvent({
+        correlationId: req.correlationId ?? randomUUID(),
+        actorOid: oidOf(req),
+        tenantId: tenantOf(req),
+        projectId: updated.projectId,
+        action: `approval.${parsed.data.decision}`,
+        target: updated.resourceTarget,
+        approvalId: updated.id,
+        outcome: "allowed",
+        metadata: { forwarded },
+      });
+
+      broadcastEvent({
+        type: "approval.decided",
+        payload: { approvalId: updated.id, status: updated.status, forwarded },
+      });
+
+      // Update the original Teams Adaptive Card in-place if it was sent to Teams
+      await updateApprovalCard(updated);
+
+      if (!forwarded) {
+        res.status(502).json({
+          error: "Decision recorded, but forwarding to Hermes failed; automatic retry is in progress",
+          code: "APPROVAL_FORWARD_PENDING",
+          approval: deps.store.getApprovalRequest(updated.id) ?? updated,
+        });
+        return;
+      }
+
+      res.json(updated);
+    },
+  );
+
+  // Real-time cross-surface event stream for open Teams Tabs / Web SPA
+  app.get("/api/v1/events", requireEntraAuth, (req: AuthenticatedRequest, res: Response) => {
+    const oid = oidOf(req);
+    const existing = sseByOid.get(oid) ?? new Set<Response>();
+    if (existing.size >= 3) {
+      res.status(429).json({ error: "Too many event streams for this user" });
+      return;
+    }
+    existing.add(res);
+    sseByOid.set(oid, existing);
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.write(`event: connected\ndata: ${JSON.stringify({ timestamp: new Date().toISOString() })}\n\n`);
+    sseClients.add(res);
+    const lifetime = setTimeout(
+      () => {
+        try {
+          res.end();
+        } catch {
+          /* already closed */
+        }
+      },
+      60 * 60 * 1000,
+    );
+    lifetime.unref?.();
+    const heartbeat = setInterval(() => {
+      try {
+        // Skip heartbeats for a backed-up socket; broadcastEvent ends the
+        // client outright if buffering stays beyond the threshold.
+        if (res.writableLength <= 1_000_000) res.write(`: heartbeat ${Date.now()}\n\n`);
+      } catch {
+        clearInterval(heartbeat);
+      }
+    }, 25_000);
+    heartbeat.unref?.();
+    req.on("close", () => {
+      clearInterval(heartbeat);
+      clearTimeout(lifetime);
+      sseClients.delete(res);
+      const set = sseByOid.get(oid);
+      if (set) {
+        set.delete(res);
+        if (set.size === 0) sseByOid.delete(oid);
+      }
+    });
+  });
+
+  app.get("/api/v1/runs/active", requireEntraAuth, (_req: AuthenticatedRequest, res: Response) => {
+    // Pending rows are in-flight slot reservations with synthetic ids.
+    // health/metrics already exclude them; this route must too.
+    res.json({ runs: deps.store.listActiveRuns().filter((r) => r.status !== "pending") });
+  });
+
+  app.get("/api/v1/runs/:runId", requireEntraAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const profile =
+      typeof req.query.profile === "string" && req.query.profile
+        ? req.query.profile
+        : deps.config.defaultChiefOfStaffSlug;
+    try {
+      res.json(await deps.hermesClient.getRun(profile, String(req.params.runId)));
+    } catch (err) {
+      handleError(err, res, req.correlationId);
+    }
+  });
+
+  app.post(
+    "/api/v1/runs/:runId/steer",
+    requireEntraAuth,
+    requireCollaborator,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const parsed = SteerRunBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid steer payload", details: parsed.error.flatten() });
+        return;
+      }
+      if (!getProfiles().some((p) => p.slug === parsed.data.profileSlug)) {
+        res.status(404).json({ error: `Unknown Hermes profile: ${parsed.data.profileSlug}` });
+        return;
+      }
+      try {
+        await deps.hermesClient.steerRun(parsed.data.profileSlug, String(req.params.runId), parsed.data.message);
+        auditMutation(req, "run.steer", String(req.params.runId));
+        res.json({ ok: true });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/runs/:runId/stop",
+    requireEntraAuth,
+    requireCollaborator,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const parsed = StopRunBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid stop payload" });
+        return;
+      }
+      if (!getProfiles().some((p) => p.slug === parsed.data.profileSlug)) {
+        res.status(404).json({ error: `Unknown Hermes profile: ${parsed.data.profileSlug}` });
+        return;
+      }
+      try {
+        await deps.hermesClient.stopRun(parsed.data.profileSlug, String(req.params.runId));
+        auditMutation(req, "run.stop", String(req.params.runId));
+        res.json({ ok: true });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/runs/:runId/clarify",
+    requireEntraAuth,
+    requireCollaborator,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const parsed = ClarifyRunBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid clarify payload" });
+        return;
+      }
+      if (!getProfiles().some((p) => p.slug === parsed.data.profileSlug)) {
+        res.status(404).json({ error: `Unknown Hermes profile: ${parsed.data.profileSlug}` });
+        return;
+      }
+      try {
+        await deps.hermesClient.submitClarification(
+          parsed.data.profileSlug,
+          String(req.params.runId),
+          parsed.data.answer,
+        );
+        auditMutation(req, "run.clarify", String(req.params.runId));
+        res.json({ ok: true });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+}

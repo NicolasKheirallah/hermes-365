@@ -1,30 +1,32 @@
 import { randomUUID } from "node:crypto";
 import type { AgentProfile } from "@hermes365/contracts";
-import {
-  AllowlistPolicy,
-  AuthorizationError,
-  computeApprovalPayloadHash,
-  generateApprovalNonce,
-  isAllowedBotServiceUrl,
-  sanitizeForTeams,
-  wrapUntrustedExternalContent,
-} from "@hermes365/auth";
-import { HermesGatewayClient, HermesOfflineError } from "@hermes365/hermes-client";
+import { type AllowlistPolicy, AuthorizationError, isAllowedBotServiceUrl } from "@hermes365/auth";
+import type { HermesGatewayClient } from "@hermes365/hermes-client";
 import type { Hermes365Store } from "@hermes365/persistence";
+import type { AdaptiveCardPayload } from "./cards.js";
+import { handleProposalDecision, issueProjectProposalCard, type ProposalHandlingDeps } from "./proposal-handling.js";
 import {
-  buildAgentResponseCard,
-  buildApprovalCard,
-  buildApprovalDecisionReceiptCard,
-  buildOfflineCard,
-  type AdaptiveCardPayload,
-} from "./cards.js";
-import { parseMessageExtensionAction } from "./message-extensions.js";
+  deliverSuspendedOutcomeIfTerminal,
+  type SuspendedDeliveryDeps,
+  type SuspendedDeliveryOutcome,
+} from "./suspended-delivery.js";
+import { dispatchAndDeliverAsync, type DispatchDeliveryDeps } from "./dispatch-delivery.js";
+import type { SlashCommandsDeps } from "./slash-commands.js";
+import {
+  handleMessageExtensionAction,
+  handleMessageExtensionFetchTask,
+  type MessageExtensionDeps,
+} from "./message-extension-handling.js";
+import { handleApprovalAction, type ApprovalActionDeps } from "./approval-action.js";
+import { handleClarifyAction, handlePrReviewAction, type CardActionsDeps } from "./card-actions.js";
+import { prepareMessageDispatch, type MessageIngressDeps } from "./message-ingress.js";
 
 export interface TeamsActivity {
   type: string;
   name?: string;
   id?: string;
   text?: string;
+  replyToId?: string;
   value?: Record<string, unknown>;
   serviceUrl?: string;
   channelId?: string;
@@ -58,57 +60,19 @@ export interface OutgoingTeamsMessage {
 }
 
 export interface ProactiveSender {
-  send(message: OutgoingTeamsMessage): Promise<{ activityId: string | null } | void>;
+  send(message: OutgoingTeamsMessage): Promise<{ activityId: string | null } | undefined>;
   updateActivity?(params: {
     conversationId: string;
     serviceUrl: string;
     activityId: string;
     card: AdaptiveCardPayload;
   }): Promise<void>;
+  getActivityText?(params: { conversationId: string; serviceUrl: string; activityId: string }): Promise<string | null>;
+  fetchAttachmentContent?(params: { serviceUrl: string; contentUrl: string }): Promise<Buffer | null>;
 }
 
-export interface RoutingResult {
-  profileSlug: string;
-  cleanedPrompt: string;
-  explicitlyTargeted: boolean;
-}
-
-/**
- * Strips Teams `<at>BotName</at>` tags and resolves explicit agent targeting
- * (`@slug ...` or `/agent slug ...`), falling back to conversation default or Chief of Staff.
- */
-export function parseAgentRouting(params: {
-  rawText: string;
-  availableProfiles: AgentProfile[];
-  defaultProfileSlug: string;
-}): RoutingResult {
-  const stripped = params.rawText.replace(/<at>[^<]*<\/at>/gi, "").trim();
-  const slugSet = new Set(params.availableProfiles.map((p) => p.slug));
-
-  const slashMatch = /^\/agent\s+([a-zA-Z0-9._-]+)\s+([\s\S]+)$/.exec(stripped);
-  if (slashMatch?.[1] && slashMatch[2] && slugSet.has(slashMatch[1])) {
-    return {
-      profileSlug: slashMatch[1],
-      cleanedPrompt: slashMatch[2].trim(),
-      explicitlyTargeted: true,
-    };
-  }
-
-  const atMatch = /^@([a-zA-Z0-9._-]+)\s+([\s\S]+)$/.exec(stripped);
-  if (atMatch?.[1] && atMatch[2] && slugSet.has(atMatch[1])) {
-    return {
-      profileSlug: atMatch[1],
-      cleanedPrompt: atMatch[2].trim(),
-      explicitlyTargeted: true,
-    };
-  }
-
-  return {
-    profileSlug: params.defaultProfileSlug,
-    cleanedPrompt: stripped,
-    explicitlyTargeted: false,
-  };
-}
+// Routing types + parser live in message-preamble.ts (re-exported for compatibility).
+export { parseAgentRouting, type RoutingResult } from "./message-preamble.js";
 
 export interface TeamsBotHandlerOptions {
   store: Hermes365Store;
@@ -122,20 +86,172 @@ export interface TeamsBotHandlerOptions {
   onEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
   onCreateKanbanTask?: (params: { boardSlug: string; title: string; body?: string }) => Promise<void>;
   onPauseResume?: (action: "pause" | "resume") => Promise<void>;
+  /**
+   * Shared approval-forwarding path (outbox + dead-letter) injected by the
+   * host; the inline submit remains as standalone fallback when absent.
+   */
+  forwardApprovalDecision?: (
+    updated: { id: string; profileSlug: string; runId: string; projectId?: string | null },
+    decision: "approved" | "denied",
+    reason?: string,
+  ) => Promise<boolean>;
+  /** Shared Teams receipt-card updater injected by the host; inline fallback when absent. */
+  updateApprovalCard?: (updated: { id: string }) => Promise<void>;
+  maxConcurrentRuns?: number;
+  attachmentQuarantineDir?: string;
+  /** Store-backed role lookup; allowlisted actors default to owner (single-owner deployment). */
+  resolveRole?: (oid: string) => "owner" | "collaborator" | "viewer";
+  /** Suspended-stream poll cadence (defaults: 5s × 120 = 10 min bound). */
+  pollIntervalMs?: number;
+  pollMaxAttempts?: number;
+  /** Suspended-delivery intent TTL (default 7 days); expired intents are dropped. */
+  suspendedIntentTtlMs?: number;
+  /** Failed-send give-up threshold for suspended intents (default 10). */
+  suspendedMaxDeliveryAttempts?: number;
+  /**
+   * Tenant stamped on system audit events (suspended-intent expiry/give-up).
+   * Intent rows carry no tenant; when unset those audits are skipped rather
+   * than fabricated. Production wiring passes the configured allowed tenant.
+   */
+  tenantId?: string;
 }
+
+const BOT_ROLE_RANK: Record<string, number> = { viewer: 1, collaborator: 2, owner: 3 };
 
 export interface BotActivityResponse {
   status: number;
   body: Record<string, unknown>;
 }
 
+export type { SuspendedDeliveryOutcome };
+
 export class TeamsBotHandler {
   constructor(private readonly options: TeamsBotHandlerOptions) {}
 
+  private roleOf(oid: string): "owner" | "collaborator" | "viewer" {
+    return this.options.resolveRole?.(oid) ?? "owner";
+  }
+
+  private hasRole(oid: string, minRole: "owner" | "collaborator"): boolean {
+    return (BOT_ROLE_RANK[this.roleOf(oid)] ?? 0) >= (BOT_ROLE_RANK[minRole] ?? 0);
+  }
+
+  private proposalDeps(): ProposalHandlingDeps {
+    return {
+      store: this.options.store,
+      proactiveSender: this.options.proactiveSender,
+      isOwner: (oid) => this.roleOf(oid) === "owner",
+      defaultChiefOfStaffSlug: this.options.defaultChiefOfStaffSlug,
+      onEvent: this.options.onEvent,
+    };
+  }
+
+  private suspendedDeps(): SuspendedDeliveryDeps {
+    return {
+      store: this.options.store,
+      hermesClient: this.options.hermesClient,
+      proactiveSender: this.options.proactiveSender,
+      getProfiles: this.options.getProfiles,
+      publicBaseUrl: this.options.publicBaseUrl,
+      tenantId: this.options.tenantId,
+      suspendedIntentTtlMs: this.options.suspendedIntentTtlMs,
+      suspendedMaxDeliveryAttempts: this.options.suspendedMaxDeliveryAttempts,
+      onEvent: this.options.onEvent,
+    };
+  }
+
+  private dispatchDeps(): DispatchDeliveryDeps {
+    return {
+      store: this.options.store,
+      hermesClient: this.options.hermesClient,
+      proactiveSender: this.options.proactiveSender,
+      publicBaseUrl: this.options.publicBaseUrl,
+      approvalTtlSeconds: this.options.approvalTtlSeconds,
+      maxConcurrentRuns: this.options.maxConcurrentRuns,
+      pollIntervalMs: this.options.pollIntervalMs,
+      pollMaxAttempts: this.options.pollMaxAttempts,
+      onEvent: this.options.onEvent,
+    };
+  }
+
+  private slashDeps(): SlashCommandsDeps {
+    return {
+      store: this.options.store,
+      hermesClient: this.options.hermesClient,
+      proactiveSender: this.options.proactiveSender,
+      isOwner: (oid) => this.roleOf(oid) === "owner",
+      hasCollaboratorRole: (oid) => this.hasRole(oid, "collaborator"),
+      onPauseResume: this.options.onPauseResume,
+      onEvent: this.options.onEvent,
+      issueProjectProposalCard: (params) => this.issueProjectProposalCard(params),
+    };
+  }
+
+  private messageExtensionDeps(): MessageExtensionDeps {
+    return {
+      store: this.options.store,
+      hasCollaboratorRole: (oid) => this.hasRole(oid, "collaborator"),
+      onCreateKanbanTask: this.options.onCreateKanbanTask,
+    };
+  }
+
+  private approvalActionDeps(): ApprovalActionDeps {
+    return {
+      store: this.options.store,
+      hermesClient: this.options.hermesClient,
+      proactiveSender: this.options.proactiveSender,
+      isOwner: (oid) => this.roleOf(oid) === "owner",
+      forwardApprovalDecision: this.options.forwardApprovalDecision,
+      updateApprovalCard: this.options.updateApprovalCard,
+      onEvent: this.options.onEvent,
+    };
+  }
+
+  private cardActionsDeps(): CardActionsDeps {
+    return {
+      store: this.options.store,
+      hermesClient: this.options.hermesClient,
+      proactiveSender: this.options.proactiveSender,
+      hasCollaboratorRole: (oid) => this.hasRole(oid, "collaborator"),
+      onEvent: this.options.onEvent,
+    };
+  }
+
+  private messageIngressDeps(): MessageIngressDeps {
+    return {
+      store: this.options.store,
+      proactiveSender: this.options.proactiveSender,
+      getProfiles: this.options.getProfiles,
+      defaultChiefOfStaffSlug: this.options.defaultChiefOfStaffSlug,
+      maxConcurrentRuns: this.options.maxConcurrentRuns,
+      attachmentQuarantineDir: this.options.attachmentQuarantineDir,
+      hasCollaboratorRole: (oid) => this.hasRole(oid, "collaborator"),
+      slashDeps: this.slashDeps(),
+    };
+  }
+
+  /**
+   * Issues a project-proposal card: mints a single-use nonce, persists only
+   * its SHA-256 hash (default 24h TTL), and sends the Adaptive Card whose
+   * Approve/Decline actions carry the plaintext nonce. Approval verifies
+   * and consumes the nonce in handleActivity; re-issuing the same proposal
+   * id replaces the stored hash (previously sent cards become invalid).
+   */
+  async issueProjectProposalCard(params: {
+    proposalId: string;
+    name: string;
+    objectives: string;
+    recommendedAgents: string[];
+    conversationId: string;
+    serviceUrl: string;
+    ttlSeconds?: number;
+  }): Promise<{ proposalId: string; slug: string; activityId: string | null }> {
+    return issueProjectProposalCard(this.proposalDeps(), params);
+  }
+
   async handleActivity(activity: TeamsActivity): Promise<BotActivityResponse> {
     const correlationId = randomUUID();
-    const tenantId =
-      activity.channelData?.tenant?.id ?? activity.conversation?.tenantId ?? undefined;
+    const tenantId = activity.channelData?.tenant?.id ?? activity.conversation?.tenantId ?? undefined;
     const actorOid = activity.from?.aadObjectId ?? undefined;
 
     if (activity.serviceUrl && !isAllowedBotServiceUrl(activity.serviceUrl)) {
@@ -149,6 +265,17 @@ export class TeamsBotHandler {
         metadata: { reason: "disallowed_service_url" },
       });
       throw new AuthorizationError("Rejected untrusted Bot Framework serviceUrl.");
+    }
+
+    // System activities (conversationUpdate, typing, trace, reactions)
+    // carry no user identity and are ignored with 200 below the ingress
+    // type check. Asserting the USER allowlist first would 403 + write a
+    // denied audit row for every delivery (multiplied by BF retries)
+    // instead of the intended ignore. Only shapes the user can act on proceed.
+    const actionable =
+      activity.type === "message" || activity.type === "invoke" || typeof activity.value?.action === "string";
+    if (!actionable) {
+      return { status: 200, body: { status: "ignored_activity_type", type: activity.type } };
     }
 
     // Fail-closed tenant & owner allowlist check
@@ -166,380 +293,151 @@ export class TeamsBotHandler {
       });
       throw err;
     }
+    // assertAuthorized above throws unless both are present; narrow for TS.
+    if (!actorOid || !tenantId) {
+      throw new AuthorizationError("Missing tenant or actor identity.");
+    }
+
+    // Real Bot Framework activities always carry an id; without one we can
+    // neither dedupe replays nor build a stable Hermes idempotency key.
+    if (!activity.id) {
+      return { status: 400, body: { error: "Missing activity.id" } };
+    }
 
     // Activity replay protection
-    if (activity.id && !this.options.store.claimActivityId(activity.id)) {
+    if (!this.options.store.claimActivityId(activity.id)) {
       return { status: 200, body: { status: "duplicate_ignored", activityId: activity.id } };
     }
 
-    // Handle Adaptive Card approval submission
-    if (activity.value?.action === "h365_approval") {
-      return this.handleApprovalAction(activity, actorOid!, tenantId!, correlationId);
-    }
-
-    // Handle Adaptive Card clarification reply (h365_clarify)
-    if (activity.value?.action === "h365_clarify") {
-      const runId = typeof activity.value.runId === "string" ? activity.value.runId : "";
-      const profileSlug = typeof activity.value.profileSlug === "string" ? activity.value.profileSlug : "";
-      const answer = typeof activity.value.clarificationAnswer === "string" ? activity.value.clarificationAnswer.trim() : "";
-      if (!runId || !profileSlug || !answer) {
-        return { status: 400, body: { error: "Invalid clarification payload" } };
+    try {
+      // Handle Adaptive Card approval submission
+      if (activity.value?.action === "h365_approval") {
+        return await this.handleApprovalAction(activity, actorOid, tenantId, correlationId);
       }
-      await this.options.hermesClient.submitClarification(profileSlug, runId, answer);
-      this.options.store.appendAuditEvent({
-        correlationId,
-        actorOid: actorOid!,
-        tenantId: tenantId!,
-        action: "run.clarify",
-        target: `${profileSlug}:${runId}`,
-        outcome: "allowed",
-      });
-      return { status: 200, body: { status: "clarification_submitted", runId } };
-    }
 
-    // Handle Adaptive Card PR review or Project proposal decision
-    if (activity.value?.action === "h365_pr_review" || activity.value?.action === "h365_proposal") {
-      const decision = typeof activity.value.decision === "string" ? activity.value.decision : "acknowledged";
-      const targetRef = String(activity.value.prUrl ?? activity.value.projectSlug ?? activity.value.target ?? "card");
-      this.options.store.appendAuditEvent({
-        correlationId,
-        actorOid: actorOid!,
-        tenantId: tenantId!,
-        action: String(activity.value.action),
-        target: targetRef,
-        outcome: "allowed",
-        metadata: { decision },
-      });
-      this.options.onEvent?.({
-        type: String(activity.value.action),
-        payload: { target: targetRef, decision, actorOid },
-      });
-      return { status: 200, body: { status: "card_action_recorded", action: activity.value.action, decision } };
-    }
+      // Clarification replies are handled by card-actions.ts.
+      if (activity.value?.action === "h365_clarify") {
+        return await handleClarifyAction(this.cardActionsDeps(), {
+          value: activity.value,
+          conversationId: activity.conversation?.id,
+          serviceUrl: activity.serviceUrl,
+          actorOid,
+          tenantId,
+          correlationId,
+        });
+      }
 
-    // Handle Teams Message Extension fetchTask (returns interactive Adaptive Card Task Module)
-    if (activity.type === "invoke" && activity.name === "composeExtension/fetchTask") {
-      const commandId = String(activity.value?.commandId ?? "createTaskFromMessage");
-      const msgPayload = (activity.value?.messagePayload ?? {}) as Record<string, unknown>;
-      const bodyObj = (msgPayload.body ?? {}) as Record<string, unknown>;
-      const preview = sanitizeForTeams(String(bodyObj.content ?? "")).slice(0, 500);
-      const isDecision = commandId === "captureDecisionFromMessage";
+      // Project-proposal decisions (builder emits h365_project_proposal;
+      // h365_proposal kept as a legacy alias) are handled by the extracted
+      // proposal-handling collaborator: approval provisions the project.
+      if (activity.value?.action === "h365_project_proposal" || activity.value?.action === "h365_proposal") {
+        return await handleProposalDecision(this.proposalDeps(), {
+          value: activity.value,
+          actorOid,
+          tenantId,
+          correlationId,
+          teamsChannelId: activity.channelData?.channel?.id ?? null,
+          teamsTeamId: activity.channelData?.team?.id ?? null,
+        });
+      }
+
+      // PR-review decisions are recorded by card-actions.ts.
+      if (activity.value?.action === "h365_pr_review") {
+        return await handlePrReviewAction(this.cardActionsDeps(), {
+          value: activity.value,
+          actorOid,
+          tenantId,
+          correlationId,
+        });
+      }
+
+      // Teams Message Extension fetchTask + invoke actions live in
+      // message-extension-handling.ts (Task Module form + convert actions).
+      if (activity.type === "invoke" && activity.name === "composeExtension/fetchTask") {
+        return await handleMessageExtensionFetchTask(activity.value);
+      }
+      if (activity.type === "invoke" && activity.value?.commandId) {
+        return await handleMessageExtensionAction(this.messageExtensionDeps(), {
+          value: activity.value,
+          activityId: activity.id,
+          text: activity.text,
+          channelId: activity.channelData?.channel?.id ?? null,
+          actorOid,
+          tenantId,
+          correlationId,
+        });
+      }
+
+      // Message ingress (routing, slash commands, gates, mapping, prompt
+      // framing) lives in message-ingress.ts; dispatch + ack stay here.
+      const ingress = await prepareMessageDispatch(this.messageIngressDeps(), {
+        activity,
+        actorOid,
+        tenantId,
+        correlationId,
+      });
+      if (ingress.kind === "respond") return ingress.response;
+
+      // Acknowledge Teams immediately; dispatch run asynchronously
+      void this.dispatchAndDeliverAsync({
+        profile: ingress.profile,
+        prompt: ingress.framedPrompt,
+        sessionKey: ingress.sessionKey,
+        idempotencyKey: activity.id ?? correlationId,
+        projectId: ingress.projectId,
+        conversationId: ingress.conversationId,
+        serviceUrl: ingress.serviceUrl,
+        correlationId,
+      });
+
       return {
-        status: 200,
+        status: 202,
         body: {
-          task: {
-            type: "continue",
-            value: {
-              title: isDecision ? "Record Project Decision" : "Create Hermes Kanban Task",
-              card: {
-                contentType: "application/vnd.microsoft.card.adaptive",
-                content: {
-                  type: "AdaptiveCard",
-                  $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
-                  version: "1.5",
-                  body: [
-                    { type: "TextBlock", text: isDecision ? "Decision Title" : "Task Title", weight: "Bolder" },
-                    { type: "Input.Text", id: "title", value: preview.split(/\r?\n/)[0]?.slice(0, 120) ?? "" },
-                    { type: "TextBlock", text: isDecision ? "Rationale" : "Details", weight: "Bolder" },
-                    { type: "Input.Text", id: "details", isMultiline: true, value: preview },
-                  ],
-                  actions: [{ type: "Action.Submit", title: isDecision ? "Save Decision" : "Create Task", style: "positive" }],
-                },
-              },
-            },
-          },
+          status: "accepted",
+          profileSlug: ingress.profileSlug,
+          correlationId,
         },
       };
+    } catch (err) {
+      // Pre-ack failure: release the dedupe claim so the Bot Framework
+      // retry reprocesses this activity instead of receiving
+      // duplicate_ignored (200) and losing it permanently.
+      this.options.store.releaseActivityClaim(activity.id);
+      throw err;
     }
-
-    // Handle Teams Message Extension invoke actions (createTaskFromMessage / captureDecisionFromMessage)
-    if (activity.type === "invoke" && activity.value?.commandId) {
-      const commandId = String(activity.value.commandId);
-      const messagePayload = (activity.value.messagePayload ?? {}) as Record<string, unknown>;
-      const bodyObj = (messagePayload.body ?? {}) as Record<string, unknown>;
-      const dataObj = (activity.value.data ?? {}) as Record<string, unknown>;
-      const converted = parseMessageExtensionAction({
-        commandId,
-        messageId: String(messagePayload.id ?? activity.id ?? correlationId),
-        messageText: String(dataObj.details ?? bodyObj.content ?? activity.text ?? ""),
-        userTitle: typeof dataObj.title === "string" ? dataObj.title : typeof activity.value.title === "string" ? activity.value.title : undefined,
-      });
-
-      const channelId = activity.channelData?.channel?.id ?? null;
-      const boundProject = channelId
-        ? this.options.store.getProjectByTeamsChannel(channelId)
-        : null;
-
-      if (converted.kind === "decision" && boundProject) {
-        const recorded = this.options.store.recordDecision({
-          projectId: boundProject.id,
-          title: converted.title,
-          rationale: converted.body,
-          recordedByOid: actorOid!,
-        });
-        return {
-          status: 200,
-          body: { status: "decision_recorded", decisionId: recorded.id, title: recorded.title },
-        };
-      }
-
-      if (converted.kind === "task" && this.options.onCreateKanbanTask) {
-        await this.options.onCreateKanbanTask({
-          boardSlug: boundProject?.hermesKanbanBoard ?? "default",
-          title: converted.title,
-          body: converted.body,
-        });
-        return {
-          status: 200,
-          body: { status: "task_created", title: converted.title },
-        };
-      }
-
-      return {
-        status: 200,
-        body: { status: "message_extension_converted", conversion: converted },
-      };
-    }
-
-    if (activity.type !== "message") {
-      return { status: 200, body: { status: "ignored_activity_type", type: activity.type } };
-    }
-
-    const conversationId = activity.conversation?.id;
-    const serviceUrl = activity.serviceUrl;
-    if (!conversationId || !serviceUrl) {
-      return { status: 400, body: { error: "Missing conversation.id or serviceUrl" } };
-    }
-
-    const channelId = activity.channelData?.channel?.id ?? null;
-    const boundProject = channelId
-      ? this.options.store.getProjectByTeamsChannel(channelId)
-      : null;
-
-    const existingMapping = this.options.store.getConversationMapping(conversationId);
-    const profiles = this.options.getProfiles();
-    const defaultSlug =
-      boundProject?.chiefAgentSlug ??
-      existingMapping?.activeProfileSlug ??
-      this.options.defaultChiefOfStaffSlug;
-
-    const routing = parseAgentRouting({
-      rawText: activity.text ?? "",
-      availableProfiles: profiles,
-      defaultProfileSlug: defaultSlug,
-    });
-
-    if (!routing.cleanedPrompt) {
-      return { status: 200, body: { status: "empty_prompt_ignored" } };
-    }
-
-    // Handle built-in Bot slash commands directly (/status, /approvals, /projects, /pause, /resume, /help)
-    const lowerCmd = routing.cleanedPrompt.toLowerCase();
-    if (lowerCmd === "/status" || lowerCmd === "status") {
-      const caps = await this.options.hermesClient.probeCapabilities();
-      const pending = this.options.store.listPendingApprovals().length;
-      await this.options.proactiveSender.send({
-        conversationId,
-        serviceUrl,
-        text: `Hermes 365 Status: Gateway ${caps.gatewayReachable ? `connected (${caps.hermesVersion ?? "v0.23.1"})` : "offline"} · ${profiles.length} agents discovered · ${pending} pending approval(s).`,
-      });
-      return { status: 200, body: { status: "command_handled", command: "status" } };
-    }
-    if (lowerCmd === "/approvals" || lowerCmd === "approvals") {
-      const pending = this.options.store.listPendingApprovals();
-      const summary =
-        pending.length === 0
-          ? "No pending approvals."
-          : pending.map((a) => `• [${a.riskLevel.toUpperCase()}] ${a.summary} (${a.profileSlug})`).join("\n");
-      await this.options.proactiveSender.send({ conversationId, serviceUrl, text: summary });
-      return { status: 200, body: { status: "command_handled", command: "approvals", count: pending.length } };
-    }
-    if (lowerCmd === "/projects" || lowerCmd === "projects") {
-      const projs = this.options.store.listProjects();
-      const summary =
-        projs.length === 0
-          ? "No projects registered yet. Open the Workspace tab to import existing Hermes projects."
-          : projs.map((p) => `• ${p.name} (${p.slug}) — board: ${p.hermesKanbanBoard ?? "default"}`).join("\n");
-      await this.options.proactiveSender.send({ conversationId, serviceUrl, text: summary });
-      return { status: 200, body: { status: "command_handled", command: "projects", count: projs.length } };
-    }
-    if ((lowerCmd === "/pause" || lowerCmd === "/resume") && this.options.onPauseResume) {
-      const act = lowerCmd === "/pause" ? "pause" : "resume";
-      await this.options.onPauseResume(act);
-      this.options.onEvent?.({ type: `system.${act}d`, payload: { actorOid } });
-      await this.options.proactiveSender.send({
-        conversationId,
-        serviceUrl,
-        text: act === "pause" ? "Emergency stop activated: Hermes cron/Kanban dispatch paused." : "Hermes dispatch resumed.",
-      });
-      return { status: 200, body: { status: "command_handled", command: act } };
-    }
-    if (lowerCmd === "/skills" || lowerCmd === "skills") {
-      const activeProfile = profiles.find((p) => p.slug === routing.profileSlug);
-      const skillList = activeProfile?.skills ?? [];
-      const text =
-        skillList.length === 0
-          ? `No profile-specific skills listed for ${routing.profileSlug}. Invoke any installed global Hermes skill with \`/<skill-slug> <prompt>\` or open the Capabilities tab.`
-          : `Skills for ${routing.profileSlug}: ${skillList.map((s) => `\`/${s}\``).join(", ")}. Invoke with \`/<skill-slug> <prompt>\`.`;
-      await this.options.proactiveSender.send({ conversationId, serviceUrl, text });
-      return { status: 200, body: { status: "command_handled", command: "skills", count: skillList.length } };
-    }
-    if (lowerCmd === "/help" || lowerCmd === "help") {
-      await this.options.proactiveSender.send({
-        conversationId,
-        serviceUrl,
-        text: "Commands: `/status`, `/approvals`, `/projects`, `/skills`, `/pause`, `/resume`, `/agent <slug> <prompt>`, `@<slug> <prompt>`, or `/<skill-slug> <prompt>`. Default routes to Chief of Staff.",
-      });
-      return { status: 200, body: { status: "command_handled", command: "help" } };
-    }
-
-    const sessionKey =
-      existingMapping?.hermesSessionKey ??
-      `h365:${boundProject?.id ?? "org"}:${conversationId}`;
-
-    this.options.store.upsertConversationMapping({
-      conversationId,
-      channelId,
-      tenantId: tenantId!,
-      serviceUrl,
-      conversationRefJson: JSON.stringify({
-        conversationId,
-        serviceUrl,
-        channelId,
-        tenantId,
-      }),
-      hermesSessionKey: sessionKey,
-      activeProfileSlug: routing.profileSlug,
-      projectId: boundProject?.id ?? null,
-    });
-
-    const attachmentNotes = (activity.attachments ?? [])
-      .filter((a) => a.contentType !== "text/html" && (a.name || a.contentUrl))
-      .map((a) => `[Attachment: ${sanitizeForTeams(a.name ?? "unnamed")} (${a.contentType ?? "unknown"})]`)
-      .join("\n");
-
-    const combinedPrompt = attachmentNotes
-      ? `${routing.cleanedPrompt}\n\n${attachmentNotes}`
-      : routing.cleanedPrompt;
-
-    const framedPrompt = wrapUntrustedExternalContent(
-      `teams:${channelId ?? conversationId}`,
-      combinedPrompt
-    );
-
-    this.options.store.appendAuditEvent({
-      correlationId,
-      actorOid: actorOid!,
-      tenantId: tenantId!,
-      projectId: boundProject?.id ?? null,
-      action: "teams.message.dispatch",
-      target: routing.profileSlug,
-      outcome: "allowed",
-      metadata: { conversationId, explicitlyTargeted: routing.explicitlyTargeted },
-    });
-
-    // Acknowledge Teams immediately; dispatch run asynchronously
-    const profileObj = profiles.find((p) => p.slug === routing.profileSlug) ?? {
-      slug: routing.profileSlug,
-      displayName: routing.profileSlug,
-      sectionName: null,
-      model: null,
-    };
-
-    void this.dispatchAndDeliverAsync({
-      profile: profileObj,
-      prompt: framedPrompt,
-      sessionKey,
-      idempotencyKey: activity.id ?? correlationId,
-      projectId: boundProject?.id ?? null,
-      conversationId,
-      serviceUrl,
-      correlationId,
-    });
-
-    return {
-      status: 202,
-      body: {
-        status: "accepted",
-        profileSlug: routing.profileSlug,
-        correlationId,
-      },
-    };
   }
 
+  // Approval-card decision handling lives in approval-action.ts; this
+  // wrapper keeps the handler internal call surface unchanged.
   private async handleApprovalAction(
     activity: TeamsActivity,
     actorOid: string,
     tenantId: string,
-    correlationId: string
+    correlationId: string,
   ): Promise<BotActivityResponse> {
-    const val = activity.value ?? {};
-    const approvalId = typeof val.approvalId === "string" ? val.approvalId : "";
-    const nonce = typeof val.nonce === "string" ? val.nonce : "";
-    const decision = val.decision === "approved" || val.decision === "denied" ? val.decision : null;
-
-    if (!approvalId || !nonce || !decision) {
-      return { status: 400, body: { error: "Invalid approval action payload" } };
-    }
-
-    const updated = this.options.store.decideApprovalAtomic({
-      id: approvalId,
-      nonce,
-      decision,
-      decidedByOid: actorOid,
-      reason: "Decided via Microsoft Teams Adaptive Card",
-    });
-
-    if (!updated) {
-      this.options.store.appendAuditEvent({
-        correlationId,
-        actorOid,
-        tenantId,
-        action: "approval.decide",
-        target: approvalId,
-        approvalId,
-        outcome: "denied",
-        metadata: { reason: "invalid_nonce_or_already_decided" },
-      });
-      return { status: 409, body: { error: "Approval already decided, expired, or invalid nonce" } };
-    }
-
-    await this.options.hermesClient.submitApproval(updated.profileSlug, updated.runId, {
-      approvalId: updated.id,
-      approved: decision === "approved",
-      reason: updated.decisionReason ?? undefined,
-    });
-
-    this.options.store.appendAuditEvent({
-      correlationId,
+    return handleApprovalAction(this.approvalActionDeps(), {
+      value: activity.value,
       actorOid,
       tenantId,
-      projectId: updated.projectId,
-      action: `approval.${decision}`,
-      target: updated.resourceTarget,
-      approvalId: updated.id,
-      outcome: "allowed",
+      correlationId,
     });
-
-    this.options.onEvent?.({
-      type: "approval.decided",
-      payload: { approvalId: updated.id, status: updated.status },
-    });
-
-    // Update the original Teams Adaptive Card in-place with an immutable receipt
-    const teamsRef = this.options.store.getApprovalTeamsRef(updated.id);
-    if (teamsRef && this.options.proactiveSender.updateActivity) {
-      await this.options.proactiveSender
-        .updateActivity({
-          ...teamsRef,
-          card: buildApprovalDecisionReceiptCard(updated),
-        })
-        .catch(() => undefined);
-    }
-
-    return { status: 200, body: { status: decision, approvalId: updated.id } };
   }
 
+  /**
+   * Delivers the terminal outcome for a run with a persisted suspended-
+   * delivery intent, if Hermes now reports it terminal. Intended for the
+   * periodic reconciler: one getRun per call, no-op (intent kept) while the
+   * run is non-terminal or getRun transiently fails; clears intent and
+   * tracking only after a successful proactive delivery. A failed send
+   * keeps the intent ("failed") so a later tick can retry.
+   * Implementation lives in suspended-delivery.ts.
+   */
+  async deliverSuspendedOutcomeIfTerminal(runId: string): Promise<SuspendedDeliveryOutcome> {
+    return deliverSuspendedOutcomeIfTerminal(this.suspendedDeps(), runId);
+  }
+
+  // Run dispatch + stream delivery lives in dispatch-delivery.ts; this
+  // wrapper keeps the handler internal call surface unchanged.
   private async dispatchAndDeliverAsync(params: {
     profile: Pick<AgentProfile, "slug" | "displayName" | "sectionName" | "model">;
     prompt: string;
@@ -550,113 +448,6 @@ export class TeamsBotHandler {
     serviceUrl: string;
     correlationId: string;
   }): Promise<void> {
-    try {
-      const run = await this.options.hermesClient.createRun({
-        profileSlug: params.profile.slug,
-        prompt: params.prompt,
-        projectId: params.projectId ?? undefined,
-        sessionKey: params.sessionKey,
-        idempotencyKey: params.idempotencyKey,
-        correlationId: params.correlationId,
-      });
-
-      let accumulated = "";
-      let deliveredTerminal = false;
-
-      for await (const evt of this.options.hermesClient.streamRunEvents(
-        params.profile.slug,
-        run.runId
-      )) {
-        if (evt.type === "delta") {
-          accumulated += evt.text;
-        } else if (evt.type === "approval_required") {
-          const nonce = generateApprovalNonce();
-          const payloadHash = computeApprovalPayloadHash({
-            runId: run.runId,
-            profileSlug: params.profile.slug,
-            actionType: evt.actionType,
-            resourceTarget: evt.resourceTarget,
-            summary: evt.summary,
-          });
-          const approval = this.options.store.createApprovalRequest({
-            id: evt.approvalId || undefined,
-            runId: run.runId,
-            profileSlug: params.profile.slug,
-            projectId: params.projectId,
-            actionType: evt.actionType,
-            summary: evt.summary,
-            resourceTarget: evt.resourceTarget,
-            riskLevel: evt.riskLevel,
-            payloadHash,
-            nonce,
-            requestedBy: params.profile.slug,
-            ttlSeconds: this.options.approvalTtlSeconds,
-          });
-          const sent = await this.options.proactiveSender.send({
-            conversationId: params.conversationId,
-            serviceUrl: params.serviceUrl,
-            card: buildApprovalCard({
-              approval,
-              deepLinkUrl: `${this.options.publicBaseUrl}/app/approvals/${approval.id}`,
-            }),
-          });
-          if (sent && sent.activityId) {
-            this.options.store.attachTeamsCardToApproval({
-              approvalId: approval.id,
-              activityId: sent.activityId,
-              conversationId: params.conversationId,
-              serviceUrl: params.serviceUrl,
-            });
-          }
-          this.options.onEvent?.({
-            type: "approval.created",
-            payload: { approvalId: approval.id, profileSlug: params.profile.slug },
-          });
-        } else if (evt.type === "completed") {
-          deliveredTerminal = true;
-          const finalText = evt.outputText || accumulated;
-          await this.options.proactiveSender.send({
-            conversationId: params.conversationId,
-            serviceUrl: params.serviceUrl,
-            card: buildAgentResponseCard({
-              agent: params.profile,
-              text: finalText,
-              runId: run.runId,
-              deepLinkUrl: `${this.options.publicBaseUrl}/app/runs/${run.runId}`,
-            }),
-          });
-        } else if (evt.type === "failed") {
-          deliveredTerminal = true;
-          await this.options.proactiveSender.send({
-            conversationId: params.conversationId,
-            serviceUrl: params.serviceUrl,
-            text: sanitizeForTeams(`Run ${run.runId} failed: ${evt.error}`),
-          });
-        }
-      }
-
-      if (!deliveredTerminal && accumulated.trim()) {
-        await this.options.proactiveSender.send({
-          conversationId: params.conversationId,
-          serviceUrl: params.serviceUrl,
-          card: buildAgentResponseCard({
-            agent: params.profile,
-            text: accumulated,
-            runId: run.runId,
-            deepLinkUrl: `${this.options.publicBaseUrl}/app/runs/${run.runId}`,
-          }),
-        });
-      }
-    } catch (err) {
-      const reason =
-        err instanceof HermesOfflineError
-          ? err.message
-          : `Failed to dispatch to ${params.profile.displayName}: ${err instanceof Error ? err.message : String(err)}`;
-      await this.options.proactiveSender.send({
-        conversationId: params.conversationId,
-        serviceUrl: params.serviceUrl,
-        card: buildOfflineCard(reason),
-      });
-    }
+    return dispatchAndDeliverAsync(this.dispatchDeps(), params);
   }
 }

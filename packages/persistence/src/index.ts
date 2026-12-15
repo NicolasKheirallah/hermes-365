@@ -1,13 +1,8 @@
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { DatabaseSync, backup } from "node:sqlite";
-import type {
-  ApprovalRequest,
-  ApprovalRiskLevel,
-  ApprovalStatus,
-  ProjectContext,
-} from "@hermes365/contracts";
+import type { ApprovalRequest, ApprovalRiskLevel, ApprovalStatus, ProjectContext } from "@hermes365/contracts";
 
 export interface ConversationMapping {
   conversationId: string;
@@ -56,6 +51,53 @@ export interface ProjectDecisionRecord {
   recordedByOid: string;
   createdAt: string;
 }
+
+/**
+ * Persisted Teams-delivery intent for a tracked run whose bot stream ended
+ * in a suspended (awaiting-decision) state past the inline poll bound.
+ * Stored on the active_runs row so terminal cleanup (row deletion) and
+ * intent clearing share one lifecycle.
+ */
+export interface SuspendedDeliveryIntent {
+  runId: string;
+  profileSlug: string;
+  projectId: string | null;
+  conversationId: string;
+  serviceUrl: string;
+  accumulatedText: string;
+  /** Failed delivery attempts since the intent was recorded (give-up guard). */
+  deliveryAttempts: number;
+  /** When the intent was recorded (TTL guard); null for pre-v9 rows. */
+  recordedAt: string | null;
+  /** Row last-update time; TTL fallback for pre-v9 rows without recordedAt. */
+  updatedAt: string;
+}
+
+/**
+ * Persisted project-proposal nonce record. Only the SHA-256 hash of the
+ * card nonce is stored; approval consumes it single-use within its TTL.
+ */
+export interface ProjectProposalRecord {
+  id: string;
+  slug: string;
+  nonceHash: string;
+  createdAt: string;
+  expiresAt: string;
+  consumedAt: string | null;
+  /** Issued payload binding (null on pre-v11 rows): approval must match. */
+  name: string | null;
+  objectives: string | null;
+  /** Recommended agents bound at issuance (authoritative at approval). */
+  recommendedAgents: string[];
+  /** Teams activity ref for in-place card updates (conflict/problem notices). */
+  conversationId: string | null;
+  serviceUrl: string | null;
+  activityId: string | null;
+}
+
+export type ConsumeProjectProposalResult =
+  | { ok: true; proposal: ProjectProposalRecord }
+  | { ok: false; reason: "not_found" | "mismatch" | "expired" | "already_used" };
 
 export interface CreateApprovalInput {
   id?: string;
@@ -255,20 +297,207 @@ const MIGRATIONS: Migration[] = [
         ON project_discussions(project_id, created_at DESC);
     `,
   },
+  {
+    version: 5,
+    name: "approval_forwarding_outbox_and_audit_append_only",
+    sql: `
+      ALTER TABLE approval_requests ADD COLUMN forwarding_status TEXT NOT NULL DEFAULT 'forwarded';
+      ALTER TABLE approval_requests ADD COLUMN forwarded_at TEXT;
+      ALTER TABLE approval_requests ADD COLUMN forward_attempts INTEGER NOT NULL DEFAULT 0;
+
+      CREATE INDEX IF NOT EXISTS idx_approval_forwarding
+        ON approval_requests(forwarding_status, status);
+
+      CREATE TRIGGER IF NOT EXISTS audit_events_no_update
+      BEFORE UPDATE ON audit_events
+      BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END;
+
+      CREATE TRIGGER IF NOT EXISTS audit_events_no_delete
+      BEFORE DELETE ON audit_events
+      BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END;
+    `,
+  },
+  {
+    version: 6,
+    name: "discussion_synthesis",
+    sql: `
+      ALTER TABLE project_discussions ADD COLUMN synthesis TEXT NOT NULL DEFAULT '';
+    `,
+  },
+  {
+    version: 7,
+    name: "approval_forwarding_backoff",
+    sql: `
+      ALTER TABLE approval_requests ADD COLUMN next_forward_at TEXT;
+    `,
+  },
+  {
+    version: 8,
+    name: "suspended_delivery_intent",
+    sql: `
+      ALTER TABLE active_runs ADD COLUMN delivery_conversation_id TEXT;
+      ALTER TABLE active_runs ADD COLUMN delivery_service_url TEXT;
+      ALTER TABLE active_runs ADD COLUMN delivery_accumulated_text TEXT;
+    `,
+  },
+  {
+    version: 9,
+    name: "suspended_delivery_attempts",
+    sql: `
+      ALTER TABLE active_runs ADD COLUMN delivery_attempts INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE active_runs ADD COLUMN delivery_recorded_at TEXT;
+    `,
+  },
+  {
+    version: 10,
+    name: "project_proposals",
+    sql: `
+      CREATE TABLE IF NOT EXISTS project_proposals (
+        id TEXT PRIMARY KEY,
+        slug TEXT NOT NULL,
+        nonce_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT
+      );
+    `,
+  },
+  {
+    version: 11,
+    name: "project_proposal_payload",
+    sql: `
+      ALTER TABLE project_proposals ADD COLUMN name TEXT;
+      ALTER TABLE project_proposals ADD COLUMN objectives TEXT;
+    `,
+  },
+  {
+    version: 12,
+    name: "project_proposal_agents_ref",
+    sql: `
+      ALTER TABLE project_proposals ADD COLUMN recommended_agents TEXT;
+      ALTER TABLE project_proposals ADD COLUMN conversation_id TEXT;
+      ALTER TABLE project_proposals ADD COLUMN service_url TEXT;
+      ALTER TABLE project_proposals ADD COLUMN activity_id TEXT;
+    `,
+  },
+  {
+    version: 13,
+    name: "token_usage_ledger",
+    sql: `
+      CREATE TABLE IF NOT EXISTS token_usage_runs (
+        run_id TEXT PRIMARY KEY,
+        profile_slug TEXT NOT NULL,
+        project_id TEXT,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+        reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+        recorded_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_token_usage_runs_project ON token_usage_runs(project_id);
+    `,
+  },
 ];
+
+function hashProposalNonce(nonce: string): string {
+  return createHash("sha256").update(nonce, "utf8").digest("hex");
+}
+
+function timingSafeNonceEqual(aHex: string, bHex: string): boolean {
+  const a = Buffer.from(aHex, "hex");
+  const b = Buffer.from(bHex, "hex");
+  return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
+}
 
 export class Hermes365Store {
   private readonly db: DatabaseSync;
+  private closed = false;
 
-  constructor(private readonly dbPath: string) {
+  constructor(readonly dbPath: string) {
     if (dbPath !== ":memory:") {
-      mkdirSync(dirname(dbPath), { recursive: true });
+      const dir = dirname(dbPath);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      // Tighten a pre-existing world-readable dir/db (contains nonces + audit).
+      try {
+        chmodSync(dir, 0o700);
+      } catch {
+        /* best effort */
+      }
+      try {
+        if (existsSync(dbPath)) chmodSync(dbPath, 0o600);
+      } catch {
+        /* best effort */
+      }
     }
     this.db = new DatabaseSync(dbPath);
     this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA synchronous = FULL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.db.exec("PRAGMA busy_timeout = 5000;");
     this.runMigrations();
+    if (dbPath !== ":memory:") {
+      // WAL/SHM sidecars are created by SQLite after open and can hold
+      // nonce/audit pages; tighten them + any pre-existing backups.
+      for (const suffix of ["", "-wal", "-shm"]) {
+        try {
+          if (existsSync(dbPath + suffix)) chmodSync(dbPath + suffix, 0o600);
+        } catch {
+          /* best effort */
+        }
+      }
+      try {
+        const backupsDir = join(dirname(dbPath), "backups");
+        if (existsSync(backupsDir)) {
+          chmodSync(backupsDir, 0o700);
+          for (const f of readdirSync(backupsDir)) {
+            try {
+              chmodSync(join(backupsDir, f), 0o600);
+            } catch {
+              /* best effort */
+            }
+          }
+        }
+      } catch {
+        /* best effort */
+      }
+    }
+  }
+
+  /**
+   * Integrity-probes an external SQLite file (e.g. a backup being considered
+   * for restore) without touching this store's connection. All node:sqlite
+   * access funnels through this class so an experimental-API breakage on a
+   * Node bump surfaces here first, not scattered across routes.
+   */
+  probeDatabaseFile(path: string): { healthy: boolean; issues: string[]; unreadable?: string } {
+    let probe: DatabaseSync | undefined;
+    try {
+      probe = new DatabaseSync(path, { readOnly: true });
+      const rows = probe.prepare("PRAGMA integrity_check").all() as Array<Record<string, unknown>>;
+      const issues = rows.map((r) => String(Object.values(r)[0] ?? "")).filter((v) => v && v !== "ok");
+      if (rows.length !== 1) issues.push(`unexpected integrity_check result (${rows.length} rows)`);
+      return { healthy: issues.length === 0, issues };
+    } catch (err) {
+      return {
+        healthy: false,
+        issues: [],
+        unreadable: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      probe?.close();
+    }
+  }
+
+  /** Returns integrity_check offenses (empty when healthy). */
+  integrityCheck(): string[] {
+    try {
+      const rows = this.db.prepare("PRAGMA integrity_check").all() as Array<Record<string, unknown>>;
+      return rows.map((r) => String(Object.values(r)[0] ?? "")).filter((v) => v && v !== "ok");
+    } catch (err) {
+      return [err instanceof Error ? err.message : String(err)];
+    }
   }
 
   private runMigrations(): void {
@@ -280,16 +509,29 @@ export class Hermes365Store {
       );
     `);
 
-    const appliedRows = this.db
-      .prepare("SELECT version FROM schema_migrations")
-      .all() as Array<{ version: number }>;
+    const appliedRows = this.db.prepare("SELECT version FROM schema_migrations").all() as Array<{ version: number }>;
     const applied = new Set(appliedRows.map((r) => r.version));
 
     for (const migration of MIGRATIONS) {
       if (applied.has(migration.version)) continue;
       this.db.exec("BEGIN");
       try {
-        this.db.exec(migration.sql);
+        // Tolerate partially-applied DDL (columns exist but the version row
+        // was never recorded) by dropping already-existing ADD COLUMN clauses.
+        const existingColumns = new Set<string>();
+        for (const match of migration.sql.matchAll(/ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+(\w+)/gi)) {
+          const [, table, column] = match;
+          if (table && column) {
+            const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>;
+            for (const c of cols) existingColumns.add(`${table.toLowerCase()}.${String(c.name).toLowerCase()}`);
+          }
+        }
+        const sql = migration.sql.replace(
+          /ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+(\w+)[^;]*;/gi,
+          (statement, table: string, column: string) =>
+            existingColumns.has(`${table.toLowerCase()}.${column.toLowerCase()}`) ? "" : statement,
+        );
+        this.db.exec(sql);
         this.db
           .prepare("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)")
           .run(migration.version, migration.name, new Date().toISOString());
@@ -312,6 +554,21 @@ export class Hermes365Store {
     return Number(result.changes) === 1;
   }
 
+  /**
+   * Releases a dedupe claim when pre-ack processing threw, so the Bot
+   * Framework retry reprocesses the activity instead of being answered
+   * duplicate_ignored (200) and silently losing the message.
+   */
+  releaseActivityClaim(activityId: string): void {
+    this.db.prepare("DELETE FROM processed_activities WHERE activity_id = ?").run(activityId);
+  }
+
+  /** Deletes replay-dedupe rows received before the given ISO timestamp. */
+  pruneProcessedActivities(olderThanIso: string): number {
+    const result = this.db.prepare("DELETE FROM processed_activities WHERE received_at < ?").run(olderThanIso);
+    return Number(result.changes);
+  }
+
   upsertConversationMapping(mapping: Omit<ConversationMapping, "updatedAt">): ConversationMapping {
     const updatedAt = new Date().toISOString();
     this.db
@@ -328,7 +585,7 @@ export class Hermes365Store {
           hermes_session_key = excluded.hermes_session_key,
           active_profile_slug = excluded.active_profile_slug,
           project_id = excluded.project_id,
-          updated_at = excluded.updated_at`
+          updated_at = excluded.updated_at`,
       )
       .run(
         mapping.conversationId,
@@ -339,15 +596,15 @@ export class Hermes365Store {
         mapping.hermesSessionKey,
         mapping.activeProfileSlug,
         mapping.projectId,
-        updatedAt
+        updatedAt,
       );
     return { ...mapping, updatedAt };
   }
 
   getConversationMapping(conversationId: string): ConversationMapping | null {
-    const row = this.db
-      .prepare("SELECT * FROM conversation_mappings WHERE conversation_id = ?")
-      .get(conversationId) as Record<string, unknown> | undefined;
+    const row = this.db.prepare("SELECT * FROM conversation_mappings WHERE conversation_id = ?").get(conversationId) as
+      | Record<string, unknown>
+      | undefined;
     if (!row) return null;
     return {
       conversationId: String(row.conversation_id),
@@ -373,7 +630,7 @@ export class Hermes365Store {
         `INSERT INTO approval_requests (
           id, run_id, profile_slug, project_id, action_type, summary, resource_target,
           risk_level, payload_hash, nonce, status, requested_by, expires_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
       )
       .run(
         id,
@@ -388,7 +645,7 @@ export class Hermes365Store {
         input.nonce,
         input.requestedBy,
         expiresAt,
-        createdAt
+        createdAt,
       );
 
     return {
@@ -409,13 +666,17 @@ export class Hermes365Store {
       expiresAt,
       createdAt,
       decidedAt: null,
+      forwardingStatus: "forwarded" as const,
+      forwardedAt: null,
+      forwardAttempts: 0,
+      nextForwardAt: null,
     };
   }
 
   getApprovalRequest(id: string): ApprovalRequest | null {
-    const row = this.db
-      .prepare("SELECT * FROM approval_requests WHERE id = ?")
-      .get(id) as Record<string, unknown> | undefined;
+    const row = this.db.prepare("SELECT * FROM approval_requests WHERE id = ?").get(id) as
+      | Record<string, unknown>
+      | undefined;
     return row ? this.mapApprovalRow(row) : null;
   }
 
@@ -429,7 +690,7 @@ export class Hermes365Store {
     const rows = projectId
       ? (this.db
           .prepare(
-            "SELECT * FROM approval_requests WHERE status = 'pending' AND project_id = ? ORDER BY created_at DESC"
+            "SELECT * FROM approval_requests WHERE status = 'pending' AND project_id = ? ORDER BY created_at DESC",
           )
           .all(projectId) as Array<Record<string, unknown>>)
       : (this.db
@@ -447,10 +708,12 @@ export class Hermes365Store {
     const now = new Date().toISOString();
     const sql = input.expectedPayloadHash
       ? `UPDATE approval_requests
-         SET status = ?, decided_by_oid = ?, decision_reason = ?, decided_at = ?
+         SET status = ?, decided_by_oid = ?, decision_reason = ?, decided_at = ?,
+             forwarding_status = 'pending', forwarded_at = NULL, forward_attempts = 0
          WHERE id = ? AND nonce = ? AND payload_hash = ? AND status = 'pending' AND expires_at > ?`
       : `UPDATE approval_requests
-         SET status = ?, decided_by_oid = ?, decision_reason = ?, decided_at = ?
+         SET status = ?, decided_by_oid = ?, decision_reason = ?, decided_at = ?,
+             forwarding_status = 'pending', forwarded_at = NULL, forward_attempts = 0
          WHERE id = ? AND nonce = ? AND status = 'pending' AND expires_at > ?`;
 
     const params = input.expectedPayloadHash
@@ -464,19 +727,114 @@ export class Hermes365Store {
           input.expectedPayloadHash,
           now,
         ]
-      : [
-          input.decision,
-          input.decidedByOid,
-          input.reason ?? null,
-          now,
-          input.id,
-          input.nonce,
-          now,
-        ];
+      : [input.decision, input.decidedByOid, input.reason ?? null, now, input.id, input.nonce, now];
 
     const res = this.db.prepare(sql).run(...params);
     if (Number(res.changes) !== 1) return null;
     return this.getApprovalRequest(input.id);
+  }
+
+  /** Marks a decided approval as successfully forwarded to Hermes. */
+  markApprovalForwarded(id: string): void {
+    this.db
+      .prepare(
+        `UPDATE approval_requests
+         SET forwarding_status = 'forwarded', forwarded_at = ?, forward_attempts = forward_attempts + 1
+         WHERE id = ? AND forwarding_status = 'pending'`,
+      )
+      .run(new Date().toISOString(), id);
+  }
+
+  /**
+   * Records a failed forwarding attempt with exponential backoff.
+   * After maxAttempts the row is dead-lettered (forwarding_status='dead')
+   * so one poison approval cannot starve the outbox forever.
+   * Returns the updated row (or null when not pending).
+   */
+  recordApprovalForwardAttempt(id: string, maxAttempts = 10): ApprovalRequest | null {
+    this.db
+      .prepare(
+        "UPDATE approval_requests SET forward_attempts = forward_attempts + 1 WHERE id = ? AND forwarding_status = 'pending'",
+      )
+      .run(id);
+    const row = this.getApprovalRequest(id);
+    if (row?.forwardingStatus !== "pending") return row;
+    if (row.forwardAttempts >= maxAttempts) {
+      this.db
+        .prepare("UPDATE approval_requests SET forwarding_status = 'dead', next_forward_at = NULL WHERE id = ?")
+        .run(id);
+      return this.getApprovalRequest(id);
+    }
+    const delayMs = Math.min(30_000 * 2 ** Math.max(0, row.forwardAttempts - 1), 60 * 60 * 1000);
+    this.db
+      .prepare("UPDATE approval_requests SET next_forward_at = ? WHERE id = ?")
+      .run(new Date(Date.now() + delayMs).toISOString(), id);
+    return this.getApprovalRequest(id);
+  }
+
+  /** Count of decided approvals whose forwarding dead-lettered (attempts exhausted). */
+  countDeadLetteredApprovals(): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS c FROM approval_requests WHERE forwarding_status = 'dead'").get() as
+      | { c: number }
+      | undefined;
+    return Number(row?.c ?? 0);
+  }
+
+  /** Lists due decided approvals whose Hermes forwarding is still pending (outbox). */
+  listUnforwardedDecisions(limit = 50, dueBeforeIso: string = new Date().toISOString()): ApprovalRequest[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM approval_requests
+         WHERE status IN ('approved', 'denied') AND forwarding_status = 'pending'
+           AND (next_forward_at IS NULL OR next_forward_at <= ?)
+         ORDER BY decided_at ASC LIMIT ?`,
+      )
+      .all(dueBeforeIso, limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapApprovalRow(r));
+  }
+
+  getPrincipal(entraOid: string): {
+    entraOid: string;
+    tenantId: string;
+    displayName: string;
+    email: string;
+    role: "owner" | "collaborator" | "viewer";
+    createdAt: string;
+  } | null {
+    const row = this.db.prepare("SELECT * FROM principals WHERE lower(entra_oid) = lower(?)").get(entraOid) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) return null;
+    return {
+      entraOid: String(row.entra_oid),
+      tenantId: String(row.tenant_id),
+      displayName: String(row.display_name ?? ""),
+      email: String(row.email ?? ""),
+      role: row.role as "owner" | "collaborator" | "viewer",
+      createdAt: String(row.created_at),
+    };
+  }
+
+  /**
+   * Atomically claims a Planner mapping slot; true if this caller won the claim.
+   * A stale empty claim (crashed pusher) older than ttlSeconds is reclaimed
+   * so one crash cannot wedge a task's pushes forever.
+   */
+  claimPlannerMapping(kanbanTaskId: string, planId: string, bucketId: string, ttlSeconds = 120): boolean {
+    const now = new Date();
+    const staleBefore = new Date(now.getTime() - ttlSeconds * 1000).toISOString();
+    const result = this.db
+      .prepare(
+        `INSERT INTO planner_task_mappings (kanban_task_id, planner_task_id, plan_id, bucket_id, pushed_at)
+         VALUES (?, '', ?, ?, ?)
+         ON CONFLICT(kanban_task_id) DO UPDATE SET
+           plan_id = excluded.plan_id,
+           bucket_id = excluded.bucket_id,
+           pushed_at = excluded.pushed_at
+         WHERE planner_task_id = '' AND pushed_at < ?`,
+      )
+      .run(kanbanTaskId, planId, bucketId, now.toISOString(), staleBefore);
+    return Number(result.changes) === 1;
   }
 
   upsertProject(project: ProjectContext): ProjectContext {
@@ -502,7 +860,7 @@ export class Hermes365Store {
           sharepoint_site_id = excluded.sharepoint_site_id,
           approval_policy = excluded.approval_policy,
           chief_agent_slug = excluded.chief_agent_slug,
-          updated_at = excluded.updated_at`
+          updated_at = excluded.updated_at`,
       )
       .run(
         project.id,
@@ -521,22 +879,22 @@ export class Hermes365Store {
         project.approvalPolicy,
         project.chiefAgentSlug,
         project.createdAt,
-        project.updatedAt
+        project.updatedAt,
       );
     return project;
   }
 
   getProjectByTeamsChannel(channelId: string): ProjectContext | null {
-    const row = this.db
-      .prepare("SELECT * FROM projects WHERE teams_channel_id = ?")
-      .get(channelId) as Record<string, unknown> | undefined;
+    const row = this.db.prepare("SELECT * FROM projects WHERE teams_channel_id = ?").get(channelId) as
+      | Record<string, unknown>
+      | undefined;
     return row ? this.mapProjectRow(row) : null;
   }
 
   listProjects(): ProjectContext[] {
-    const rows = this.db
-      .prepare("SELECT * FROM projects ORDER BY updated_at DESC")
-      .all() as Array<Record<string, unknown>>;
+    const rows = this.db.prepare("SELECT * FROM projects ORDER BY updated_at DESC").all() as Array<
+      Record<string, unknown>
+    >;
     return rows.map((r) => this.mapProjectRow(r));
   }
 
@@ -549,7 +907,7 @@ export class Hermes365Store {
         `INSERT INTO audit_events (
           id, correlation_id, actor_oid, tenant_id, project_id,
           action, target, approval_id, outcome, metadata_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -562,7 +920,7 @@ export class Hermes365Store {
         event.approvalId ?? null,
         event.outcome,
         JSON.stringify(metadata),
-        createdAt
+        createdAt,
       );
     return {
       id,
@@ -579,10 +937,12 @@ export class Hermes365Store {
     };
   }
 
-  listAuditEvents(limit = 100): AuditEventRecord[] {
+  listAuditEvents(limit = 100, offset = 0): AuditEventRecord[] {
+    const safeLimit = Math.min(Math.max(Math.floor(limit) || 100, 1), 1000);
+    const safeOffset = Math.max(Math.floor(offset) || 0, 0);
     const rows = this.db
-      .prepare("SELECT * FROM audit_events ORDER BY created_at DESC LIMIT ?")
-      .all(limit) as Array<Record<string, unknown>>;
+      .prepare("SELECT * FROM audit_events ORDER BY created_at DESC LIMIT ? OFFSET ?")
+      .all(safeLimit, safeOffset) as Array<Record<string, unknown>>;
     return rows.map((row) => ({
       id: String(row.id),
       correlationId: String(row.correlation_id),
@@ -610,17 +970,9 @@ export class Hermes365Store {
     this.db
       .prepare(
         `INSERT INTO project_decisions (id, project_id, title, rationale, source_url, recorded_by_oid, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(
-        id,
-        input.projectId,
-        input.title,
-        input.rationale,
-        input.sourceUrl ?? null,
-        input.recordedByOid,
-        createdAt
-      );
+      .run(id, input.projectId, input.title, input.rationale, input.sourceUrl ?? null, input.recordedByOid, createdAt);
     return {
       id,
       projectId: input.projectId,
@@ -647,6 +999,14 @@ export class Hermes365Store {
     }));
   }
 
+  /** Deletes one decision scoped to its project; false when not found there. */
+  deleteDecision(projectId: string, decisionId: string): boolean {
+    const result = this.db
+      .prepare("DELETE FROM project_decisions WHERE id = ? AND project_id = ?")
+      .run(decisionId, projectId);
+    return Number(result.changes) === 1;
+  }
+
   attachTeamsCardToApproval(params: {
     approvalId: string;
     activityId: string;
@@ -657,7 +1017,7 @@ export class Hermes365Store {
       .prepare(
         `UPDATE approval_requests
          SET teams_activity_id = ?, teams_conversation_id = ?, teams_service_url = ?
-         WHERE id = ?`
+         WHERE id = ?`,
       )
       .run(params.activityId, params.conversationId, params.serviceUrl, params.approvalId);
   }
@@ -668,9 +1028,7 @@ export class Hermes365Store {
     serviceUrl: string;
   } | null {
     const row = this.db
-      .prepare(
-        "SELECT teams_activity_id, teams_conversation_id, teams_service_url FROM approval_requests WHERE id = ?"
-      )
+      .prepare("SELECT teams_activity_id, teams_conversation_id, teams_service_url FROM approval_requests WHERE id = ?")
       .get(approvalId) as Record<string, unknown> | undefined;
     if (!row?.teams_activity_id || !row.teams_conversation_id || !row.teams_service_url) {
       return null;
@@ -689,9 +1047,9 @@ export class Hermes365Store {
     bucketId: string;
     pushedAt: string;
   } | null {
-    const row = this.db
-      .prepare("SELECT * FROM planner_task_mappings WHERE kanban_task_id = ?")
-      .get(kanbanTaskId) as Record<string, unknown> | undefined;
+    const row = this.db.prepare("SELECT * FROM planner_task_mappings WHERE kanban_task_id = ?").get(kanbanTaskId) as
+      | Record<string, unknown>
+      | undefined;
     if (!row) return null;
     return {
       kanbanTaskId: String(row.kanban_task_id),
@@ -702,27 +1060,25 @@ export class Hermes365Store {
     };
   }
 
-  savePlannerMapping(mapping: {
-    kanbanTaskId: string;
-    plannerTaskId: string;
-    planId: string;
-    bucketId: string;
-  }): void {
+  savePlannerMapping(mapping: { kanbanTaskId: string; plannerTaskId: string; planId: string; bucketId: string }): void {
     this.db
       .prepare(
         `INSERT INTO planner_task_mappings (kanban_task_id, planner_task_id, plan_id, bucket_id, pushed_at)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(kanban_task_id) DO UPDATE SET
            planner_task_id = excluded.planner_task_id,
-           pushed_at = excluded.pushed_at`
+           plan_id = excluded.plan_id,
+           bucket_id = excluded.bucket_id,
+           pushed_at = excluded.pushed_at`,
       )
-      .run(
-        mapping.kanbanTaskId,
-        mapping.plannerTaskId,
-        mapping.planId,
-        mapping.bucketId,
-        new Date().toISOString()
-      );
+      .run(mapping.kanbanTaskId, mapping.plannerTaskId, mapping.planId, mapping.bucketId, new Date().toISOString());
+  }
+
+  /** Releases an empty Planner claim (create failed before a task id existed). */
+  releasePlannerClaim(kanbanTaskId: string): void {
+    this.db
+      .prepare("DELETE FROM planner_task_mappings WHERE kanban_task_id = ? AND planner_task_id = ''")
+      .run(kanbanTaskId);
   }
 
   trackActiveRun(run: { runId: string; profileSlug: string; projectId?: string | null; status?: string }): void {
@@ -731,7 +1087,7 @@ export class Hermes365Store {
       .prepare(
         `INSERT INTO active_runs (run_id, profile_slug, project_id, status, started_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(run_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`
+         ON CONFLICT(run_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`,
       )
       .run(run.runId, run.profileSlug, run.projectId ?? null, run.status ?? "running", now, now);
   }
@@ -740,16 +1096,393 @@ export class Hermes365Store {
     this.db.prepare("DELETE FROM active_runs WHERE run_id = ?").run(runId);
   }
 
-  listActiveRuns(): Array<{ runId: string; profileSlug: string; projectId: string | null; status: string }> {
+  /**
+   * Atomically reserves a concurrency slot before createRun (synchronous
+   * check+insert in one tick). Returns a placeholder run id to confirm with
+   * confirmRunSlot after Hermes returns the real run id, or null when full.
+   */
+  tryReserveRunSlot(run: { profileSlug: string; projectId?: string | null }, cap: number): string | null {
+    const count = Number((this.db.prepare("SELECT COUNT(*) AS c FROM active_runs").get() as { c: number }).c);
+    if (count >= cap) return null;
+    const placeholderId = `pending-${randomUUID()}`;
+    this.trackActiveRun({
+      runId: placeholderId,
+      profileSlug: run.profileSlug,
+      projectId: run.projectId ?? null,
+      status: "pending",
+    });
+    return placeholderId;
+  }
+
+  confirmRunSlot(placeholderId: string, runId: string): void {
+    if (placeholderId === runId) return;
+    this.db
+      .prepare("UPDATE active_runs SET run_id = ?, status = 'running', updated_at = ? WHERE run_id = ?")
+      .run(runId, new Date().toISOString(), placeholderId);
+  }
+
+  releaseRunSlot(placeholderId: string): void {
+    this.db.prepare("DELETE FROM active_runs WHERE run_id = ?").run(placeholderId);
+  }
+
+  listActiveRuns(): Array<{
+    runId: string;
+    profileSlug: string;
+    projectId: string | null;
+    status: string;
+    startedAt: string | null;
+  }> {
     const rows = this.db
-      .prepare("SELECT run_id, profile_slug, project_id, status FROM active_runs ORDER BY started_at DESC")
+      .prepare("SELECT run_id, profile_slug, project_id, status, started_at FROM active_runs ORDER BY started_at DESC")
       .all() as Array<Record<string, unknown>>;
     return rows.map((r) => ({
       runId: String(r.run_id),
       profileSlug: String(r.profile_slug),
       projectId: r.project_id ? String(r.project_id) : null,
       status: String(r.status),
+      startedAt: r.started_at ? String(r.started_at) : null,
     }));
+  }
+
+  /**
+   * Records one run's token usage in the durable per-run ledger (migration
+   * v13). INSERT OR IGNORE on run_id makes the table itself the cross-restart
+   * dedupe authority. Returns true when a new row was inserted.
+   */
+  recordTokenUsageRun(input: {
+    runId: string;
+    profileSlug: string;
+    projectId?: string | null;
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+    reasoningTokens?: number;
+  }): boolean {
+    const result = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO token_usage_runs
+           (run_id, profile_slug, project_id, input_tokens, output_tokens, total_tokens,
+            cache_read_tokens, cache_write_tokens, reasoning_tokens, recorded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.runId,
+        input.profileSlug,
+        input.projectId ?? null,
+        Math.trunc(input.inputTokens ?? 0),
+        Math.trunc(input.outputTokens ?? 0),
+        Math.trunc(input.totalTokens ?? (input.inputTokens ?? 0) + (input.outputTokens ?? 0)),
+        Math.trunc(input.cacheReadTokens ?? 0),
+        Math.trunc(input.cacheWriteTokens ?? 0),
+        Math.trunc(input.reasoningTokens ?? 0),
+        new Date().toISOString(),
+      );
+    return Number(result.changes) === 1;
+  }
+
+  /** Per-project token aggregates from the ledger (unattributed runs keyed null). */
+  tokenUsageByProject(): Array<{
+    projectId: string | null;
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    reasoningTokens: number;
+    runs: number;
+  }> {
+    const rows = this.db
+      .prepare(
+        `SELECT project_id,
+                SUM(input_tokens) AS input_tokens,
+                SUM(output_tokens) AS output_tokens,
+                SUM(total_tokens) AS total_tokens,
+                SUM(cache_read_tokens) AS cache_read_tokens,
+                SUM(cache_write_tokens) AS cache_write_tokens,
+                SUM(reasoning_tokens) AS reasoning_tokens,
+                COUNT(*) AS runs
+         FROM token_usage_runs GROUP BY project_id`,
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      projectId: r.project_id ? String(r.project_id) : null,
+      inputTokens: Number(r.input_tokens ?? 0),
+      outputTokens: Number(r.output_tokens ?? 0),
+      totalTokens: Number(r.total_tokens ?? 0),
+      cacheReadTokens: Number(r.cache_read_tokens ?? 0),
+      cacheWriteTokens: Number(r.cache_write_tokens ?? 0),
+      reasoningTokens: Number(r.reasoning_tokens ?? 0),
+      runs: Number(r.runs ?? 0),
+    }));
+  }
+
+  /** Most recent per-run ledger rows for owner metrics surfacing. */
+  recentTokenUsageRuns(limit = 20): Array<{
+    runId: string;
+    profileSlug: string;
+    projectId: string | null;
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    reasoningTokens: number;
+    recordedAt: string;
+  }> {
+    const safeLimit = Math.max(1, Math.min(Math.trunc(limit) || 20, 100));
+    const rows = this.db
+      .prepare(
+        `SELECT run_id, profile_slug, project_id, input_tokens, output_tokens, total_tokens,
+                cache_read_tokens, cache_write_tokens, reasoning_tokens, recorded_at
+         FROM token_usage_runs ORDER BY recorded_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(safeLimit) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      runId: String(r.run_id),
+      profileSlug: String(r.profile_slug),
+      projectId: r.project_id ? String(r.project_id) : null,
+      inputTokens: Number(r.input_tokens ?? 0),
+      outputTokens: Number(r.output_tokens ?? 0),
+      totalTokens: Number(r.total_tokens ?? 0),
+      cacheReadTokens: Number(r.cache_read_tokens ?? 0),
+      cacheWriteTokens: Number(r.cache_write_tokens ?? 0),
+      reasoningTokens: Number(r.reasoning_tokens ?? 0),
+      recordedAt: String(r.recorded_at),
+    }));
+  }
+
+  /**
+   * Persists (or replaces) the suspended-delivery intent on a tracked run.
+   * Accumulated text is capped so a long pre-approval transcript cannot
+   * grow the row without bound. Returns false when no tracked row exists.
+   */
+  recordSuspendedDeliveryIntent(intent: {
+    runId: string;
+    conversationId: string;
+    serviceUrl: string;
+    accumulatedText?: string | null;
+  }): boolean {
+    const now = new Date().toISOString();
+    const result = this.db
+      .prepare(
+        `UPDATE active_runs
+         SET delivery_conversation_id = ?, delivery_service_url = ?,
+             delivery_accumulated_text = ?, delivery_attempts = 0,
+             delivery_recorded_at = ?, updated_at = ?
+         WHERE run_id = ?`,
+      )
+      .run(
+        intent.conversationId,
+        intent.serviceUrl,
+        (intent.accumulatedText ?? "").slice(0, 20_000),
+        now,
+        now,
+        intent.runId,
+      );
+    return Number(result.changes) === 1;
+  }
+
+  getSuspendedDeliveryIntent(runId: string): SuspendedDeliveryIntent | null {
+    const row = this.db
+      .prepare(
+        `SELECT run_id, profile_slug, project_id,
+                delivery_conversation_id, delivery_service_url, delivery_accumulated_text,
+                delivery_attempts, delivery_recorded_at, updated_at
+         FROM active_runs
+         WHERE run_id = ? AND delivery_conversation_id IS NOT NULL AND delivery_service_url IS NOT NULL`,
+      )
+      .get(runId) as Record<string, unknown> | undefined;
+    return row ? this.mapDeliveryIntentRow(row) : null;
+  }
+
+  /** Lists runs with a pending suspended-delivery intent, oldest first. */
+  listSuspendedDeliveryIntents(): SuspendedDeliveryIntent[] {
+    const rows = this.db
+      .prepare(
+        `SELECT run_id, profile_slug, project_id,
+                delivery_conversation_id, delivery_service_url, delivery_accumulated_text,
+                delivery_attempts, delivery_recorded_at, updated_at
+         FROM active_runs
+         WHERE delivery_conversation_id IS NOT NULL AND delivery_service_url IS NOT NULL
+         ORDER BY updated_at ASC`,
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapDeliveryIntentRow(r));
+  }
+
+  /** Clears the delivery intent columns; the tracking row itself is kept. */
+  clearSuspendedDeliveryIntent(runId: string): void {
+    this.db
+      .prepare(
+        `UPDATE active_runs
+         SET delivery_conversation_id = NULL, delivery_service_url = NULL,
+             delivery_accumulated_text = NULL, delivery_attempts = 0,
+             delivery_recorded_at = NULL, updated_at = ?
+         WHERE run_id = ?`,
+      )
+      .run(new Date().toISOString(), runId);
+  }
+
+  /** Increments the failed-delivery counter; returns the new count or null if untracked. */
+  bumpSuspendedDeliveryAttempts(runId: string): number | null {
+    const result = this.db
+      .prepare("UPDATE active_runs SET delivery_attempts = delivery_attempts + 1 WHERE run_id = ?")
+      .run(runId);
+    if (Number(result.changes) !== 1) return null;
+    const row = this.db.prepare("SELECT delivery_attempts FROM active_runs WHERE run_id = ?").get(runId) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? Number(row.delivery_attempts ?? 0) : null;
+  }
+
+  private mapDeliveryIntentRow(row: Record<string, unknown>): SuspendedDeliveryIntent {
+    return {
+      runId: String(row.run_id),
+      profileSlug: String(row.profile_slug),
+      projectId: row.project_id ? String(row.project_id) : null,
+      conversationId: String(row.delivery_conversation_id),
+      serviceUrl: String(row.delivery_service_url),
+      accumulatedText: String(row.delivery_accumulated_text ?? ""),
+      deliveryAttempts: Number(row.delivery_attempts ?? 0),
+      recordedAt: row.delivery_recorded_at ? String(row.delivery_recorded_at) : null,
+      updatedAt: String(row.updated_at ?? ""),
+    };
+  }
+
+  /**
+   * Records (or re-issues) a project proposal with a hashed card nonce.
+   * Re-issuing the same id replaces slug/nonce/expiry and resets consumption
+   * (previously sent cards for that id become invalid). Default TTL 24h.
+   */
+  createProjectProposal(input: {
+    id: string;
+    slug: string;
+    nonce: string;
+    ttlSeconds?: number;
+    name?: string;
+    objectives?: string;
+    recommendedAgents?: string[];
+    conversationId?: string;
+    serviceUrl?: string;
+  }): ProjectProposalRecord {
+    const now = new Date();
+    const createdAt = now.toISOString();
+    const expiresAt = new Date(now.getTime() + (input.ttlSeconds ?? 86_400) * 1000).toISOString();
+    const nonceHash = hashProposalNonce(input.nonce);
+    this.db
+      .prepare(
+        `INSERT INTO project_proposals (id, slug, nonce_hash, created_at, expires_at, consumed_at, name, objectives, recommended_agents, conversation_id, service_url, activity_id)
+         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, NULL)
+         ON CONFLICT(id) DO UPDATE SET
+           slug = excluded.slug,
+           nonce_hash = excluded.nonce_hash,
+           created_at = excluded.created_at,
+           expires_at = excluded.expires_at,
+           consumed_at = NULL,
+           name = excluded.name,
+           objectives = excluded.objectives,
+           recommended_agents = excluded.recommended_agents,
+           conversation_id = excluded.conversation_id,
+           service_url = excluded.service_url,
+           activity_id = NULL`,
+      )
+      .run(
+        input.id,
+        input.slug,
+        nonceHash,
+        createdAt,
+        expiresAt,
+        input.name ?? null,
+        input.objectives ?? null,
+        JSON.stringify(input.recommendedAgents ?? []),
+        input.conversationId ?? null,
+        input.serviceUrl ?? null,
+      );
+    return {
+      id: input.id,
+      slug: input.slug,
+      nonceHash,
+      createdAt,
+      expiresAt,
+      consumedAt: null,
+      name: input.name ?? null,
+      objectives: input.objectives ?? null,
+      recommendedAgents: input.recommendedAgents ?? [],
+      conversationId: input.conversationId ?? null,
+      serviceUrl: input.serviceUrl ?? null,
+      activityId: null,
+    };
+  }
+
+  getProjectProposal(id: string): ProjectProposalRecord | null {
+    const row = this.db
+      .prepare(
+        "SELECT id, slug, nonce_hash, created_at, expires_at, consumed_at, name, objectives, recommended_agents, conversation_id, service_url, activity_id FROM project_proposals WHERE id = ?",
+      )
+      .get(id) as Record<string, unknown> | undefined;
+    return row ? this.mapProjectProposalRow(row) : null;
+  }
+
+  /**
+   * Single-use nonce verification: hashes the presented nonce (SHA-256),
+   * timing-safe-compares it against the stored hash, enforces expiry, then
+   * atomically stamps consumed_at. A mismatch/expiry does NOT burn the
+   * proposal (a correct retry within the window still works); a successful
+   * consume makes every later attempt "already_used".
+   */
+  consumeProjectProposal(id: string, nonce: string): ConsumeProjectProposalResult {
+    const row = this.getProjectProposal(id);
+    if (!row) return { ok: false, reason: "not_found" };
+    if (row.consumedAt) return { ok: false, reason: "already_used" };
+    const now = new Date().toISOString();
+    if (row.expiresAt <= now) return { ok: false, reason: "expired" };
+    if (!timingSafeNonceEqual(hashProposalNonce(nonce), row.nonceHash)) return { ok: false, reason: "mismatch" };
+    const result = this.db
+      .prepare(
+        `UPDATE project_proposals SET consumed_at = ?
+         WHERE id = ? AND nonce_hash = ? AND consumed_at IS NULL AND expires_at > ?`,
+      )
+      .run(now, id, row.nonceHash, now);
+    if (Number(result.changes) !== 1) return { ok: false, reason: "already_used" };
+    return { ok: true, proposal: { ...row, consumedAt: now } };
+  }
+
+  /** Deletes a proposal row (issuance cleanup when the card send fails). */
+  deleteProjectProposal(id: string): boolean {
+    const result = this.db.prepare("DELETE FROM project_proposals WHERE id = ?").run(id);
+    return Number(result.changes) === 1;
+  }
+
+  /** Attaches the sent card's activity ref for later in-place updates. */
+  attachProjectProposalActivity(id: string, activityId: string): boolean {
+    const result = this.db.prepare("UPDATE project_proposals SET activity_id = ? WHERE id = ?").run(activityId, id);
+    return Number(result.changes) === 1;
+  }
+
+  private mapProjectProposalRow(row: Record<string, unknown>): ProjectProposalRecord {
+    return {
+      id: String(row.id),
+      slug: String(row.slug),
+      nonceHash: String(row.nonce_hash),
+      createdAt: String(row.created_at),
+      expiresAt: String(row.expires_at),
+      consumedAt: row.consumed_at ? String(row.consumed_at) : null,
+      name: row.name ? String(row.name) : null,
+      objectives: row.objectives ? String(row.objectives) : null,
+      recommendedAgents: (() => {
+        try {
+          const parsed = JSON.parse(String(row.recommended_agents ?? "[]")) as unknown;
+          return Array.isArray(parsed) ? parsed.filter((a): a is string => typeof a === "string") : [];
+        } catch {
+          return [];
+        }
+      })(),
+      conversationId: row.conversation_id ? String(row.conversation_id) : null,
+      serviceUrl: row.service_url ? String(row.service_url) : null,
+      activityId: row.activity_id ? String(row.activity_id) : null,
+    };
   }
 
   archiveProject(projectId: string): boolean {
@@ -767,9 +1500,9 @@ export class Hermes365Store {
     role: "owner" | "collaborator" | "viewer";
     createdAt: string;
   }> {
-    const rows = this.db
-      .prepare("SELECT * FROM principals ORDER BY created_at ASC")
-      .all() as Array<Record<string, unknown>>;
+    const rows = this.db.prepare("SELECT * FROM principals ORDER BY created_at ASC").all() as Array<
+      Record<string, unknown>
+    >;
     return rows.map((r) => ({
       entraOid: String(r.entra_oid),
       tenantId: String(r.tenant_id),
@@ -794,20 +1527,20 @@ export class Hermes365Store {
          ON CONFLICT(entra_oid) DO UPDATE SET
            display_name = excluded.display_name,
            email = excluded.email,
-           role = excluded.role`
+           role = excluded.role`,
       )
-      .run(p.entraOid, p.tenantId, p.displayName, p.email, p.role, new Date().toISOString());
+      .run(p.entraOid.toLowerCase(), p.tenantId, p.displayName, p.email, p.role, new Date().toISOString());
   }
 
   deletePrincipal(entraOid: string): boolean {
-    const res = this.db.prepare("DELETE FROM principals WHERE entra_oid = ?").run(entraOid);
+    const res = this.db.prepare("DELETE FROM principals WHERE lower(entra_oid) = lower(?)").run(entraOid);
     return Number(res.changes) === 1;
   }
 
   getSetting(key: string): string | null {
-    const row = this.db
-      .prepare("SELECT value FROM app_settings WHERE key = ?")
-      .get(key) as { value?: unknown } | undefined;
+    const row = this.db.prepare("SELECT value FROM app_settings WHERE key = ?").get(key) as
+      | { value?: unknown }
+      | undefined;
     return row?.value !== undefined ? String(row.value) : null;
   }
 
@@ -816,16 +1549,18 @@ export class Hermes365Store {
     this.db
       .prepare(
         `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       )
       .run(key, value, now);
   }
 
   saveProjectDiscussion(input: {
+    id?: string;
     projectId: string;
     topic: string;
     participants: string[];
     turns: Array<{ profileSlug: string; output: string }>;
+    synthesis?: string;
     createdByOid: string;
   }): {
     id: string;
@@ -833,15 +1568,20 @@ export class Hermes365Store {
     topic: string;
     participants: string[];
     turns: Array<{ profileSlug: string; output: string }>;
+    synthesis: string;
     createdByOid: string;
     createdAt: string;
   } {
-    const id = randomUUID();
+    const id = input.id ?? randomUUID();
     const createdAt = new Date().toISOString();
+    const synthesis = input.synthesis ?? "";
     this.db
       .prepare(
-        `INSERT INTO project_discussions (id, project_id, topic, participants_json, turns_json, created_by_oid, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO project_discussions (id, project_id, topic, participants_json, turns_json, synthesis, created_by_oid, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           turns_json = excluded.turns_json,
+           synthesis = excluded.synthesis`,
       )
       .run(
         id,
@@ -849,10 +1589,38 @@ export class Hermes365Store {
         input.topic,
         JSON.stringify(input.participants),
         JSON.stringify(input.turns),
+        synthesis,
         input.createdByOid,
-        createdAt
+        createdAt,
       );
-    return { id, ...input, createdAt };
+    return {
+      id,
+      projectId: input.projectId,
+      topic: input.topic,
+      participants: input.participants,
+      turns: input.turns,
+      synthesis,
+      createdByOid: input.createdByOid,
+      createdAt,
+    };
+  }
+
+  getConversationMappingByProject(projectId: string): ConversationMapping | null {
+    const row = this.db
+      .prepare("SELECT * FROM conversation_mappings WHERE project_id = ? ORDER BY updated_at DESC LIMIT 1")
+      .get(projectId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      conversationId: String(row.conversation_id),
+      channelId: row.channel_id ? String(row.channel_id) : null,
+      tenantId: String(row.tenant_id),
+      serviceUrl: String(row.service_url),
+      conversationRefJson: String(row.conversation_ref_json),
+      hermesSessionKey: String(row.hermes_session_key),
+      activeProfileSlug: String(row.active_profile_slug),
+      projectId: row.project_id ? String(row.project_id) : null,
+      updatedAt: String(row.updated_at),
+    };
   }
 
   listProjectDiscussions(projectId: string): Array<{
@@ -861,6 +1629,7 @@ export class Hermes365Store {
     topic: string;
     participants: string[];
     turns: Array<{ profileSlug: string; output: string }>;
+    synthesis: string;
     createdByOid: string;
     createdAt: string;
   }> {
@@ -873,6 +1642,7 @@ export class Hermes365Store {
       topic: String(row.topic),
       participants: JSON.parse(String(row.participants_json || "[]")) as string[],
       turns: JSON.parse(String(row.turns_json || "[]")) as Array<{ profileSlug: string; output: string }>,
+      synthesis: String(row.synthesis ?? ""),
       createdByOid: String(row.created_by_oid),
       createdAt: String(row.created_at),
     }));
@@ -884,7 +1654,9 @@ export class Hermes365Store {
     conversationRef: Record<string, unknown>;
   } | null {
     const row = this.db
-      .prepare("SELECT conversation_id, service_url, conversation_ref_json FROM conversation_mappings ORDER BY updated_at DESC LIMIT 1")
+      .prepare(
+        "SELECT conversation_id, service_url, conversation_ref_json FROM conversation_mappings ORDER BY updated_at DESC LIMIT 1",
+      )
       .get() as Record<string, unknown> | undefined;
     if (!row) return null;
     return {
@@ -895,11 +1667,28 @@ export class Hermes365Store {
   }
 
   async backupTo(destinationPath: string): Promise<void> {
-    mkdirSync(dirname(destinationPath), { recursive: true });
-    await backup(this.db, destinationPath);
+    mkdirSync(dirname(destinationPath), { recursive: true, mode: 0o700 });
+    // Atomic publish: write to a unique sibling temp file, then rename over
+    // the destination. A crash mid-backup can no longer leave a torn file
+    // at the final name masquerading as the newest backup.
+    const tmpPath = join(dirname(destinationPath), `.${basename(destinationPath)}.tmp-${randomUUID()}`);
+    try {
+      await backup(this.db, tmpPath);
+      try {
+        chmodSync(tmpPath, 0o600);
+      } catch {
+        /* best effort */
+      }
+      renameSync(tmpPath, destinationPath);
+    } catch (err) {
+      rmSync(tmpPath, { force: true });
+      throw err;
+    }
   }
 
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
     this.db.close();
   }
 
@@ -922,6 +1711,11 @@ export class Hermes365Store {
       expiresAt: String(row.expires_at),
       createdAt: String(row.created_at),
       decidedAt: row.decided_at ? String(row.decided_at) : null,
+      forwardingStatus:
+        row.forwarding_status === "pending" ? "pending" : row.forwarding_status === "dead" ? "dead" : "forwarded",
+      forwardedAt: row.forwarded_at ? String(row.forwarded_at) : null,
+      forwardAttempts: Number(row.forward_attempts ?? 0),
+      nextForwardAt: row.next_forward_at ? String(row.next_forward_at) : null,
     };
   }
 

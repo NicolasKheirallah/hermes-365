@@ -1,14 +1,8 @@
 import { useEffect, useState } from "react";
 import * as teamsJs from "@microsoft/teams-js";
-import {
-  Button,
-  Caption1,
-  makeStyles,
-  Subtitle1,
-  Text,
-  tokens,
-} from "@fluentui/react-components";
+import { Button, Caption1, makeStyles, Text, tokens } from "@fluentui/react-components";
 import type { ProjectContext } from "@hermes365/contracts";
+import { PageHeader } from "@hermes365/ui";
 import type { Hermes365ApiClient } from "../api/client.js";
 
 const useStyles = makeStyles({
@@ -16,23 +10,77 @@ const useStyles = makeStyles({
     display: "flex",
     flexDirection: "column",
     gap: "16px",
-    padding: "24px",
+    padding: "24px clamp(16px, 4vw, 32px)",
     maxWidth: "620px",
+    "@media (min-width: 1600px)": {
+      maxWidth: "none",
+    },
   },
   option: {
-    padding: "12px 14px",
+    display: "block",
+    padding: "10px 14px",
+    minHeight: "44px",
     borderRadius: tokens.borderRadiusMedium,
     border: `1px solid ${tokens.colorNeutralStroke2}`,
     backgroundColor: tokens.colorNeutralBackground1,
     textAlign: "left",
     cursor: "pointer",
+    transitionProperty: "opacity, background-color",
+    transitionDuration: "150ms",
+    transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+    ":hover": {
+      backgroundColor: tokens.colorNeutralBackground1Hover,
+    },
+    ":focus-within": {
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+      outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "-2px",
+    },
+  },
+  group: {
+    border: "none",
+    margin: 0,
+    padding: 0,
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px",
+  },
+  visuallyHidden: {
+    position: "absolute",
+    width: "1px",
+    height: "1px",
+    margin: "-1px",
+    padding: 0,
+    overflow: "hidden",
+    clipPath: "inset(50%)",
+    whiteSpace: "nowrap",
+    border: 0,
   },
   selected: {
     border: `1px solid ${tokens.colorBrandStroke1}`,
-    backgroundColor: tokens.colorNeutralBackground1Selected,
+    // No Selected fill: in HC that token is cyan under white text (fails
+    // contrast). Brand border + visible "Selected" label carry the state.
+    backgroundColor: tokens.colorNeutralBackground1,
+  },
+  nameRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    flexWrap: "wrap",
+  },
+  selectedLabel: {
+    color: tokens.colorBrandForeground1,
+    fontWeight: 600,
   },
   subtle: {
     color: tokens.colorNeutralForeground3,
+  },
+  nums: {
+    fontVariantNumeric: "tabular-nums",
+  },
+  actionBtn: {
+    minHeight: "44px",
   },
 });
 
@@ -44,15 +92,10 @@ export interface ChannelConfigViewProps {
   onSaved: () => void;
 }
 
-export function ChannelConfigView({
-  projects,
-  channelId,
-  teamId,
-  api,
-  onSaved,
-}: ChannelConfigViewProps) {
+export function ChannelConfigView({ projects, channelId, teamId, api, onSaved }: ChannelConfigViewProps) {
   const styles = useStyles();
   const [selectedId, setSelectedId] = useState<string>(projects[0]?.id ?? "");
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
   useEffect(() => {
     const selected = projects.find((p) => p.id === selectedId);
@@ -86,33 +129,75 @@ export function ChannelConfigView({
 
   return (
     <div className={styles.page}>
-      <Subtitle1 as="h1">Bind Teams Channel to Hermes Project</Subtitle1>
-      <Caption1 className={styles.subtle}>
-        Select the Hermes 365 project this Teams channel should route to. Channel isolation prevents cross-project context leakage.
-      </Caption1>
+      <PageHeader
+        eyebrow="Teams channel setup"
+        title="Bind Teams Channel to Hermes Project"
+        subtitle="Select the Hermes 365 project this Teams channel should route to. Channel isolation prevents cross-project context leakage."
+      />
 
-      {projects.map((p) => (
-        <button
-          key={p.id}
-          type="button"
-          className={`${styles.option} ${selectedId === p.id ? styles.selected : ""}`}
-          onClick={() => setSelectedId(p.id)}
-        >
-          <Text weight="semibold" size={300}>
-            {p.name}
-          </Text>
-          <div>
-            <Caption1 className={styles.subtle}>
-              Slug: {p.slug} · Board: {p.hermesKanbanBoard ?? "default"}
-            </Caption1>
-          </div>
-        </button>
-      ))}
+      {projects.length === 0 && (
+        <Text role="alert" size={300}>
+          No projects are available yet. Import or create a project in the Hermes 365 Projects tab, then reopen this
+          channel configuration.
+        </Text>
+      )}
+
+      <fieldset className={styles.group}>
+        <legend className={styles.visuallyHidden}>Hermes project</legend>
+        {projects.map((p) => {
+          const selected = selectedId === p.id;
+          return (
+            <label key={p.id} className={`${styles.option} ${selected ? styles.selected : ""}`}>
+              <input
+                type="radio"
+                name="hermes365-project"
+                value={p.id}
+                checked={selected}
+                onChange={() => setSelectedId(p.id)}
+                className={styles.visuallyHidden}
+              />
+              <span className={styles.nameRow}>
+                <Text weight="semibold" size={300}>
+                  {p.name}
+                </Text>
+                {selected && <Caption1 className={styles.selectedLabel}>Selected</Caption1>}
+              </span>
+              <span style={{ display: "block" }}>
+                <Caption1 className={`${styles.subtle} ${styles.nums}`}>
+                  Slug: {p.slug} · Board: {p.hermesKanbanBoard ?? "unbound"}
+                </Caption1>
+              </span>
+            </label>
+          );
+        })}
+      </fieldset>
 
       {!channelId && (
-        <Button appearance="primary" disabled={!selectedId} onClick={onSaved}>
-          Preview Binding Locally
-        </Button>
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          <Caption1 className={styles.subtle}>
+            Preview only. In Teams, binding is saved with the dialog’s Save button.
+          </Caption1>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+            <Button
+              appearance="primary"
+              className={styles.actionBtn}
+              disabled={!selectedId}
+              onClick={() => {
+                onSaved();
+                setSavedMsg(
+                  "Binding preview applied for this session. In Teams, use Save to persist it to the channel tab.",
+                );
+              }}
+            >
+              Preview Binding Locally
+            </Button>
+            {savedMsg && (
+              <Text size={300} role="status">
+                {savedMsg}
+              </Text>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

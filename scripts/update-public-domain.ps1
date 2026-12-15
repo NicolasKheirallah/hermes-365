@@ -37,6 +37,8 @@ $patchBody = @{
     redirectUris = @(
       "https://$NewDomain/app/",
       "http://localhost:5173/app/",
+      "http://127.0.0.1:3978/app/",
+      "http://localhost:3978/app/",
       "brk-multihub://$NewDomain"
     )
   }

@@ -2,13 +2,22 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
+private struct PendingApprovalDecision: Equatable {
+    let approvalId: String
+    let decision: String
+}
+
 @main
 struct Hermes365CompanionApp: App {
     @StateObject private var state = CompanionState()
     @Environment(\.openWindow) private var openWindow
+    @State private var approvalConfirm: PendingApprovalDecision?
+    @State private var denyReason: String = "Decided from macOS menu bar companion"
+    @State private var confirmRestart: Bool = false
+    @State private var confirmStop: Bool = false
 
     var body: some Scene {
-        MenuBarExtra("Hermes 365", systemImage: statusSymbol) {
+        MenuBarExtra {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Hermes 365 Companion")
                     .font(.headline)
@@ -37,11 +46,15 @@ struct Hermes365CompanionApp: App {
                 )
                 statusRow(
                     label: "Active Runs",
-                    value: "\(state.diagnostics?.activeRunsCount.value ?? 0)"
+                    value: state.hasLoadedSuccessfully
+                        ? (state.diagnostics?.activeRunsCount.value.map { "\($0)" } ?? "—")
+                        : "—"
                 )
                 statusRow(
                     label: "Pending Approvals",
-                    value: "\(state.diagnostics?.pendingApprovalsCount.value ?? 0)"
+                    value: state.hasLoadedSuccessfully
+                        ? (state.diagnostics?.pendingApprovalsCount.value.map { "\($0)" } ?? "—")
+                        : "—"
                 )
 
                 if !state.pendingApprovals.isEmpty {
@@ -57,15 +70,23 @@ struct Hermes365CompanionApp: App {
                                     .foregroundStyle(.secondary)
                                 Spacer()
                                 Button("Deny") {
-                                    Task { await state.decideApproval(item, decision: "denied") }
+                                    denyReason = "Decided from macOS menu bar companion"
+                                    approvalConfirm = PendingApprovalDecision(approvalId: item.id, decision: "denied")
                                 }
                                 .buttonStyle(.bordered)
-                                .controlSize(.mini)
+                                .controlSize(.small)
+                                .accessibilityLabel("Deny: \(item.summary)")
+                                .disabled(state.isRefreshing)
                                 Button("Approve") {
-                                    Task { await state.decideApproval(item, decision: "approved") }
+                                    approvalConfirm = PendingApprovalDecision(approvalId: item.id, decision: "approved")
                                 }
                                 .buttonStyle(.borderedProminent)
-                                .controlSize(.mini)
+                                .controlSize(.small)
+                                .accessibilityLabel("Approve: \(item.summary)")
+                                .disabled(state.isRefreshing)
+                            }
+                            if approvalConfirm?.approvalId == item.id {
+                                approvalConfirmRow(item: item, decision: approvalConfirm?.decision ?? "approved")
                             }
                         }
                     }
@@ -86,18 +107,81 @@ struct Hermes365CompanionApp: App {
                     }
                 }
 
-                Button("Refresh Status") {
+                Button {
                     Task { await state.refresh() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if state.isRefreshing {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        Text(state.isRefreshing ? "Refreshing\u{2026}" : "Refresh Status")
+                    }
                 }
+                .disabled(state.isRefreshing)
+                .keyboardShortcut("r", modifiers: .command)
 
-                Button("Restart Integration Service") {
-                    _ = LaunchdServiceController.restartIntegrationService()
-                    Task { await state.refresh() }
-                }
+                if !state.serviceReachable {
+                    Button("Start Integration Service") {
+                        Task { await state.startIntegrationService() }
+                    }
+                    .disabled(state.isRefreshing)
+                } else {
+                    Button("Restart Integration Service") {
+                        confirmRestart = true
+                    }
+                    .disabled(state.isRefreshing)
 
-                Button("Stop Integration Service") {
-                    _ = LaunchdServiceController.stopIntegrationService()
-                    Task { await state.refresh() }
+                    if confirmRestart {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Restart the Integration Service? In-flight agent runs are interrupted.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                Button("Cancel") { confirmRestart = false }
+                                    .controlSize(.small)
+                                    .disabled(state.isRefreshing)
+                                Button("Confirm Restart") {
+                                    confirmRestart = false
+                                    Task { await state.restartIntegrationService() }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(state.isRefreshing)
+                            }
+                        }
+                        .padding(6)
+                        .background(Color.secondary.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    }
+
+                    Button("Stop Integration Service") {
+                        confirmStop = true
+                    }
+                    .disabled(state.isRefreshing)
+
+                    if confirmStop {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Stop the Integration Service? This unloads it from launchd and interrupts unsaved in-flight agent runs. The service will stay stopped until started again via launchd (bootstrap) or a login item. Restart (kickstart) cannot revive an unloaded service.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                Button("Cancel") { confirmStop = false }
+                                    .controlSize(.small)
+                                    .disabled(state.isRefreshing)
+                                Button("Confirm Stop", role: .destructive) {
+                                    confirmStop = false
+                                    Task { await state.stopIntegrationService() }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(state.isRefreshing)
+                            }
+                        }
+                        .padding(6)
+                        .background(Color.secondary.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    }
                 }
 
                 Button("View Diagnostic Logs...") {
@@ -123,9 +207,14 @@ struct Hermes365CompanionApp: App {
             }
             .padding(10)
             .frame(width: 280)
-            .task {
-                state.startPolling(intervalSeconds: 15)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: statusSymbol)
+                if pendingBadgeCount > 0 {
+                    Text("\(pendingBadgeCount)")
+                }
             }
+            .accessibilityLabel(menuBarAccessibilityLabel)
         }
         .menuBarExtraStyle(.window)
 
@@ -153,12 +242,29 @@ struct Hermes365CompanionApp: App {
         }
     }
 
+    private var pendingBadgeCount: Int {
+        max(
+            state.pendingApprovals.count,
+            state.hasLoadedSuccessfully ? (state.diagnostics?.pendingApprovalsCount.value ?? 0) : 0
+        )
+    }
+
+    private var menuBarAccessibilityLabel: String {
+        if !state.serviceReachable {
+            return "Hermes 365 Companion, integration service offline"
+        }
+        if pendingBadgeCount > 0 {
+            return "Hermes 365 Companion, \(pendingBadgeCount) pending approval(s)"
+        }
+        return "Hermes 365 Companion"
+    }
+
     private var statusSymbol: String {
         if !state.serviceReachable { return "bolt.slash" }
         if (state.diagnostics?.pendingApprovalsCount.value ?? 0) > 0 {
             return "exclamationmark.shield"
         }
-        return (state.diagnostics?.hermes.gatewayReachable ?? false) ? "bolt.horizontal.circle" : "bolt.slash"
+        return (state.diagnostics?.hermes.gatewayReachable ?? false) ? "bolt.horizontal.circle" : "wifi.slash"
     }
 
     @ViewBuilder
@@ -169,5 +275,55 @@ struct Hermes365CompanionApp: App {
             Text(value).monospacedDigit()
         }
         .font(.callout)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(label): \(value)")
+    }
+
+    private func approvalDetailText(_ item: LocalApprovalItem) -> String {
+        var parts = ["Risk: \(item.riskLevel)"]
+        if let resourceTarget = item.resourceTarget, !resourceTarget.isEmpty {
+            parts.append("Target: \(resourceTarget)")
+        }
+        if let actionType = item.actionType, !actionType.isEmpty {
+            parts.append("Action: \(actionType)")
+        }
+        return parts.joined(separator: " \u{00B7} ")
+    }
+
+    @ViewBuilder
+    private func approvalConfirmRow(item: LocalApprovalItem, decision: String) -> some View {
+        let verb = decision == "approved" ? "Approve" : "Deny"
+        VStack(alignment: .leading, spacing: 6) {
+            Text("\(verb) this action? \(item.summary)")
+                .font(.caption)
+            Text(approvalDetailText(item))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            if decision == "denied" {
+                TextField("Reason", text: $denyReason)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .accessibilityLabel("Denial reason")
+            }
+            HStack(spacing: 6) {
+                Button("Cancel") {
+                    approvalConfirm = nil
+                }
+                .controlSize(.small)
+                .disabled(state.isRefreshing)
+                Button("Confirm \(verb)", role: decision == "denied" ? .destructive : nil) {
+                    let reason = decision == "denied" ? denyReason : nil
+                    approvalConfirm = nil
+                    Task { await state.decideApproval(item, decision: decision, reason: reason) }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .accessibilityLabel("Confirm \(decision): \(item.summary)")
+                .disabled(state.isRefreshing)
+            }
+        }
+        .padding(6)
+        .background(Color.secondary.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }

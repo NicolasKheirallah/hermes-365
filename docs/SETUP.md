@@ -1,6 +1,8 @@
 # Microsoft 365 and Teams setup guide
 
-This guide walks through configuring Microsoft Entra ID, Azure Bot Service (F0 Free), least-privilege Microsoft Graph permissions, and the Teams app package. All steps work from macOS, Linux, or Windows PowerShell using the Azure CLI (`az`).
+This guide walks through configuring Microsoft Entra ID, Azure Bot Service (F0 Free), and least-privilege Microsoft Graph permissions. It also covers the Teams app package. All steps work from macOS, Linux, or Windows PowerShell using the Azure CLI (`az`).
+
+> **The setup wizard automates this whole guide.** Run `pnpm setup` (or `./scripts/setup.sh` / `.\scripts\setup.ps1`). Stages 4–5 detect your Tailscale domain, run `az login` if needed, and find-or-create the resource group, Entra app, and service principal. They apply both Graph patches below. They create the Bot F0 + Teams channel. They mint the client secret directly into `.env`. They optionally add Graph permissions + admin consent. Stage 7 builds the Teams package. Everything below remains as the manual reference. It also shows exactly what the wizard did.
 
 ## 1. Cost breakdown
 
@@ -23,7 +25,7 @@ TENANT_ID=$(az account show --query tenantId -o tsv)
 OWNER_OID=$(az ad signed-in-user show --query id -o tsv)
 ```
 
-In Windows PowerShell:
+In Windows PowerShell.
 ```powershell
 az login
 $TENANT_ID = az account show --query tenantId -o tsv
@@ -42,7 +44,7 @@ az ad sp create --id "$APP_ID"
 
 ### Step 2.3: Configure Nested App Authentication (NAA) and `access_as_user`
 
-Microsoft Graph rejects referencing a new scope ID inside `preAuthorizedApplications` in the same PATCH request, so run these as two calls.
+Microsoft Graph rejects referencing a new scope ID inside `preAuthorizedApplications` in the same PATCH request. Run these as two calls.
 
 ```bash
 DOMAIN="<your-machine>.<your-tailnet>.ts.net"
@@ -58,6 +60,8 @@ az rest --method PATCH \
       \"redirectUris\": [
         \"https://${DOMAIN}/app/\",
         \"http://localhost:5173/app/\",
+        \"http://127.0.0.1:3978/app/\",
+        \"http://localhost:3978/app/\",
         \"brk-multihub://${DOMAIN}\"
       ]
     },
@@ -118,7 +122,7 @@ az bot msteams create --resource-group rg-hermes365 --name hermes365-bot
 
 ## 3. Optional Microsoft Graph permissions
 
-In Microsoft Entra admin center, open App registrations, Hermes 365, API permissions, Add a permission, Microsoft Graph (Delegated), and add only the workloads you use:
+In Microsoft Entra admin center, open App registrations, Hermes 365, API permissions, and Add a permission. Add Microsoft Graph (Delegated) permissions. Add only the workloads you use.
 
 | Workload | Permission | Guardrail |
 |---|---|---|
@@ -130,9 +134,11 @@ In Microsoft Entra admin center, open App registrations, Hermes 365, API permiss
 
 Click Grant admin consent for your tenant.
 
+> **Server-side activity-feed pings:** approval notifications are sent by the integration service using the *bot* app registration's credentials (application permission `TeamsActivity.Send.User` via resource-specific consent, or admin-consented `TeamsActivity.Send`). Grant that permission on the **bot app** (`BOT_APP_ID`), not only the tab app. A startup warning (`teams.activity_fire_app_identity_mismatch`) fires when the two app ids differ. The Teams manifest declares the `taskCreated` activity type under `activities.activityTypes`. (The wizard uses a single app registration for tab + bot by default, which avoids the mismatch.)
+
 ## 4. Package and upload the Teams app
 
-Build `apps/teams/hermes365-teams-app.zip` (works on macOS, Linux, and Windows):
+Build `apps/teams/hermes365-teams-app.zip`. It works on macOS, Linux, and Windows.
 
 ```bash
 TEAMS_APP_ID="$APP_ID" BOT_APP_ID="$APP_ID" ENTRA_CLIENT_ID="$APP_ID" \
@@ -143,24 +149,31 @@ Upload `apps/teams/hermes365-teams-app.zip` in either:
 - **Teams Admin Center:** Teams apps, Manage apps, Actions, Upload new app.
 - **Teams Client (sideloading):** Apps, Manage your apps, Upload an app, Upload a custom app.
 
-To bind a project channel, open any Teams channel, click `+` (Add a tab), pick Hermes 365, select the project in `/app/channel-config`, and click Save.
+To bind a project channel, open any Teams channel. Click `+` (Add a tab). Pick Hermes 365. Select the project in `/app/channel-config`. Click Save.
 
 ## 5. Updating your public domain later
 
-- macOS / Linux / WSL2: `./scripts/update-public-domain.sh <new-domain.ts.net>`
-- Windows PowerShell: `.\scripts\update-public-domain.ps1 -NewDomain <new-domain.ts.net>`
+- macOS / Linux / WSL2: `./scripts/update-public-domain.sh <new-domain.ts.net>`.
+- Windows PowerShell: `.\scripts\update-public-domain.ps1 -NewDomain <new-domain.ts.net>`.
 
 ## 6. Backup and recovery
 
-Trigger a hot SQLite backup anytime via `POST /api/v1/system/backup` or `sqlite3 ~/.hermes365/hermes365.db ".backup ~/hermes365-backup.db"`. To halt all autonomous Hermes cron and Kanban dispatch immediately, click Pause All in the workspace top bar or run `hermes pause`.
+Trigger a hot SQLite backup anytime via `POST /api/v1/system/backup`. Use the Diagnostics tab with the owner role. It keeps the newest 14 files in `~/.hermes365/backups/`. Or use `sqlite3 ~/.hermes365/hermes365.db ".backup ~/hermes365-backup.db"`. To halt all autonomous Hermes cron and Kanban dispatch immediately, click Pause in the workspace top bar or run `hermes pause`.
+
+**Restore a backup (staged swap).** Pick the backup in the Diagnostics tab (backups list). Or call `POST /api/v1/system/restore`. Use the owner role. Set `confirmed: true`. The endpoint returns 428 without it. Staging integrity-probes the file. It copies it to `hermes365.db.restore-pending` next to the live DB. Nothing changes until restart.
+
+ Restart the integration service. Startup re-verifies the staged file's integrity. It moves the current database (+WAL) aside to `backups/hermes365-pre-restore-<stamp>.db`. It renames the staged file in. Corrupt or unreadable staged files are rejected and deleted. The source backup always stays.
+
+ Confirm `GET http://127.0.0.1:3979/local/diagnostics` (loopback, token-protected) reports `dbIntegrity.ok: true`. **Roll back** by staging that pre-restore snapshot the same way and restarting again. Emergency manual fallback. Stop the service. Verify the backup with `sqlite3 ~/.hermes365/backups/hermes365-<stamp>.db "PRAGMA integrity_check;"`. It must return `ok`. Swap the files by hand. Delete stale `hermes365.db-wal`/`-shm` sidecars. WAL replay then cannot resurrect pre-restore state. Restart the service.
 
 ## 7. Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `Schema validation failed at 'nestedAppAuthInfo'` | Teams Admin Center enforces GA `v1.19` schema | Keep `manifestVersion: "1.19"` and `webApplicationInfo` in `apps/teams/manifest.template.json`. |
+| `Schema validation failed at 'nestedAppAuthInfo'` | Template targets manifest schema `1.22` (GA schema defines `nestedAppAuthInfo`); older/preview-era validation behaved differently | Keep `manifestVersion: "1.22"` and `webApplicationInfo.nestedAppAuthInfo` in `apps/teams/manifest.template.json`; see `docs/adr/0001` for the validation history. |
 | `Update your manifest to include supportsChannelFeatures=tier1` | Required for channel-capable Teams apps | Keep `"supportsChannelFeatures": "tier1"` in `manifest.template.json`. |
 | Unstyled HTML or black text in Teams tab | CSP blocking Fluent UI v9 Griffel `<style>` tags | Ensure `style-src 'self' 'unsafe-inline'` is set in `services/integration/src/app.ts`. |
 | `HTTP 401` on `/p/<profile>/v1/runs` | Profile `.env` missing matching `API_SERVER_KEY` | Add the same `API_SERVER_KEY` to `~/.hermes/profiles/<slug>/.env`. |
 | `hermes.gatewayReachable: false` | Local Hermes `api_server` disabled | Set `API_SERVER_ENABLED=true`, `API_SERVER_HOST=127.0.0.1`, `API_SERVER_PORT=8642` in `~/.hermes/.env` and run `hermes gateway restart`. |
 | `403 Forbidden` on `/api/v1/*` or `/api/messages` | Caller tenant or user OID not in allowlist | Add your Entra Object ID to `ALLOWED_USER_OIDS` in `.env` and restart. |
+| Funnel URL returns `502` / connection refused on `/readyz` | Integration service not running (Tailscale Funnel has no origin to proxy to) | Check supervision state — `launchctl print gui/$(id -u)/com.hermes365.integration` (macOS), Scheduled Task status (Windows), or `docker compose ps` — restart the service and confirm `GET /readyz` returns 200. |

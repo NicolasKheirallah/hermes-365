@@ -1,4 +1,3 @@
-import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Avatar,
   Badge,
@@ -7,9 +6,9 @@ import {
   Caption1,
   makeStyles,
   mergeClasses,
-  shorthands,
   Spinner,
   Subtitle2,
+  shorthands,
   Text,
   Textarea,
   tokens,
@@ -17,18 +16,23 @@ import {
 import {
   AddRegular,
   AppsRegular,
+  ArrowClockwiseRegular,
   AttachRegular,
   BranchForkRegular,
+  CheckmarkRegular,
   DeleteRegular,
   DismissRegular,
+  EditRegular,
   HistoryRegular,
+  LockClosedRegular,
   PanelRightRegular,
   SendRegular,
   SettingsRegular,
   StopRegular,
 } from "@fluentui/react-icons";
 import type { AgentProfile, RunEvent } from "@hermes365/contracts";
-import { AgentIdentityChip, MarkdownContent } from "@hermes365/ui";
+import { AgentIdentityChip, MarkdownContent, SERIF_ACCENT_FONT } from "@hermes365/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Hermes365ApiClient, SkillDto } from "../api/client.js";
 
 interface ChatTurn {
@@ -47,23 +51,199 @@ const useStyles = makeStyles({
     height: "100%",
     minHeight: 0,
     overflow: "hidden",
+    position: "relative",
   },
   sessionsPane: {
-    width: "248px",
-    flexShrink: 0,
+    width: "min(248px, 78vw)",
+    flexShrink: 1,
+    minWidth: 0,
     borderRight: `1px solid ${tokens.colorNeutralStroke2}`,
     backgroundColor: tokens.colorNeutralBackground2,
     display: "flex",
     flexDirection: "column",
     minHeight: 0,
+    transitionProperty: "transform, opacity",
+    transitionDuration: "160ms",
+    transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+    "@media (max-width: 760px)": {
+      position: "absolute",
+      left: 0,
+      top: 0,
+      bottom: 0,
+      height: "100%",
+      width: "min(300px, 86vw)",
+      zIndex: 30,
+      boxShadow: tokens.shadow16,
+      borderRight: `1px solid ${tokens.colorNeutralStroke1}`,
+    },
   },
   sessionsHeader: {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    padding: "10px 12px",
+    padding: "12px 16px",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    gap: "8px",
+  },
+  headerTextWrap: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "2px",
+    minWidth: 0,
+  },
+  eyebrow: {
+    color: tokens.colorBrandForeground1,
+    fontWeight: tokens.fontWeightSemibold,
+    letterSpacing: "0.08em",
+    fontSize: "11px",
+    lineHeight: "16px",
+    textTransform: "uppercase",
+  },
+  serifAccent: {
+    fontFamily: SERIF_ACCENT_FONT,
+    fontStyle: "italic",
+    fontWeight: tokens.fontWeightRegular,
+  },
+  target44: {
+    minHeight: "44px",
+  },
+  tabular: {
+    fontVariantNumeric: "tabular-nums",
+  },
+  countBadge: {
+    fontVariantNumeric: "tabular-nums",
+    flexShrink: 0,
+  },
+  filterWrap: {
+    padding: "8px 12px",
+  },
+  textInput: {
+    width: "100%",
+    minHeight: "44px",
+    padding: "8px 12px",
+    borderRadius: tokens.borderRadiusSmall,
+    border: `1px solid ${tokens.colorNeutralStroke1}`,
+    backgroundColor: tokens.colorNeutralBackground1,
+    color: tokens.colorNeutralForeground1,
+    fontFamily: tokens.fontFamilyBase,
+    fontSize: tokens.fontSizeBase300,
+    lineHeight: tokens.lineHeightBase300,
+    ":focus-visible": {
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+      outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "-1px",
+    },
+  },
+  renameInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: "44px",
+    padding: "8px 10px",
+    borderRadius: tokens.borderRadiusSmall,
+    border: `1px solid ${tokens.colorNeutralStroke1}`,
+    backgroundColor: tokens.colorNeutralBackground1,
+    color: tokens.colorNeutralForeground1,
+    fontFamily: tokens.fontFamilyBase,
+    fontSize: tokens.fontSizeBase300,
+    ":focus-visible": {
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+      outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "-1px",
+    },
+  },
+  sessionItem: {
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
+  sessionTitleButton: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: "44px",
+    border: "none",
+    background: "transparent",
+    color: "inherit",
+    textAlign: "left",
+    cursor: "pointer",
+    padding: "4px 2px",
+    fontFamily: tokens.fontFamilyBase,
+    ":focus-visible": {
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+      outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "-2px",
+      borderRadius: tokens.borderRadiusSmall,
+    },
+  },
+  sessionTitleText: {
+    display: "block",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase200,
+  },
+  sessionMeta: {
+    display: "block",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    color: tokens.colorNeutralForeground3,
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase200,
+    fontVariantNumeric: "tabular-nums",
+  },
+  sessionAction: {
+    minHeight: "36px",
+    minWidth: "36px",
+    flexShrink: 0,
+  },
+  dangerText: {
+    color: tokens.colorPaletteRedForeground1,
+  },
+  contentHitButton: {
+    display: "block",
+    width: "100%",
+    minHeight: "44px",
+    textAlign: "left",
+    border: "none",
+    background: "transparent",
+    color: "inherit",
+    cursor: "pointer",
+    padding: "8px 2px",
+    fontFamily: tokens.fontFamilyBase,
+    ":focus-visible": {
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+      outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "-2px",
+    },
+  },
+  contentSnippet: {
+    display: "block",
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase200,
+    color: tokens.colorNeutralForeground3,
+    overflowWrap: "anywhere",
+  },
+  sessionsEmpty: {
+    display: "flex",
+    flexDirection: "column",
     gap: "6px",
+    padding: "16px 12px",
+  },
+  headerGroup: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    minWidth: 0,
+    flexWrap: "wrap",
+  },
+  headerActions: {
+    display: "flex",
+    gap: "8px",
+    alignItems: "center",
+    flexWrap: "wrap",
   },
   sessionsList: {
     flex: 1,
@@ -78,7 +258,8 @@ const useStyles = makeStyles({
     alignItems: "center",
     justifyContent: "space-between",
     gap: "6px",
-    padding: "7px 8px",
+    padding: "8px",
+    minHeight: "52px",
     borderRadius: tokens.borderRadiusMedium,
     border: "none",
     backgroundColor: "transparent",
@@ -86,13 +267,21 @@ const useStyles = makeStyles({
     cursor: "pointer",
     textAlign: "left",
     width: "100%",
+    boxSizing: "border-box",
     ":hover": {
       backgroundColor: tokens.colorNeutralBackground1Hover,
       color: tokens.colorNeutralForeground1,
     },
+    ":focus-visible": {
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+      outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "-2px",
+    },
   },
   sessionRowActive: {
-    backgroundColor: tokens.colorNeutralBackground1Selected,
+    backgroundColor: tokens.colorNeutralBackground1,
+    boxShadow: `inset 3px 0 0 0 ${tokens.colorBrandForeground1}`,
     color: tokens.colorNeutralForeground1,
     fontWeight: tokens.fontWeightSemibold,
   },
@@ -106,51 +295,126 @@ const useStyles = makeStyles({
   },
   header: {
     display: "flex",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    padding: "10px 24px",
+    padding: "12px 24px",
+    minHeight: "60px",
+    boxSizing: "border-box",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     backgroundColor: tokens.colorNeutralBackground1,
     gap: "12px",
+    "@media (max-width: 640px)": {
+      padding: "8px 12px",
+    },
+  },
+  srOnly: {
+    position: "absolute",
+    width: "1px",
+    height: "1px",
+    padding: "0",
+    margin: "-1px",
+    overflow: "hidden",
+    clip: "rect(0, 0, 0, 0)",
+    whiteSpace: "nowrap",
+    border: "0",
   },
   transcriptScroll: {
     flex: 1,
     overflowY: "auto",
-    padding: "24px 24px 16px",
+    overscrollBehavior: "contain",
+    scrollbarGutter: "stable",
+    padding: "32px 24px 16px",
+    "@media (max-width: 640px)": {
+      padding: "20px 16px 12px",
+    },
   },
   transcriptInner: {
+    // Reading measure: the transcript/composer column intentionally stays
+    // 820px at ultrawide, since long chat lines hurt readability; do not widen.
     maxWidth: "820px",
     margin: "0 auto",
     display: "flex",
     flexDirection: "column",
-    gap: "20px",
+    gap: "24px",
     minHeight: "100%",
+    fontVariantNumeric: "tabular-nums",
   },
   emptyHero: {
     margin: "auto",
     display: "flex",
     flexDirection: "column",
-    alignItems: "center",
-    textAlign: "center",
-    gap: "10px",
-    maxWidth: "520px",
+    alignItems: "flex-start",
+    textAlign: "left",
+    gap: "12px",
+    width: "100%",
+    maxWidth: "620px",
+    boxSizing: "border-box",
     padding: "32px 16px",
   },
   starterGrid: {
     display: "flex",
-    flexWrap: "wrap",
-    justifyContent: "center",
+    flexDirection: "column",
+    alignItems: "stretch",
     gap: "8px",
-    marginTop: "8px",
+    marginTop: "16px",
+    width: "100%",
+  },
+  starterButton: {
+    justifyContent: "flex-start",
+    minHeight: "44px",
+    textAlign: "left",
+    width: "100%",
+    transitionProperty: "transform, opacity",
+    transitionDuration: "160ms",
+    transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+    ":hover": {
+      transform: "translateX(2px)",
+    },
+    "@media (prefers-reduced-motion: reduce)": {
+      transitionDuration: "0ms",
+      ":hover": {
+        transform: "none",
+      },
+    },
+  },
+  agentNameDisplay: {
+    letterSpacing: "-0.01em",
+    fontFamily: SERIF_ACCENT_FONT,
+    fontStyle: "italic",
+    fontWeight: tokens.fontWeightRegular,
+  },
+  // Mount animation for chat turns: fade + 6px rise, transform/opacity
+  // only. Fill backwards applies the from-state only while the 180ms run
+  // plays; no transform persists afterwards. No loops, no delays.
+  turnEnter: {
+    animationName: {
+      from: { opacity: 0, transform: "translateY(6px)" },
+      to: { opacity: 1, transform: "translateY(0px)" },
+    },
+    animationDuration: "180ms",
+    animationTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+    animationFillMode: "backwards",
+    "@media (prefers-reduced-motion: reduce)": { animationDuration: "0ms", animationDelay: "0ms" },
+  },
+  userTurnWrap: {
+    alignSelf: "flex-end",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-end",
+    gap: "4px",
+    maxWidth: "min(78%, 640px)",
+    minWidth: 0,
   },
   userTurn: {
-    alignSelf: "flex-end",
-    maxWidth: "78%",
+    maxWidth: "100%",
+    boxSizing: "border-box",
     padding: "10px 16px",
     borderRadius: tokens.borderRadiusXLarge,
     backgroundColor: tokens.colorBrandBackground2,
     color: tokens.colorNeutralForeground1,
     whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
     fontSize: tokens.fontSizeBase300,
     lineHeight: tokens.lineHeightBase300,
   },
@@ -160,25 +424,59 @@ const useStyles = makeStyles({
     flexDirection: "column",
     gap: "8px",
     padding: "4px 0",
+    minWidth: 0,
   },
   agentTurnHeader: {
     display: "flex",
     alignItems: "center",
     gap: "8px",
+    minWidth: 0,
   },
   agentTurnBody: {
     paddingLeft: "36px",
+    minWidth: 0,
+    overflowWrap: "anywhere",
+    "@media (max-width: 640px)": {
+      paddingLeft: "0px",
+    },
+  },
+  streamSlot: {
+    minHeight: "24px",
+    marginTop: "8px",
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
   },
   errorBox: {
-    padding: "10px 14px",
+    display: "flex",
+    flexDirection: "column",
+    gap: "4px",
+    padding: "12px 16px",
     borderRadius: tokens.borderRadiusMedium,
     backgroundColor: tokens.colorPaletteRedBackground1,
     border: `1px solid ${tokens.colorPaletteRedBorder1}`,
     color: tokens.colorPaletteRedForeground1,
   },
+  errorBanner: {
+    maxWidth: "820px",
+    margin: "0 auto 12px",
+    padding: "10px 14px",
+    borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorPaletteRedBackground1,
+    border: `1px solid ${tokens.colorPaletteRedBorder1}`,
+    color: tokens.colorPaletteRedForeground1,
+    display: "flex",
+    alignItems: "center",
+    gap: "12px",
+    boxSizing: "border-box",
+  },
   composerArea: {
-    padding: "8px 24px 18px",
+    padding: "12px 24px 20px",
+    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
     backgroundColor: tokens.colorNeutralBackground1,
+    "@media (max-width: 640px)": {
+      padding: "12px 16px 16px",
+    },
   },
   composerInner: {
     position: "relative",
@@ -194,12 +492,18 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground2,
     border: `1px solid ${tokens.colorNeutralStroke1}`,
     boxShadow: tokens.shadow4,
-    transitionProperty: "border-color, box-shadow, background-color",
-    transitionDuration: "140ms",
+    transitionProperty: "transform, opacity",
+    transitionDuration: "160ms",
+    transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
     ":focus-within": {
       ...shorthands.borderColor(tokens.colorBrandStroke1),
-      boxShadow: tokens.shadow8,
+      // B2: the textarea removes its own outline, so the card carries an
+      // explicit 2px focus ring (inset) plus elevation while focused.
+      boxShadow: `inset 0 0 0 2px ${tokens.colorStrokeFocus2}, ${tokens.shadow8}`,
       backgroundColor: tokens.colorNeutralBackground1,
+    },
+    "@media (prefers-reduced-motion: reduce)": {
+      transitionDuration: "0ms",
     },
   },
   composerInput: {
@@ -210,9 +514,9 @@ const useStyles = makeStyles({
     backgroundColor: "transparent",
     color: tokens.colorNeutralForeground1,
     fontFamily: tokens.fontFamilyBase,
-    fontSize: tokens.fontSizeBase300,
-    lineHeight: tokens.lineHeightBase300,
-    minHeight: "42px",
+    fontSize: tokens.fontSizeBase400,
+    lineHeight: tokens.lineHeightBase400,
+    minHeight: "44px",
     maxHeight: "160px",
     padding: "2px 4px",
     "::placeholder": {
@@ -224,6 +528,7 @@ const useStyles = makeStyles({
     alignItems: "center",
     justifyContent: "space-between",
     gap: "8px",
+    flexWrap: "wrap",
   },
   skillMenu: {
     position: "absolute",
@@ -249,6 +554,8 @@ const useStyles = makeStyles({
     justifyContent: "space-between",
     gap: "12px",
     width: "100%",
+    minHeight: "44px",
+    boxSizing: "border-box",
     textAlign: "left",
     padding: "7px 10px",
     borderRadius: tokens.borderRadiusMedium,
@@ -256,6 +563,12 @@ const useStyles = makeStyles({
     backgroundColor: "transparent",
     color: tokens.colorNeutralForeground1,
     cursor: "pointer",
+    ":focus-visible": {
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+      outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "-2px",
+    },
   },
   skillOptionActive: {
     backgroundColor: tokens.colorNeutralBackground1Hover,
@@ -263,47 +576,86 @@ const useStyles = makeStyles({
   clarifyBar: {
     maxWidth: "820px",
     margin: "0 auto 10px",
-    padding: "10px 14px",
+    padding: "16px",
     borderRadius: tokens.borderRadiusLarge,
     backgroundColor: tokens.colorNeutralBackground2,
     border: `1px solid ${tokens.colorBrandStroke1}`,
     display: "flex",
-    gap: "10px",
-    alignItems: "center",
+    gap: "12px",
+    alignItems: "flex-start",
+    flexWrap: "wrap",
+    boxSizing: "border-box",
+  },
+  clarifyTextWrap: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "4px",
+    flex: "1 1 220px",
+    minWidth: 0,
   },
   inspector: {
-    width: "340px",
+    width: "min(340px, 88vw)",
+    flexShrink: 1,
+    minWidth: 0,
     borderLeft: `1px solid ${tokens.colorNeutralStroke2}`,
     backgroundColor: tokens.colorNeutralBackground2,
     display: "flex",
     flexDirection: "column",
     minHeight: 0,
+    transitionProperty: "transform, opacity",
+    transitionDuration: "160ms",
+    transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+    "@media (max-width: 760px)": {
+      position: "absolute",
+      right: 0,
+      top: 0,
+      bottom: 0,
+      height: "100%",
+      width: "min(340px, 88vw)",
+      zIndex: 30,
+      boxShadow: tokens.shadow16,
+      borderLeft: `1px solid ${tokens.colorNeutralStroke1}`,
+    },
   },
   inspectorHeader: {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
     padding: "12px 16px",
+    gap: "8px",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
   },
   inspectorBody: {
     flex: 1,
     overflowY: "auto",
-    padding: "12px 16px",
+    padding: "4px 16px 12px",
     display: "flex",
     flexDirection: "column",
-    gap: "8px",
+    gap: "0px",
+  },
+  inspectorEmpty: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    padding: "16px 2px",
   },
   eventRow: {
-    padding: "8px 10px",
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    fontFamily: "SF Mono, Cascadia Code, ui-monospace, monospace",
+    padding: "10px 2px",
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: "transparent",
+    fontFamily: tokens.fontFamilyMonospace,
     fontSize: "12px",
+    lineHeight: tokens.lineHeightBase200,
+    overflowWrap: "anywhere",
+    fontVariantNumeric: "tabular-nums",
   },
   subtle: {
     color: tokens.colorNeutralForeground3,
+  },
+  sessionNotice: {
+    display: "block",
+    marginBottom: "8px",
+    padding: "0 4px",
   },
 });
 
@@ -328,8 +680,65 @@ export function ConversationView({
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [sessions, setSessions] = useState<Array<{ id: string; title: string; updatedAt?: string }>>([]);
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [confirmingDeleteSessionId, setConfirmingDeleteSessionId] = useState<string | null>(null);
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editSessionTitle, setEditSessionTitle] = useState("");
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (editingSessionId) renameInputRef.current?.focus();
+  }, [editingSessionId]);
   const [sessionFilter, setSessionFilter] = useState("");
+  const [contentHits, setContentHits] = useState<Array<{ sessionId: string; snippet: string }>>([]);
+  const [searchingContent, setSearchingContent] = useState(false);
+  const [contentSearchFailures, setContentSearchFailures] = useState(0);
+  const [contentScanned, setContentScanned] = useState(0);
+  const [contentTruncated, setContentTruncated] = useState(false);
+
+  // Cross-session content search: server-side scan over ALL sessions for the
+  // profile (bounded-concurrency, capped server-side with honest truncation).
+  useEffect(() => {
+    const q = sessionFilter.trim();
+    if (!q || sessions.length === 0) {
+      setContentHits([]);
+      setSearchingContent(false);
+      setContentSearchFailures(0);
+      setContentScanned(0);
+      setContentTruncated(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchingContent(true);
+    // Debounce keystrokes so intermediate prefixes don't start a scan.
+    const debounce = setTimeout(() => {
+      void api
+        .searchSessionContent(agent.slug, q)
+        .then((res) => {
+          if (cancelled) return;
+          setContentHits(res.hits);
+          setContentSearchFailures(res.failures);
+          setContentScanned(res.scanned);
+          setContentTruncated(res.truncated);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          // Search itself failed: surface as an all-failed scan rather than
+          // silently conflating it with "no matches".
+          setContentHits([]);
+          setContentSearchFailures(1);
+          setContentScanned(0);
+          setContentTruncated(false);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingContent(false);
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(debounce);
+    };
+  }, [sessionFilter, sessions.length, api, agent.slug]);
   const [activeSessionKey, setActiveSessionKey] = useState<string>(`h365:web:${agent.slug}`);
+  const [sessionCreateNotice, setSessionCreateNotice] = useState<string | null>(null);
   const [attachedFiles, setAttachedFiles] = useState<Array<{ name: string; content: string }>>([]);
   const [prompt, setPrompt] = useState("");
   const [skills, setSkills] = useState<SkillDto[]>([]);
@@ -339,49 +748,128 @@ export function ConversationView({
   const [clarifyQuestion, setClarifyQuestion] = useState<string | null>(null);
   const [clarifyAnswer, setClarifyAnswer] = useState("");
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const onActionFail = useCallback(
+    (label: string) => (e: unknown) => {
+      setActionError(e instanceof Error ? `${label}: ${e.message}` : label);
+    },
+    [],
+  );
   const [streaming, setStreaming] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [runStatusText, setRunStatusText] = useState<string | null>(null);
+  const [runStatusBusy, setRunStatusBusy] = useState(false);
+  const [activeRunsForAgent, setActiveRunsForAgent] = useState<
+    Array<{ runId: string; profileSlug: string; projectId: string | null; status: string; startedAt: string }>
+  >([]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally keyed by run id only, so it resets per-run status text; the setter reads no reactive values
+  useEffect(() => {
+    setRunStatusText(null);
+  }, [activeRunId]);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const openSessionGenRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
-  const loadSessions = () => {
+  // Abort any in-flight run stream on unmount so navigation never leaks
+  // fetches or writes state for an unmounted conversation.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  // Generation guard: switching agents mid-load must not let the previous
+  // agent's slower session list overwrite the newly selected agent's.
+  const sessionsGenRef = useRef(0);
+  const loadSessions = useCallback(() => {
+    const gen = ++sessionsGenRef.current;
     void api
       .listSessions(agent.slug)
-      .then((raw) =>
+      .then((raw) => {
+        if (gen !== sessionsGenRef.current) return;
         setSessions(
-          raw.map((s) => ({
-            id: String(s.id ?? s.session_id ?? s.sessionKey ?? ""),
-            title: String(s.title ?? s.name ?? s.id ?? "Untitled session"),
-            updatedAt: typeof s.updated_at === "string" ? s.updated_at : typeof s.updatedAt === "string" ? s.updatedAt : undefined,
-          })).filter((s) => Boolean(s.id))
-        )
-      )
-      .catch(() => setSessions([]));
-  };
+          raw
+            .map((s) => ({
+              id: String(s.id ?? s.session_id ?? s.sessionKey ?? ""),
+              title: String(s.title ?? s.name ?? s.id ?? "Untitled session"),
+              updatedAt:
+                typeof s.updated_at === "string"
+                  ? s.updated_at
+                  : typeof s.updatedAt === "string"
+                    ? s.updatedAt
+                    : undefined,
+            }))
+            .filter((s) => Boolean(s.id)),
+        );
+      })
+      .catch((e) => {
+        if (gen !== sessionsGenRef.current) return;
+        setSessions([]);
+        onActionFail("Could not load sessions")(e);
+      });
+  }, [api, agent.slug, onActionFail]);
 
   useEffect(() => {
+    abortRef.current?.abort();
+    // Previous agent's stream state must not bleed into this conversation.
+    openSessionGenRef.current++;
     setActiveSessionKey(`h365:web:${agent.slug}`);
     setTurns([]);
+    setEvents([]);
+    setActiveRunId(null);
+    setStreaming(false);
+    setConfirmingDeleteSessionId(null);
+    setEditingSessionId(null);
+    setSessionCreateNotice(null);
     loadSessions();
+    let cancelled = false;
     void api
       .listSkills(agent.slug)
-      .then(setSkills)
-      .catch(() => setSkills([]));
+      .then((res) => {
+        if (!cancelled) setSkills(res);
+      })
+      .catch(() => {
+        if (!cancelled) setSkills([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, agent.slug, loadSessions]);
+
+  // "Active now" strip for the empty hero: fetched on mount/agent change
+  // only (no polling). Failure silently renders nothing and never blocks chat.
+  useEffect(() => {
+    let cancelled = false;
+    setActiveRunsForAgent([]);
+    void api
+      .listActiveRuns()
+      .then((runs) => {
+        if (!cancelled) setActiveRunsForAgent(runs.filter((r) => r.profileSlug === agent.slug));
+      })
+      .catch(() => {
+        if (!cancelled) setActiveRunsForAgent([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [api, agent.slug]);
 
+  // Sequence guard: rapid session clicks (or an agent switch) must not let a
+  // slower earlier transcript overwrite (or wipe) the current one.
   const openSession = async (sessionId: string) => {
+    const gen = ++openSessionGenRef.current;
+    const slug = agent.slug;
     setActiveSessionKey(sessionId);
+    setConfirmingDeleteSessionId(null);
+    setSessionCreateNotice(null);
     try {
-      const msgs = await api.getSessionMessages(agent.slug, sessionId);
+      const msgs = await api.getSessionMessages(slug, sessionId);
+      if (gen !== openSessionGenRef.current) return;
       setTurns(
         msgs
           .filter(
             (m) =>
               (m.role === "user" || m.role === "assistant") &&
               typeof m.content === "string" &&
-              m.content.trim().length > 0
+              m.content.trim().length > 0,
           )
           .map((m, idx) => ({
             id: `hist-${idx}-${Date.now()}`,
@@ -390,17 +878,51 @@ export function ConversationView({
             timestamp: m.timestamp
               ? new Date(m.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
               : "",
-          }))
+          })),
       );
     } catch {
+      if (gen !== openSessionGenRef.current) return;
       setTurns([]);
     }
   };
 
-  const startNewSession = () => {
-    setActiveSessionKey(`h365:web:${agent.slug}:${Date.now()}`);
+  const startNewSession = async () => {
+    // Generation guard (as in openSession): a slower create must not
+    // overwrite a newer select/new/agent-switch that superseded it.
+    const gen = ++openSessionGenRef.current;
+    const slug = agent.slug;
+    let createdId: string | null = null;
+    try {
+      // Title is optional on the server (CreateSessionBodySchema), so the
+      // gateway default applies when it is omitted.
+      const created = await api.createSession(slug);
+      if (gen !== openSessionGenRef.current) return;
+      const createdRecord = created as Record<string, unknown>;
+      const nested = createdRecord.session ?? createdRecord.data;
+      const raw =
+        nested && typeof nested === "object" && !Array.isArray(nested)
+          ? (nested as Record<string, unknown>)
+          : createdRecord;
+      // Same id extraction as loadSessions (id ?? session_id ?? sessionKey),
+      // so a created session routes sends exactly like a selected one.
+      const id = String(raw.id ?? raw.session_id ?? raw.sessionKey ?? "");
+      if (!id) throw new Error("Gateway did not return a session id");
+      createdId = id;
+      setActiveSessionKey(id);
+      setSessionCreateNotice(null);
+    } catch {
+      if (gen !== openSessionGenRef.current) return;
+      // Keep today's local-reset behavior; never block sending.
+      setActiveSessionKey(`h365:web:${slug}:${Date.now()}`);
+      setSessionCreateNotice(
+        "Couldn't create the new session on the gateway. Starting fresh locally. It will save on your first message.",
+      );
+    }
     setTurns([]);
     setAttachedFiles([]);
+    setConfirmingDeleteSessionId(null);
+    setEditingSessionId(null);
+    if (createdId) loadSessions();
   };
 
   const handleFilePick = async (files: FileList | null) => {
@@ -422,8 +944,10 @@ export function ConversationView({
     }
   }, [initialPromptDraft, onDraftConsumed]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: trigger-only dependency, to scroll when turns change; turns is not read in the body
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    endRef.current?.scrollIntoView?.({ behavior: reduced ? "auto" : "smooth" });
   }, [turns]);
 
   const slashMatch = useMemo(() => {
@@ -436,34 +960,30 @@ export function ConversationView({
         !term ||
         s.slug.toLowerCase().includes(term) ||
         s.name.toLowerCase().includes(term) ||
-        s.description.toLowerCase().includes(term)
+        s.description.toLowerCase().includes(term),
     );
     return filtered.slice(0, 8);
   }, [prompt, skills, skillMenuDismissed, streaming]);
 
-  useEffect(() => {
-    setActiveSkillIndex(0);
-  }, [prompt]);
+  // Active skill index resets in the prompt change handlers (selectSkill + onChange).
 
   const selectSkill = (skill: SkillDto) => {
+    setActiveSkillIndex(0);
     setPrompt((prev) =>
-      prev.replace(/(?:^|\s)\/[a-zA-Z0-9._-]*$/, (m) =>
-        m.startsWith(" ") ? ` /${skill.slug} ` : `/${skill.slug} `
-      )
+      prev.replace(/(?:^|\s)\/[a-zA-Z0-9._-]*$/, (m) => (m.startsWith(" ") ? ` /${skill.slug} ` : `/${skill.slug} `)),
     );
     setSkillMenuDismissed(true);
   };
 
   const handleSend = async (overrideText?: string) => {
+    setActionError(null);
     const trimmed = (overrideText ?? prompt).trim();
     if (!trimmed || streaming) return;
 
     const attachmentBlock =
       attachedFiles.length > 0
         ? "\n\n" +
-          attachedFiles
-            .map((f) => `--- Attached file: ${f.name} ---\n${f.content.slice(0, 20_000)}`)
-            .join("\n\n")
+          attachedFiles.map((f) => `--- Attached file: ${f.name} ---\n${f.content.slice(0, 20_000)}`).join("\n\n")
         : "";
     const fullPrompt = `${trimmed}${attachmentBlock}`;
 
@@ -471,7 +991,8 @@ export function ConversationView({
     const userTurn: ChatTurn = {
       id: `u-${Date.now()}`,
       role: "user",
-      text: attachedFiles.length > 0 ? `${trimmed}\n[Attached: ${attachedFiles.map((f) => f.name).join(", ")}]` : trimmed,
+      text:
+        attachedFiles.length > 0 ? `${trimmed}\n[Attached: ${attachedFiles.map((f) => f.name).join(", ")}]` : trimmed,
       timestamp: now,
     };
     const agentTurnId = `a-${Date.now()}`;
@@ -494,44 +1015,35 @@ export function ConversationView({
         sessionKey: activeSessionKey,
       });
       setActiveRunId(run.runId);
+      // First message submitted: a locally started session now saves.
+      setSessionCreateNotice(null);
 
-      setTurns((prev) =>
-        prev.map((t) => (t.id === agentTurnId ? { ...t, runId: run.runId } : t))
-      );
+      setTurns((prev) => prev.map((t) => (t.id === agentTurnId ? { ...t, runId: run.runId } : t)));
 
       for await (const evt of api.streamRunEvents(agent.slug, run.runId, controller.signal)) {
+        // Superseded by a newer send on another agent: stop consuming so the
+        // stale stream can't write into the successor's conversation.
+        if (abortRef.current !== controller) break;
         setEvents((prev) => [evt, ...prev].slice(0, 100));
 
         if (evt.type === "delta") {
-          setTurns((prev) =>
-            prev.map((t) =>
-              t.id === agentTurnId ? { ...t, text: t.text + evt.text } : t
-            )
-          );
+          setTurns((prev) => prev.map((t) => (t.id === agentTurnId ? { ...t, text: t.text + evt.text } : t)));
         } else if (evt.type === "approval_required") {
           onApprovalsUpdated();
         } else if (evt.type === "clarify_required") {
           setClarifyQuestion(evt.question);
         } else if (evt.type === "completed") {
           setTurns((prev) =>
-            prev.map((t) =>
-              t.id === agentTurnId
-                ? { ...t, text: evt.outputText || t.text, streaming: false }
-                : t
-            )
+            prev.map((t) => (t.id === agentTurnId ? { ...t, text: evt.outputText || t.text, streaming: false } : t)),
           );
         } else if (evt.type === "failed") {
           setTurns((prev) =>
-            prev.map((t) =>
-              t.id === agentTurnId ? { ...t, error: evt.error, streaming: false } : t
-            )
+            prev.map((t) => (t.id === agentTurnId ? { ...t, error: evt.error, streaming: false } : t)),
           );
         }
       }
 
-      setTurns((prev) =>
-        prev.map((t) => (t.id === agentTurnId ? { ...t, streaming: false } : t))
-      );
+      setTurns((prev) => prev.map((t) => (t.id === agentTurnId ? { ...t, streaming: false } : t)));
     } catch (err) {
       setTurns((prev) =>
         prev.map((t) =>
@@ -541,20 +1053,24 @@ export function ConversationView({
                 streaming: false,
                 error: err instanceof Error ? err.message : "Failed to reach Hermes gateway",
               }
-            : t
-        )
+            : t,
+        ),
       );
     } finally {
-      setStreaming(false);
-      setActiveRunId(null);
-      abortRef.current = null;
+      // Only the current run may clear the shared streaming state; a
+      // superseded run's finally must not clobber its successor's.
+      if (abortRef.current === controller) {
+        setStreaming(false);
+        setActiveRunId(null);
+        abortRef.current = null;
+      }
     }
   };
 
   const handleStop = () => {
     abortRef.current?.abort();
     if (activeRunId) {
-      void api.stopRun(activeRunId, agent.slug).catch(() => undefined);
+      void api.stopRun(activeRunId, agent.slug).catch(onActionFail("Could not stop the run"));
     }
   };
 
@@ -562,7 +1078,10 @@ export function ConversationView({
     if (!activeRunId || !steerText.trim()) return;
     const msg = steerText.trim();
     setSteerText("");
-    await api.steerRun(activeRunId, agent.slug, msg).catch(() => undefined);
+    await api.steerRun(activeRunId, agent.slug, msg).catch((e) => {
+      setSteerText(msg);
+      onActionFail("Could not steer the run")(e);
+    });
   };
 
   const starterPrompts = useMemo(() => {
@@ -581,86 +1100,269 @@ export function ConversationView({
       {sessionsOpen && (
         <aside className={styles.sessionsPane} aria-label="Session history">
           <div className={styles.sessionsHeader}>
-            <Text weight="semibold" size={300}>
-              Sessions
-            </Text>
-            <Button
-              size="small"
-              appearance="subtle"
-              icon={<AddRegular />}
-              onClick={startNewSession}
-            >
-              New
-            </Button>
+            <div className={styles.headerTextWrap}>
+              <Caption1 className={styles.eyebrow}>History</Caption1>
+              <Text weight="semibold" size={300}>
+                Sessions
+              </Text>
+              {sessions.length > 0 && (
+                <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{sessions.length} saved</Caption1>
+              )}
+            </div>
+            <div style={{ display: "flex", gap: "4px", alignItems: "center" }}>
+              <Button
+                size="small"
+                appearance="subtle"
+                className={styles.target44}
+                icon={<AddRegular />}
+                onClick={() => void startNewSession()}
+              >
+                New
+              </Button>
+              <Button
+                size="small"
+                appearance="transparent"
+                className={styles.target44}
+                icon={<DismissRegular />}
+                aria-label="Close sessions"
+                onClick={() => setSessionsOpen(false)}
+              />
+            </div>
           </div>
-          <div style={{ padding: "6px 8px" }}>
+          <div className={styles.filterWrap}>
             <input
               type="text"
+              className={styles.textInput}
               placeholder="Filter sessions..."
               aria-label="Filter sessions"
               value={sessionFilter}
               onChange={(e) => setSessionFilter(e.target.value)}
-              style={{
-                width: "100%",
-                padding: "5px 8px",
-                borderRadius: tokens.borderRadiusSmall,
-                border: `1px solid ${tokens.colorNeutralStroke2}`,
-                backgroundColor: tokens.colorNeutralBackground1,
-                color: tokens.colorNeutralForeground1,
-                fontSize: "12px",
-              }}
             />
           </div>
           <div className={styles.sessionsList}>
             {sessions
               .filter((s) => !sessionFilter.trim() || s.title.toLowerCase().includes(sessionFilter.toLowerCase()))
               .map((s) => (
-                <div
-                  key={s.id}
-                  className={mergeClasses(
-                    styles.sessionRow,
-                    activeSessionKey === s.id && styles.sessionRowActive
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={() => void openSession(s.id)}
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      border: "none",
-                      background: "transparent",
-                      color: "inherit",
-                      textAlign: "left",
-                      cursor: "pointer",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      fontSize: "12.5px",
-                    }}
+                <div key={s.id} className={styles.sessionItem}>
+                  <div
+                    className={mergeClasses(styles.sessionRow, activeSessionKey === s.id && styles.sessionRowActive)}
                   >
-                    {s.title}
-                  </button>
-                  <Button
-                    size="small"
-                    appearance="transparent"
-                    icon={<BranchForkRegular />}
-                    aria-label={`Fork ${s.title}`}
-                    onClick={() => void api.forkSession(agent.slug, s.id).then(loadSessions).catch(() => undefined)}
-                  />
-                  <Button
-                    size="small"
-                    appearance="transparent"
-                    icon={<DeleteRegular />}
-                    aria-label={`Delete ${s.title}`}
-                    onClick={() => void api.deleteSession(agent.slug, s.id).then(loadSessions).catch(() => undefined)}
-                  />
+                    {editingSessionId === s.id ? (
+                      <>
+                        <input
+                          type="text"
+                          className={styles.renameInput}
+                          aria-label="Session title"
+                          ref={renameInputRef}
+                          value={editSessionTitle}
+                          onChange={(e) => setEditSessionTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && editSessionTitle.trim()) {
+                              void api
+                                .updateSession(agent.slug, s.id, { title: editSessionTitle.trim() })
+                                .then(() => {
+                                  setEditingSessionId(null);
+                                  loadSessions();
+                                })
+                                .catch(onActionFail("Could not rename the session"));
+                            } else if (e.key === "Escape") {
+                              setEditingSessionId(null);
+                            }
+                          }}
+                        />
+                        <Button
+                          size="small"
+                          appearance="transparent"
+                          className={styles.sessionAction}
+                          icon={<CheckmarkRegular />}
+                          aria-label={`Save session name for ${s.title}`}
+                          disabled={!editSessionTitle.trim()}
+                          onClick={() =>
+                            void api
+                              .updateSession(agent.slug, s.id, { title: editSessionTitle.trim() })
+                              .then(() => {
+                                setEditingSessionId(null);
+                                loadSessions();
+                              })
+                              .catch(onActionFail("Could not rename the session"))
+                          }
+                        />
+                        <Button
+                          size="small"
+                          appearance="transparent"
+                          className={styles.sessionAction}
+                          icon={<DismissRegular />}
+                          aria-label="Cancel rename"
+                          onClick={() => setEditingSessionId(null)}
+                        />
+                      </>
+                    ) : confirmingDeleteSessionId === s.id ? (
+                      <>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <Text size={200} weight="semibold" style={{ display: "block" }}>
+                            {s.title}
+                          </Text>
+                          <Caption1 className={styles.dangerText} role="status" style={{ display: "block" }}>
+                            “{s.title}” will be deleted permanently and cannot be undone.
+                          </Caption1>
+                        </div>
+                        <Button
+                          size="small"
+                          appearance="primary"
+                          className={styles.sessionAction}
+                          aria-label={`Confirm delete session ${s.title}`}
+                          onClick={() => {
+                            setConfirmingDeleteSessionId(null);
+                            void api
+                              .deleteSession(agent.slug, s.id)
+                              .then(loadSessions)
+                              .catch(onActionFail("Could not delete the session"));
+                          }}
+                        >
+                          Confirm
+                        </Button>
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          className={styles.sessionAction}
+                          onClick={() => setConfirmingDeleteSessionId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className={styles.sessionTitleButton}
+                          onClick={() => void openSession(s.id)}
+                        >
+                          <span className={styles.sessionTitleText} title={s.title}>
+                            {s.title}
+                          </span>
+                          {s.updatedAt && !Number.isNaN(Date.parse(s.updatedAt)) && (
+                            <span className={styles.sessionMeta}>
+                              {new Date(s.updatedAt).toLocaleDateString([], {
+                                month: "short",
+                                day: "numeric",
+                                year: "numeric",
+                              })}
+                            </span>
+                          )}
+                        </button>
+                        <Button
+                          size="small"
+                          appearance="transparent"
+                          className={styles.sessionAction}
+                          icon={<EditRegular />}
+                          aria-label={`Rename ${s.title}`}
+                          onClick={() => {
+                            setEditingSessionId(s.id);
+                            setEditSessionTitle(s.title);
+                          }}
+                        />
+                        <Button
+                          size="small"
+                          appearance="transparent"
+                          className={styles.sessionAction}
+                          icon={<LockClosedRegular />}
+                          aria-label={`Lock model for ${s.title}`}
+                          title={
+                            agent.model
+                              ? `Lock this session to ${agent.model}`
+                              : "No model configured for this profile to lock to"
+                          }
+                          disabled={!agent.model}
+                          onClick={() =>
+                            agent.model &&
+                            void api
+                              .lockSessionModel(agent.slug, s.id, agent.model)
+                              .then(loadSessions)
+                              .catch(onActionFail("Could not lock the session model"))
+                          }
+                        />
+                      </>
+                    )}
+                    {confirmingDeleteSessionId !== s.id && (
+                      <>
+                        <Button
+                          size="small"
+                          appearance="transparent"
+                          className={styles.sessionAction}
+                          icon={<BranchForkRegular />}
+                          aria-label={`Fork ${s.title}`}
+                          onClick={() =>
+                            void api
+                              .forkSession(agent.slug, s.id)
+                              .then(loadSessions)
+                              .catch(onActionFail("Could not fork the session"))
+                          }
+                        />
+                        <Button
+                          size="small"
+                          appearance="transparent"
+                          className={styles.sessionAction}
+                          icon={<DeleteRegular />}
+                          aria-label={`Delete ${s.title}`}
+                          onClick={() => {
+                            setEditingSessionId(null);
+                            setConfirmingDeleteSessionId(s.id);
+                          }}
+                        />
+                      </>
+                    )}
+                  </div>
                 </div>
               ))}
             {sessions.length === 0 && (
-              <Caption1 className={styles.subtle} style={{ padding: "8px" }}>
-                No saved sessions yet.
-              </Caption1>
+              <div className={styles.sessionsEmpty}>
+                <Text size={200} weight="semibold">
+                  No saved sessions yet
+                </Text>
+                <Caption1 className={styles.subtle}>
+                  This conversation will appear here after the first exchange. Send a message below, or choose New to
+                  start again.
+                </Caption1>
+              </div>
+            )}
+            {sessions.length > 0 &&
+              sessionFilter.trim() &&
+              sessions.filter((s) => s.title.toLowerCase().includes(sessionFilter.trim().toLowerCase())).length ===
+                0 && (
+                <Caption1 className={styles.subtle} role="status" style={{ padding: "8px" }}>
+                  No session titles match “{sessionFilter.trim()}”. Clear the filter to see every saved session.
+                </Caption1>
+              )}
+            {sessionFilter.trim() && (
+              <div style={{ padding: "4px 8px 8px" }}>
+                <Caption1 className={styles.subtle} role="status">
+                  {searchingContent
+                    ? "Searching message content across all sessions…"
+                    : contentHits.length > 0
+                      ? `Message matches (${contentHits.length}):`
+                      : contentSearchFailures > 0
+                        ? `No message-content matches in the ${Math.max(contentScanned - contentSearchFailures, 0)} sessions that loaded (${contentSearchFailures} couldn't be loaded).`
+                        : contentTruncated
+                          ? `No message-content matches in the first ${contentScanned} sessions (your history has more).`
+                          : "No message-content matches."}
+                </Caption1>
+                {contentHits.map((hit) => {
+                  const title = sessions.find((s) => s.id === hit.sessionId)?.title ?? hit.sessionId;
+                  return (
+                    <button
+                      key={hit.sessionId}
+                      type="button"
+                      className={styles.contentHitButton}
+                      onClick={() => void openSession(hit.sessionId)}
+                    >
+                      <Text size={200} weight="semibold">
+                        {title}
+                      </Text>
+                      <span className={styles.contentSnippet}>…{hit.snippet}…</span>
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
         </aside>
@@ -668,9 +1370,11 @@ export function ConversationView({
 
       <div className={styles.main}>
         <div className={styles.header}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          <div className={styles.headerGroup}>
             <Button
               appearance={sessionsOpen ? "subtle" : "transparent"}
+              aria-pressed={sessionsOpen}
+              className={styles.target44}
               size="small"
               icon={<HistoryRegular />}
               onClick={() => {
@@ -679,13 +1383,19 @@ export function ConversationView({
               }}
             >
               Sessions
+              {sessions.length > 0 && (
+                <Badge appearance="tint" size="small" className={styles.countBadge}>
+                  {sessions.length}
+                </Badge>
+              )}
             </Button>
             <AgentIdentityChip agent={agent} />
           </div>
-          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+          <div className={styles.headerActions}>
             <Button
               appearance="subtle"
               size="small"
+              className={styles.target44}
               icon={<SettingsRegular />}
               onClick={() => onChangeModel(agent)}
             >
@@ -693,35 +1403,48 @@ export function ConversationView({
             </Button>
             <Button
               appearance={inspectorOpen ? "subtle" : "transparent"}
+              aria-pressed={inspectorOpen}
+              aria-label={events.length > 0 ? `Inspector, ${events.length} events` : "Inspector"}
+              className={styles.target44}
               size="small"
               icon={<PanelRightRegular />}
               onClick={() => setInspectorOpen((v) => !v)}
             >
-              Inspector{events.length > 0 ? ` (${events.length})` : ""}
+              Inspector
+              {events.length > 0 && (
+                <Badge aria-hidden="true" appearance="tint" size="small" className={styles.countBadge}>
+                  {events.length}
+                </Badge>
+              )}
             </Button>
           </div>
         </div>
 
-        <div className={styles.transcriptScroll} aria-live="polite" aria-label="Conversation transcript">
+        {/* B10: one stable h1 for this view, never swapped by transcript state.
+            The visible name in the empty state below is plain text, not a heading. */}
+        <h1 className={styles.srOnly}>{agent.displayName} conversation</h1>
+        <div className={styles.transcriptScroll} role="log" aria-label="Conversation transcript">
           <div className={styles.transcriptInner}>
             {turns.length === 0 ? (
               <div className={styles.emptyHero}>
-                <Avatar
-                  name={agent.displayName}
-                  size={48}
-                  color={agent.isChiefOfStaff ? "brand" : "colorful"}
-                />
-                <Subtitle2>{agent.displayName}</Subtitle2>
+                <Caption1 className={styles.eyebrow}>Conversation</Caption1>
+                <Subtitle2 as="p" className={styles.agentNameDisplay}>
+                  {agent.displayName}
+                </Subtitle2>
                 <Body1 className={styles.subtle}>
-                  {agent.description ||
-                    "Runs locally on your Hermes Agent runtime. Type / to invoke installed skills."}
+                  {agent.description || "Runs locally on your Hermes Agent runtime. Type / to invoke installed skills."}
                 </Body1>
+                <Caption1 className={styles.subtle}>
+                  Tool calls and approvals appear in the Inspector while a run is active.
+                </Caption1>
                 <div className={styles.starterGrid}>
                   {starterPrompts.map((s) => (
                     <Button
                       key={s}
                       size="small"
                       appearance="outline"
+                      icon={<SendRegular />}
+                      className={styles.starterButton}
                       onClick={() => {
                         if (s.startsWith("/")) {
                           setPrompt(s);
@@ -730,54 +1453,113 @@ export function ConversationView({
                         }
                       }}
                     >
-                      {s.trim()}
+                      {s.startsWith("/") ? `Use the ${s.trim().replace(/^\//, "").trim()} skill` : s.trim()}
                     </Button>
                   ))}
                 </div>
+                {sessions.length > 0 && (
+                  <div style={{ width: "100%", marginTop: "8px" }}>
+                    <Caption1 className={styles.eyebrow}>Recent conversations</Caption1>
+                    <div className={styles.starterGrid} style={{ marginTop: "8px" }}>
+                      {sessions.slice(0, 3).map((s) => (
+                        <Button
+                          key={s.id}
+                          size="small"
+                          appearance="subtle"
+                          className={styles.starterButton}
+                          onClick={() => void openSession(s.id)}
+                        >
+                          <span
+                            style={{ display: "flex", justifyContent: "space-between", width: "100%", gap: "12px" }}
+                          >
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {s.title}
+                            </span>
+                            {s.updatedAt && (
+                              <Caption1 className={`${styles.subtle} ${styles.tabular}`}>
+                                {new Date(s.updatedAt).toLocaleDateString()}
+                              </Caption1>
+                            )}
+                          </span>
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {activeRunsForAgent.length > 0 && (
+                  <div style={{ width: "100%", marginTop: "8px" }}>
+                    <Caption1 className={styles.eyebrow}>Active now</Caption1>
+                    <div className={styles.starterGrid} style={{ marginTop: "8px" }}>
+                      {activeRunsForAgent.slice(0, 3).map((run) => (
+                        <Button
+                          key={run.runId}
+                          size="small"
+                          appearance="subtle"
+                          className={styles.starterButton}
+                          onClick={() => setInspectorOpen(true)}
+                        >
+                          <span className={styles.tabular}>
+                            {run.runId.slice(0, 8)} · {run.status} · started{" "}
+                            {Number.isNaN(Date.parse(run.startedAt))
+                              ? run.startedAt
+                              : new Date(run.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                          </span>
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               turns.map((turn) =>
                 turn.role === "user" ? (
-                  <div key={turn.id} className={styles.userTurn}>
-                    {turn.text}
+                  <div key={turn.id} className={mergeClasses(styles.userTurnWrap, styles.turnEnter)}>
+                    <div className={styles.userTurn}>{turn.text}</div>
+                    {turn.timestamp && (
+                      <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{turn.timestamp}</Caption1>
+                    )}
                   </div>
                 ) : (
-                  <article key={turn.id} className={styles.agentTurn}>
+                  <article key={turn.id} className={mergeClasses(styles.agentTurn, styles.turnEnter)}>
                     <div className={styles.agentTurnHeader}>
-                      <Avatar
-                        name={agent.displayName}
-                        size={28}
-                        color={agent.isChiefOfStaff ? "brand" : "colorful"}
-                      />
+                      <Avatar name={agent.displayName} size={28} color={agent.isChiefOfStaff ? "brand" : "colorful"} />
                       <Text weight="semibold" size={300}>
                         {agent.displayName}
                       </Text>
-                      <Caption1 className={styles.subtle}>{turn.timestamp}</Caption1>
+                      <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{turn.timestamp}</Caption1>
                     </div>
                     <div className={styles.agentTurnBody}>
                       {turn.error ? (
-                        <div className={styles.errorBox}>
-                          <Text size={300}>{turn.error}</Text>
+                        <div className={styles.errorBox} role="alert">
+                          <Text size={200} weight="semibold" style={{ color: tokens.colorPaletteRedForeground1 }}>
+                            This run didn’t finish
+                          </Text>
+                          <Text size={300} style={{ color: tokens.colorPaletteRedForeground1 }}>
+                            {turn.error}
+                          </Text>
+                          <Caption1 style={{ color: tokens.colorPaletteRedForeground1 }}>
+                            Nothing was sent further. Check the Inspector for the events leading up to this, then send
+                            your message again.
+                          </Caption1>
                         </div>
                       ) : turn.text ? (
                         <MarkdownContent text={turn.text} />
-                      ) : (
-                        turn.streaming && (
-                          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      ) : null}
+                      {/* Reserved-height slot: streaming status never shifts
+                          the transcript when it appears or clears. */}
+                      <div className={styles.streamSlot}>
+                        {turn.streaming && (
+                          <>
                             <Spinner size="tiny" />
-                            <Caption1 className={styles.subtle}>Working locally in Hermes...</Caption1>
-                          </div>
-                        )
-                      )}
-                      {turn.streaming && turn.text && (
-                        <div style={{ marginTop: "8px", display: "flex", alignItems: "center", gap: "6px" }}>
-                          <Spinner size="tiny" />
-                          <Caption1 className={styles.subtle}>Streaming...</Caption1>
-                        </div>
-                      )}
+                            <Caption1 className={styles.subtle}>
+                              {turn.text ? "Streaming…" : "Working locally in Hermes..."}
+                            </Caption1>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </article>
-                )
+                ),
               )
             )}
             <div ref={endRef} />
@@ -787,9 +1569,15 @@ export function ConversationView({
         <div className={styles.composerArea}>
           {clarifyQuestion && activeRunId && (
             <div className={styles.clarifyBar}>
-              <Caption1 style={{ fontWeight: 600 }}>Question: {clarifyQuestion}</Caption1>
+              <div className={styles.clarifyTextWrap}>
+                <Caption1 className={styles.eyebrow}>Agent question</Caption1>
+                <Text size={300} weight="semibold">
+                  {clarifyQuestion}
+                </Text>
+              </div>
               <Textarea
-                style={{ flex: 1 }}
+                style={{ flex: "1 1 220px", minWidth: 0 }}
+                aria-label="Reply to agent clarification"
                 placeholder="Reply to agent..."
                 value={clarifyAnswer}
                 onChange={(_ev, d) => setClarifyAnswer(d.value)}
@@ -797,12 +1585,16 @@ export function ConversationView({
               <Button
                 appearance="primary"
                 size="small"
+                className={styles.target44}
                 disabled={!clarifyAnswer.trim()}
                 onClick={() => {
                   const ans = clarifyAnswer.trim();
                   setClarifyAnswer("");
                   setClarifyQuestion(null);
-                  void api.clarifyRun(activeRunId, agent.slug, ans).catch(() => undefined);
+                  void api.clarifyRun(activeRunId, agent.slug, ans).catch((e) => {
+                    setClarifyAnswer(ans);
+                    onActionFail("Could not deliver the clarification")(e);
+                  });
                 }}
               >
                 Answer
@@ -811,22 +1603,41 @@ export function ConversationView({
           )}
 
           <div className={styles.composerInner}>
+            {actionError && (
+              <div className={styles.errorBanner} role="alert">
+                <Text size={200} style={{ color: tokens.colorPaletteRedForeground1, flex: 1 }}>
+                  {actionError}
+                </Text>
+                <Button
+                  size="small"
+                  appearance="transparent"
+                  className={styles.target44}
+                  icon={<DismissRegular />}
+                  aria-label="Dismiss error"
+                  onClick={() => setActionError(null)}
+                />
+              </div>
+            )}
+            {sessionCreateNotice && (
+              <Caption1 className={`${styles.subtle} ${styles.sessionNotice}`} role="status">
+                {sessionCreateNotice}
+              </Caption1>
+            )}
             {slashMatch && slashMatch.length > 0 && (
-              <div className={styles.skillMenu} role="listbox" aria-label="Hermes skills">
+              <div className={styles.skillMenu} role="listbox" id="conv-skill-listbox" aria-label="Hermes skills">
                 <div style={{ padding: "2px 8px 4px", display: "flex", justifyContent: "space-between" }}>
-                  <Caption1 className={styles.subtle}>Hermes skills (Tab or Enter to insert)</Caption1>
-                  <Caption1 className={styles.subtle}>{slashMatch.length} shown</Caption1>
+                  <Caption1 className={styles.subtle}>Hermes skills (Enter to insert)</Caption1>
+                  <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{slashMatch.length} shown</Caption1>
                 </div>
                 {slashMatch.map((skill, idx) => (
                   <button
                     key={`${skill.scope}-${skill.slug}`}
+                    id={`conv-skill-${skill.slug}`}
                     type="button"
                     role="option"
+                    tabIndex={-1}
                     aria-selected={idx === activeSkillIndex}
-                    className={mergeClasses(
-                      styles.skillOption,
-                      idx === activeSkillIndex && styles.skillOptionActive
-                    )}
+                    className={mergeClasses(styles.skillOption, idx === activeSkillIndex && styles.skillOptionActive)}
                     onMouseEnter={() => setActiveSkillIndex(idx)}
                     onMouseDown={(e) => {
                       e.preventDefault();
@@ -866,11 +1677,14 @@ export function ConversationView({
                     }}
                   />
                   <div className={styles.composerFooter}>
-                    <Caption1 className={styles.subtle}>Run in progress</Caption1>
+                    <Caption1 role="status" className={`${styles.subtle} ${styles.tabular}`}>
+                      {agent.displayName} is working…{events.length > 0 ? ` · ${events.length} events` : ""}
+                    </Caption1>
                     <div style={{ display: "flex", gap: "8px" }}>
                       <Button
                         size="small"
                         appearance="secondary"
+                        className={styles.target44}
                         disabled={!steerText.trim()}
                         onClick={() => void handleSteer()}
                       >
@@ -879,6 +1693,7 @@ export function ConversationView({
                       <Button
                         size="small"
                         appearance="secondary"
+                        className={styles.target44}
                         icon={<StopRegular />}
                         onClick={handleStop}
                       >
@@ -889,53 +1704,73 @@ export function ConversationView({
                 </>
               ) : (
                 <>
-                  <textarea
-                    className={styles.composerInput}
-                    placeholder={`Message ${agent.displayName}... Type / for skills`}
+                  {/* biome-ignore lint/a11y/useFocusableInteractive: APG editable-combobox pattern, where keyboard focus lives on the inner textarea textbox, not the wrapper */}
+                  <div
+                    role="combobox"
                     aria-label={`Message ${agent.displayName}`}
-                    value={prompt}
-                    onChange={(e) => {
-                      setPrompt(e.target.value);
-                      setSkillMenuDismissed(false);
-                      if (e.target.value.includes("/") && skills.length === 0) {
-                        void api.listSkills(agent.slug).then(setSkills).catch(() => undefined);
+                    aria-expanded={Boolean(slashMatch && slashMatch.length > 0)}
+                    aria-haspopup="listbox"
+                    aria-controls="conv-skill-listbox"
+                  >
+                    <textarea
+                      className={styles.composerInput}
+                      placeholder={`Message ${agent.displayName}...`}
+                      aria-label={`Message ${agent.displayName}`}
+                      aria-autocomplete="list"
+                      aria-activedescendant={
+                        slashMatch?.[activeSkillIndex] ? `conv-skill-${slashMatch[activeSkillIndex]?.slug}` : undefined
                       }
-                    }}
-                    onKeyDown={(e) => {
-                      if (slashMatch && slashMatch.length > 0) {
-                        if (e.key === "ArrowDown") {
-                          e.preventDefault();
-                          setActiveSkillIndex((i) => (i + 1) % slashMatch.length);
-                          return;
+                      value={prompt}
+                      onChange={(e) => {
+                        setPrompt(e.target.value);
+                        setActiveSkillIndex(0);
+                        setSkillMenuDismissed(false);
+                        if (e.target.value.includes("/") && skills.length === 0) {
+                          void api
+                            .listSkills(agent.slug)
+                            .then(setSkills)
+                            .catch(() => undefined);
                         }
-                        if (e.key === "ArrowUp") {
-                          e.preventDefault();
-                          setActiveSkillIndex((i) => (i - 1 + slashMatch.length) % slashMatch.length);
-                          return;
+                      }}
+                      onKeyDown={(e) => {
+                        if (slashMatch && slashMatch.length > 0) {
+                          if (e.key === "ArrowDown") {
+                            e.preventDefault();
+                            setActiveSkillIndex((i) => (i + 1) % slashMatch.length);
+                            return;
+                          }
+                          if (e.key === "ArrowUp") {
+                            e.preventDefault();
+                            setActiveSkillIndex((i) => (i - 1 + slashMatch.length) % slashMatch.length);
+                            return;
+                          }
+                          // B7: Tab keeps its native focus movement. Only
+                          // Arrows+Enter+Esc drive the skill menu.
+                          if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            const chosen = slashMatch[activeSkillIndex] ?? slashMatch[0];
+                            if (chosen) selectSkill(chosen);
+                            return;
+                          }
+                          if (e.key === "Escape") {
+                            e.preventDefault();
+                            setSkillMenuDismissed(true);
+                            return;
+                          }
                         }
-                        if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                        if (e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
-                          const chosen = slashMatch[activeSkillIndex] ?? slashMatch[0];
-                          if (chosen) selectSkill(chosen);
-                          return;
+                          void handleSend();
                         }
-                        if (e.key === "Escape") {
-                          e.preventDefault();
-                          setSkillMenuDismissed(true);
-                          return;
-                        }
-                      }
-                      if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault();
-                        void handleSend();
-                      }
-                    }}
-                  />
+                      }}
+                    />
+                  </div>
                   <div className={styles.composerFooter}>
                     <div style={{ display: "flex", alignItems: "center", gap: "4px", flexWrap: "wrap" }}>
                       <Button
                         size="small"
                         appearance="subtle"
+                        className={styles.target44}
                         icon={<AppsRegular />}
                         onClick={() => {
                           setPrompt("/");
@@ -947,6 +1782,7 @@ export function ConversationView({
                       <Button
                         size="small"
                         appearance="subtle"
+                        className={styles.target44}
                         icon={<AttachRegular />}
                         onClick={() => fileInputRef.current?.click()}
                       >
@@ -955,13 +1791,14 @@ export function ConversationView({
                       <input
                         ref={fileInputRef}
                         type="file"
+                        aria-label="Attach files"
                         multiple
                         accept=".md,.txt,.json,.yaml,.yml,.csv,.ts,.js,.py,.html,.css"
                         style={{ display: "none" }}
                         onChange={(e) => void handleFilePick(e.target.files)}
                       />
-                      {attachedFiles.map((f, idx) => (
-                        <Badge key={`${f.name}-${idx}`} appearance="tint" size="small">
+                      {attachedFiles.map((f) => (
+                        <Badge key={`${f.name}-${f.content.length}`} appearance="tint" size="small">
                           {f.name}
                         </Badge>
                       ))}
@@ -969,6 +1806,8 @@ export function ConversationView({
                     <Button
                       size="small"
                       appearance="primary"
+                      className={styles.target44}
+                      style={{ marginLeft: "auto" }}
                       icon={<SendRegular />}
                       disabled={!prompt.trim()}
                       onClick={() => void handleSend()}
@@ -986,12 +1825,48 @@ export function ConversationView({
       {inspectorOpen && (
         <aside className={styles.inspector} aria-label="Execution Inspector">
           <div className={styles.inspectorHeader}>
-            <Text weight="semibold" size={300}>
-              Execution Inspector
-            </Text>
+            <div className={styles.headerTextWrap}>
+              <Caption1 className={styles.eyebrow}>Execution</Caption1>
+              <Text weight="semibold" size={300}>
+                Execution <span className={styles.serifAccent}>Inspector</span>
+              </Text>
+              {events.length > 0 && (
+                <Caption1 className={`${styles.subtle} ${styles.tabular}`}>{events.length} events</Caption1>
+              )}
+              {runStatusText && (
+                <Caption1 role="status" className={`${styles.subtle} ${styles.tabular}`}>
+                  {runStatusText}
+                </Caption1>
+              )}
+            </div>
             <Button
               appearance="subtle"
               size="small"
+              className={styles.target44}
+              icon={<ArrowClockwiseRegular />}
+              aria-label="Refresh run status"
+              disabled={!activeRunId || runStatusBusy}
+              onClick={() => {
+                if (!activeRunId) return;
+                setRunStatusBusy(true);
+                void api
+                  .getRun(activeRunId, agent.slug)
+                  .then((run) => {
+                    const raw = run.status ?? run.state ?? run.run_status;
+                    setRunStatusText(
+                      typeof raw === "string" && raw
+                        ? `Run status: ${raw}`
+                        : "Run fetched, but the gateway returned no status field.",
+                    );
+                  })
+                  .catch(() => setRunStatusText("Couldn't fetch the latest run status."))
+                  .finally(() => setRunStatusBusy(false));
+              }}
+            />
+            <Button
+              appearance="subtle"
+              size="small"
+              className={styles.target44}
               icon={<DismissRegular />}
               aria-label="Close execution inspector"
               onClick={() => setInspectorOpen(false)}
@@ -999,23 +1874,30 @@ export function ConversationView({
           </div>
           <div className={styles.inspectorBody}>
             {events.length === 0 ? (
-              <Caption1 className={styles.subtle}>
-                Tool calls, approvals, and stream events appear here during execution.
-              </Caption1>
+              <div className={styles.inspectorEmpty}>
+                <Text size={200} weight="semibold">
+                  No events yet
+                </Text>
+                <Caption1 className={styles.subtle}>
+                  Tool calls, approvals, and stream events appear here while a run is active. Open this panel during a
+                  run to watch them arrive.
+                </Caption1>
+              </div>
             ) : (
               events.map((evt, idx) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: append-only execution stream; position is the only stable identity for repeated delta events
                 <div key={`${evt.runId}-${idx}`} className={styles.eventRow}>
                   <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px" }}>
                     <Badge appearance="tint" size="small">
                       {evt.type}
                     </Badge>
-                    <Caption1 className={styles.subtle}>
+                    <Caption1 className={`${styles.subtle} ${styles.tabular}`}>
                       {new Date(evt.timestamp).toLocaleTimeString()}
                     </Caption1>
                   </div>
                   <div>
                     {"toolName" in evt
-                      ? `${evt.toolName}${evt.summary ? ` — ${evt.summary}` : ""}`
+                      ? `${evt.toolName}${"ok" in evt && !evt.ok ? " failed" : ""}${evt.summary ? `: ${evt.summary}` : ""}`
                       : "summary" in evt
                         ? evt.summary
                         : "text" in evt

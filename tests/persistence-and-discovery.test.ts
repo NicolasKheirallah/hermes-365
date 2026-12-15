@@ -3,11 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Hermes365Store } from "@hermes365/persistence";
-import {
-  discoverHermesProfiles,
-  discoverHermesSkills,
-  readHermesSkillContent,
-} from "@hermes365/hermes-client";
+import { discoverHermesProfiles, discoverHermesSkills, readHermesSkillContent } from "@hermes365/hermes-client";
 import { computeApprovalPayloadHash, generateApprovalNonce } from "@hermes365/auth";
 
 describe("@hermes365/persistence & profile discovery", () => {
@@ -56,7 +52,7 @@ describe("@hermes365/persistence & profile discovery", () => {
           nonce: "wrong-nonce-0000000000000000",
           decision: "approved",
           decidedByOid: "owner-1",
-        })
+        }),
       ).toBeNull();
 
       // Valid nonce succeeds once
@@ -78,8 +74,114 @@ describe("@hermes365/persistence & profile discovery", () => {
           nonce,
           decision: "denied",
           decidedByOid: "owner-1",
-        })
+        }),
       ).toBeNull();
+    } finally {
+      store.close();
+    }
+  });
+
+  it("deletes decisions scoped to their project only", () => {
+    const store = new Hermes365Store(":memory:");
+    try {
+      const now = new Date().toISOString();
+      for (const [id, slug, name] of [
+        ["proj-a", "alpha", "Alpha"],
+        ["proj-b", "beta", "Beta"],
+      ] as const) {
+        store.upsertProject({
+          id,
+          slug,
+          name,
+          description: "Test project",
+          status: "active",
+          priority: "medium",
+          hermesProjectSlug: slug,
+          hermesKanbanBoard: "default",
+          teamsChannelId: null,
+          teamsTeamId: null,
+          localWorkspacePath: null,
+          gitRepoPath: null,
+          sharepointSiteId: null,
+          approvalPolicy: "standard",
+          chiefAgentSlug: "chief-of-staff",
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      const a = store.recordDecision({
+        projectId: "proj-a",
+        title: "Decision A",
+        rationale: "Because A.",
+        recordedByOid: "owner-1",
+      });
+      const b = store.recordDecision({
+        projectId: "proj-b",
+        title: "Decision B",
+        rationale: "Because B.",
+        recordedByOid: "owner-1",
+      });
+
+      // Cross-project delete must not touch the other project's decision.
+      expect(store.deleteDecision("proj-b", a.id)).toBe(false);
+      expect(store.listDecisions("proj-a")).toHaveLength(1);
+
+      expect(store.deleteDecision("proj-a", a.id)).toBe(true);
+      expect(store.listDecisions("proj-a")).toHaveLength(0);
+      expect(store.listDecisions("proj-b")).toHaveLength(1);
+      expect(store.listDecisions("proj-b")[0]?.title).toBe("Decision B");
+
+      // Second delete reports not-found instead of silently succeeding.
+      expect(store.deleteDecision("proj-a", a.id)).toBe(false);
+      expect(store.deleteDecision("proj-b", b.id)).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("records per-run token usage in the ledger with project attribution and dedupe", () => {
+    const store = new Hermes365Store(":memory:");
+    try {
+      expect(
+        store.recordTokenUsageRun({
+          runId: "run-1",
+          profileSlug: "builder",
+          projectId: "proj-a",
+          inputTokens: 100,
+          outputTokens: 40,
+          cacheReadTokens: 10,
+          reasoningTokens: 5,
+        }),
+      ).toBe(true);
+      // Durable dedupe: same run_id never double-counts (even across the
+      // in-memory seen-set truncation the aggregates rely on).
+      expect(
+        store.recordTokenUsageRun({
+          runId: "run-1",
+          profileSlug: "builder",
+          projectId: "proj-a",
+          inputTokens: 100,
+          outputTokens: 40,
+        }),
+      ).toBe(false);
+      store.recordTokenUsageRun({ runId: "run-2", profileSlug: "builder", projectId: "proj-b", inputTokens: 50 });
+      store.recordTokenUsageRun({ runId: "run-3", profileSlug: "chief", inputTokens: 7, outputTokens: 3 });
+
+      const byProject = store.tokenUsageByProject();
+      expect(byProject).toHaveLength(3);
+      expect(byProject.find((r) => r.projectId === "proj-a")).toMatchObject({
+        inputTokens: 100,
+        outputTokens: 40,
+        totalTokens: 140,
+        cacheReadTokens: 10,
+        reasoningTokens: 5,
+        runs: 1,
+      });
+      expect(byProject.find((r) => r.projectId === null)?.runs).toBe(1);
+
+      const recent = store.recentTokenUsageRuns(2);
+      expect(recent).toHaveLength(2);
+      expect(recent.map((r) => r.runId)).toContain("run-3");
     } finally {
       store.close();
     }
@@ -100,7 +202,7 @@ describe("@hermes365/persistence & profile discovery", () => {
         "    title: Chief of Staff",
         "    sectionId: sec-personal-ops",
         "    sectionName: Personal Operations",
-      ].join("\n")
+      ].join("\n"),
     );
     writeFileSync(join(cosDir, "config.yaml"), "model: deepseek-v4.1-flash\nprovider: ollama\n");
     writeFileSync(join(cosDir, ".env"), "SUPER_SECRET_TOKEN=should_never_be_exposed\n");
@@ -133,7 +235,7 @@ describe("@hermes365/persistence & profile discovery", () => {
     mkdirSync(globalSkillDir, { recursive: true });
     writeFileSync(
       join(globalSkillDir, "SKILL.md"),
-      "---\nname: Code Review\ndescription: Reviews PR diffs for correctness.\n---\n# Code Review\nCheck edge cases.\n"
+      "---\nname: Code Review\ndescription: Reviews PR diffs for correctness.\n---\n# Code Review\nCheck edge cases.\n",
     );
 
     // Profile-scoped skill
@@ -141,7 +243,7 @@ describe("@hermes365/persistence & profile discovery", () => {
     mkdirSync(profileSkillDir, { recursive: true });
     writeFileSync(
       join(profileSkillDir, "SKILL.md"),
-      "---\nname: Daily Brief\ndescription: Summarizes priorities.\n---\n# Daily Brief\n"
+      "---\nname: Daily Brief\ndescription: Summarizes priorities.\n---\n# Daily Brief\n",
     );
 
     const skills = discoverHermesSkills({
@@ -149,10 +251,7 @@ describe("@hermes365/persistence & profile discovery", () => {
       profileSlug: "chief-of-staff",
     });
 
-    expect(skills.map((s) => `${s.scope}:${s.slug}`)).toEqual([
-      "profile:daily-brief",
-      "global:code-review",
-    ]);
+    expect(skills.map((s) => `${s.scope}:${s.slug}`)).toEqual(["profile:daily-brief", "global:code-review"]);
     expect(skills[1]?.category).toBe("engineering");
     expect(skills[1]?.description).toBe("Reviews PR diffs for correctness.");
 
@@ -169,7 +268,7 @@ describe("@hermes365/persistence & profile discovery", () => {
         hermesHome: fakeHermesHome,
         profileSlug: "chief-of-staff",
         slug: "../.env",
-      })
+      }),
     ).toBeNull();
   });
 });

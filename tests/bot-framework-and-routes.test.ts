@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { AuthenticationError } from "@hermes365/auth";
-import {
-  BotFrameworkJwtVerifier,
-  BotFrameworkProactiveSender,
-} from "@hermes365/teams-adapter";
+import { BotFrameworkJwtVerifier, BotFrameworkProactiveSender } from "@hermes365/teams-adapter";
 
 describe("Bot Framework JWT Verifier & Proactive Sender", () => {
   it("verifies valid RS256 Bot Framework JWTs and rejects wrong audience/issuer", async () => {
@@ -36,9 +33,7 @@ describe("Bot Framework JWT Verifier & Proactive Sender", () => {
       .setExpirationTime("5m")
       .sign(privateKey);
 
-    await expect(verifier.verifyAuthorizationHeader(`Bearer ${wrongAud}`)).rejects.toThrow(
-      AuthenticationError
-    );
+    await expect(verifier.verifyAuthorizationHeader(`Bearer ${wrongAud}`)).rejects.toThrow(AuthenticationError);
   });
 
   it("acquires Bot OAuth token, caches it, posts Adaptive Card, and blocks untrusted serviceUrl", async () => {
@@ -78,16 +73,14 @@ describe("Bot Framework JWT Verifier & Proactive Sender", () => {
 
     expect(tokenCalls).toBe(1);
     expect(postedUrls).toHaveLength(2);
-    expect(postedUrls[0]).toBe(
-      "https://smba.trafficmanager.net/emea/v3/conversations/conv-1/activities"
-    );
+    expect(postedUrls[0]).toBe("https://smba.trafficmanager.net/emea/v3/conversations/conv-1/activities");
 
     await expect(
       sender.send({
         conversationId: "conv-1",
         serviceUrl: "https://evil.example.com/",
         text: "Should be rejected",
-      })
+      }),
     ).rejects.toThrow(/untrusted serviceUrl/);
   });
 });

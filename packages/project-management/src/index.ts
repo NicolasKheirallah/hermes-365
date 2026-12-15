@@ -2,11 +2,17 @@ export {
   HermesCliBridge,
   parseHermesProjectList,
   parseHermesKanbanBoards,
+  parseHermesKanbanBoardsJson,
+  parseHermesProjectShow,
   parseHermesKanbanTasks,
+  parseHermesKanbanTasksJson,
+  parseHermesKanbanAssigneesJson,
   type CommandRunner,
   type HermesProjectSummary,
+  type HermesProjectShow,
   type HermesKanbanBoardSummary,
   type HermesKanbanTask,
+  type HermesKanbanAssignee,
 } from "./hermes-cli-bridge.js";
 export {
   assertPathWithinRoot,
@@ -20,3 +26,11 @@ export {
   type DiscussionTurn,
   type DiscussionResult,
 } from "./discussion-orchestrator.js";
+export {
+  KanbanChangeWatcher,
+  kanbanStatsFingerprint,
+  type KanbanBoardWatcher,
+  type KanbanChangeEvent,
+  type KanbanStatsFetcher,
+  type KanbanWatcherState,
+} from "./kanban-change-watcher.js";

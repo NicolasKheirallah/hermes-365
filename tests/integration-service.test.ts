@@ -58,13 +58,14 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
             summary: "Push branch feature/phase-1",
             resource_target: "origin/feature/phase-1",
             risk_level: "high",
-          })}\n\n`
+          })}\n\n`,
         );
         res.write(
           `event: completed\ndata: ${JSON.stringify({
             type: "completed",
-            output_text: "<think>hidden</think>Chief of Staff briefed the portfolio. Key: sk-proj-123456789012345678901234",
-          })}\n\n`
+            output_text:
+              "<think>hidden</think>Chief of Staff briefed the portfolio. Key: sk-proj-123456789012345678901234",
+          })}\n\n`,
         );
         res.end();
         return;
@@ -117,6 +118,7 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
     const proactiveSender: ProactiveSender = {
       async send(msg) {
         proactiveMessages.push(msg);
+        return { activityId: null };
       },
     };
 
@@ -141,6 +143,8 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
         tunnelProvider: "tailscale",
         maxConcurrentRuns: 3,
         approvalTtlSeconds: 3600,
+        trustProxy: false,
+        logLevel: "info",
       },
       store,
       hermesClient,
@@ -227,7 +231,8 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
       approvals: Array<{ id: string; nonce: string }>;
     };
     expect(pendingData.approvals).toHaveLength(1);
-    const pending = pendingData.approvals[0]!;
+    const pending = pendingData.approvals[0];
+    if (!pending) throw new Error("expected one pending approval");
 
     const decideRes = await fetch(`${integrationUrl}/api/v1/approvals/${pending.id}/decide`, {
       method: "POST",

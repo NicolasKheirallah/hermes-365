@@ -9,3 +9,4 @@ Contributions are welcome under the Microsoft 365 & Power Platform Community (Pn
 3. **Follow Fluent UI v9 and WCAG 2.2 AA:** Use `@fluentui/react-components` semantic tokens synced to Teams Light, Dark, and High-Contrast themes.
 4. **Support macOS and Windows:** Keep Node.js code cross-platform (use `node:path` and `node:os` rather than hardcoded Unix paths), and provide PowerShell equivalents for shell scripts.
 5. **Run all checks before opening a PR:** Run `pnpm build`, `pnpm test`, and (on macOS) `cd apps/macos && swift test`. Clearly distinguish mocked tests from live M365 tenant checks.
+6. **Keep dependency licenses allowlisted:** Both CI jobs run `node scripts/check-licenses.mjs` (deny-by-default) after the audit step. A new license string in the dependency tree fails the build until a human reviews it and extends the allowlist in that script. Run it locally with `pnpm licenses:check`.

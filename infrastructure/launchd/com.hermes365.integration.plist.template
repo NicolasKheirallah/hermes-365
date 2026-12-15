@@ -6,9 +6,14 @@
   <string>com.hermes365.integration</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/opt/homebrew/bin/node</string>
+    <string>__NODE_PATH__</string>
+    <string>--env-file=/ABSOLUTE/PATH/TO/hermes365/.env</string>
     <string>/ABSOLUTE/PATH/TO/hermes365/services/integration/dist/index.js</string>
   </array>
+  <key>WorkingDirectory</key>
+  <string>/ABSOLUTE/PATH/TO/hermes365</string>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>

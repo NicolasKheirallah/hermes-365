@@ -1,4 +1,14 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+  type Dirent,
+} from "node:fs";
 import { basename, extname, join, resolve, sep } from "node:path";
 
 export interface MemoryFileDto {
@@ -21,8 +31,27 @@ export interface ArtifactSummaryDto {
 }
 
 const ALLOWED_MEMORY_FILES = new Set(["MEMORY.md", "USER.md"]);
-const PREVIEWABLE_EXTENSIONS = new Set([".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".log", ".ts", ".js", ".py", ".html", ".css"]);
-const SECRET_FILENAME_RE = /(^\.env$|^\.env\.|^auth\.json$|secret|token|credential|key\.pem|\.p12$)/i;
+const PREVIEWABLE_EXTENSIONS = new Set([
+  ".md",
+  ".txt",
+  ".json",
+  ".yaml",
+  ".yml",
+  ".csv",
+  ".log",
+  ".ts",
+  ".js",
+  ".py",
+  ".html",
+  ".css",
+]);
+/**
+ * Basenames that must never be read/exposed (.env*, auth.json, secret/token/
+ * credential/key material). Shared with the integration service's file guards
+ * so the Kanban attachment/board-transfer paths enforce the same denylist the
+ * profile/memory scanners rely on.
+ */
+export const SECRET_FILENAME_RE = /(^\.env$|^\.env\.|^auth\.json$|secret|token|credential|key\.pem|\.p12$)/i;
 
 function safeSlug(slug: string): boolean {
   return /^[a-zA-Z0-9._-]+$/.test(slug);
@@ -32,10 +61,7 @@ function safeSlug(slug: string): boolean {
  * Reads safe Hermes memory files (MEMORY.md, USER.md) for a profile and global ~/.hermes/memories/.
  * Never accesses .env, auth.json, or vault/.
  */
-export function readHermesMemories(options: {
-  hermesHome: string;
-  profileSlug: string;
-}): MemoryFileDto[] {
+export function readHermesMemories(options: { hermesHome: string; profileSlug: string }): MemoryFileDto[] {
   if (!safeSlug(options.profileSlug)) return [];
   const results: MemoryFileDto[] = [];
 
@@ -44,9 +70,17 @@ export function readHermesMemories(options: {
     { dir: resolve(options.hermesHome, "memories"), scope: "global" },
   ];
 
+  const realHome = (() => {
+    try {
+      return realpathSync(options.hermesHome);
+    } catch {
+      return null;
+    }
+  })();
   for (const root of roots) {
     if (!existsSync(root.dir)) continue;
     const realRoot = realpathSync(root.dir);
+    if (!realHome || !realRoot.startsWith(realHome + sep)) continue;
     for (const fileName of ALLOWED_MEMORY_FILES) {
       const candidate = join(root.dir, fileName);
       if (!existsSync(candidate)) continue;
@@ -89,8 +123,12 @@ export function writeHermesMemory(options: {
   const memDir = resolve(profileDir, "memories");
   mkdirSync(memDir, { recursive: true });
   const realMemDir = realpathSync(memDir);
+  // A symlinked memories/ directory must not silently redirect writes outside the profile.
+  if (!realMemDir.startsWith(realpathSync(profileDir) + sep)) return null;
   const target = resolve(realMemDir, options.fileName);
   if (!target.startsWith(realMemDir + sep)) return null;
+  // Refuse to follow a planted symlink at the final component.
+  if (existsSync(target) && lstatSync(target).isSymbolicLink()) return null;
 
   writeFileSync(target, options.content, "utf8");
   const stat = statSync(target);
@@ -107,11 +145,11 @@ function scanArtifactsDir(
   rootDir: string,
   scope: "profile" | "global",
   profileSlug: string | null,
-  depth = 0
+  depth = 0,
 ): ArtifactSummaryDto[] {
   if (!existsSync(rootDir) || depth > 2) return [];
   const items: ArtifactSummaryDto[] = [];
-  let entries;
+  let entries: Dirent[];
   try {
     entries = readdirSync(rootDir, { withFileTypes: true });
   } catch {
@@ -152,21 +190,33 @@ function scanArtifactsDir(
 /**
  * Lists safe artifacts from ~/.hermes/artifacts/ and ~/.hermes/profiles/<slug>/artifacts/.
  */
-export function discoverHermesArtifacts(options: {
-  hermesHome: string;
-  profileSlug?: string;
-}): ArtifactSummaryDto[] {
+export function discoverHermesArtifacts(options: { hermesHome: string; profileSlug?: string }): ArtifactSummaryDto[] {
   const results: ArtifactSummaryDto[] = [];
+  const realHome = (() => {
+    try {
+      return realpathSync(options.hermesHome);
+    } catch {
+      return null;
+    }
+  })();
+  const underHome = (dir: string) => {
+    if (!realHome || !existsSync(dir)) return false;
+    try {
+      return realpathSync(dir).startsWith(realHome + sep);
+    } catch {
+      return false;
+    }
+  };
   if (options.profileSlug && safeSlug(options.profileSlug)) {
-    results.push(
-      ...scanArtifactsDir(
-        resolve(options.hermesHome, "profiles", options.profileSlug, "artifacts"),
-        "profile",
-        options.profileSlug
-      )
-    );
+    const profileDir = resolve(options.hermesHome, "profiles", options.profileSlug, "artifacts");
+    if (underHome(profileDir)) {
+      results.push(...scanArtifactsDir(profileDir, "profile", options.profileSlug));
+    }
   }
-  results.push(...scanArtifactsDir(resolve(options.hermesHome, "artifacts"), "global", null));
+  const globalDir = resolve(options.hermesHome, "artifacts");
+  if (underHome(globalDir)) {
+    results.push(...scanArtifactsDir(globalDir, "global", null));
+  }
   return results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
@@ -197,6 +247,11 @@ export function readHermesArtifactContent(options: {
 
   if (!existsSync(rootDir)) return null;
   const realRoot = realpathSync(rootDir);
+  try {
+    if (!realRoot.startsWith(realpathSync(options.hermesHome) + sep)) return null;
+  } catch {
+    return null;
+  }
 
   const findFile = (dir: string, depth = 0): string | null => {
     if (depth > 2) return null;

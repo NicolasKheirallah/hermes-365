@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import {
   Badge,
   Button,
@@ -10,10 +9,11 @@ import {
   DialogSurface,
   DialogTitle,
   Divider,
+  Dropdown,
   Input,
   makeStyles,
+  Option,
   Spinner,
-  Subtitle1,
   Tab,
   TabList,
   Text,
@@ -24,25 +24,31 @@ import {
   ArrowDownloadRegular,
   BranchRegular,
   DeleteRegular,
+  DocumentRegular,
   PeopleTeamRegular,
   SettingsRegular,
-  TaskListSquareLtrRegular,
 } from "@fluentui/react-icons";
 import type { AgentProfile, ProjectContext } from "@hermes365/contracts";
-import type {
-  DiscussionResultDto,
-  Hermes365ApiClient,
-  KanbanTaskDto,
-} from "../api/client.js";
+import { EmptyState, MarkdownContent, PageHeader } from "@hermes365/ui";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { DiscussionResultDto, Hermes365ApiClient } from "../api/client.js";
 
 const useStyles = makeStyles({
   page: {
     display: "flex",
     flexDirection: "column",
-    gap: "20px",
-    padding: "24px 32px 32px",
+    gap: "24px",
+    // B8: fluid horizontal padding so the page never overflows a 375px pane;
+    // only the Kanban columns scroll internally.
+    padding: "24px clamp(16px, 4vw, 32px) 40px",
     maxWidth: "1160px",
+    "@media (min-width: 1600px)": {
+      maxWidth: "none",
+    },
+    width: "100%",
+    boxSizing: "border-box",
     margin: "0 auto",
+    fontVariantNumeric: "tabular-nums",
   },
   header: {
     display: "flex",
@@ -53,45 +59,149 @@ const useStyles = makeStyles({
     paddingBottom: "16px",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
   },
-  grid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))",
-    gap: "12px",
+  eyebrow: {
+    color: tokens.colorBrandForeground1,
+    fontWeight: tokens.fontWeightSemibold,
+    letterSpacing: "0.08em",
+    fontSize: "11px",
+    lineHeight: "16px",
+    textTransform: "uppercase",
   },
-  card: {
-    padding: "14px 16px",
-    borderRadius: tokens.borderRadiusLarge,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    backgroundColor: tokens.colorNeutralBackground2,
-    color: tokens.colorNeutralForeground1,
-    fontFamily: tokens.fontFamilyBase,
+  tabular: {
+    fontVariantNumeric: "tabular-nums",
+  },
+  target44: {
+    minHeight: "44px",
+  },
+  portfolioList: {
     display: "flex",
     flexDirection: "column",
-    gap: "6px",
+    borderTop: `1px solid ${tokens.colorNeutralStroke1}`,
+  },
+  portfolioHead: {
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1.6fr) minmax(120px, 1fr) minmax(110px, 0.7fr) auto",
+    gap: "16px",
+    alignItems: "center",
+    padding: "8px 12px",
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    "@media (max-width: 720px)": {
+      display: "none",
+    },
+  },
+  projectRow: {
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1.6fr) minmax(120px, 1fr) minmax(110px, 0.7fr) auto",
+    gap: "16px",
+    alignItems: "center",
+    width: "100%",
+    minHeight: "56px",
+    boxSizing: "border-box",
+    padding: "14px 12px",
+    border: "none",
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: "transparent",
+    color: tokens.colorNeutralForeground1,
+    fontFamily: tokens.fontFamilyBase,
     cursor: "pointer",
     textAlign: "left",
-    transitionProperty: "background-color, border-color, box-shadow",
-    transitionDuration: "120ms",
+    transitionProperty: "transform, opacity",
+    transitionDuration: "160ms",
+    transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
     ":hover": {
       backgroundColor: tokens.colorNeutralBackground1Hover,
-      boxShadow: tokens.shadow4,
     },
     ":focus-visible": {
       outlineStyle: "solid",
       outlineWidth: "2px",
       outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "-2px",
+    },
+    "@media (max-width: 720px)": {
+      gridTemplateColumns: "minmax(0, 1fr) auto",
     },
   },
-  cardSelected: {
-    border: `1px solid ${tokens.colorBrandStroke1}`,
-    backgroundColor: tokens.colorNeutralBackground1Selected,
-    color: tokens.colorNeutralForeground1,
-    boxShadow: tokens.shadow4,
+  projectRowSelected: {
+    // Outline-style selection (contrast-safe in HC where the Selected fill
+    // token flips to cyan under white text); name carries semibold weight.
+    backgroundColor: tokens.colorNeutralBackground1,
+    boxShadow: `inset 0 0 0 1px ${tokens.colorBrandStroke1}`,
+  },
+  projectNameCell: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "2px",
+    minWidth: 0,
+  },
+  ellipsisText: {
+    display: "block",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  metaCell: {
+    minWidth: 0,
+    "@media (max-width: 720px)": {
+      display: "none",
+    },
+  },
+  statusCell: {
+    display: "flex",
+    justifyContent: "flex-end",
+  },
+  selectedTitleWrap: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "4px",
+    minWidth: 0,
+  },
+  tabScroll: {
+    overflowX: "auto",
+    maxWidth: "100%",
+    minWidth: 0,
+    maskImage: "linear-gradient(to right, black calc(100% - 48px), transparent)",
+    WebkitMaskImage: "linear-gradient(to right, black calc(100% - 48px), transparent)",
+    // Narrow panes: wrap tabs to two rows instead of clipping the last tab
+    // mid-word behind the fade (measured at 375px).
+    "@media (max-width: 560px)": {
+      overflowX: "visible",
+      maskImage: "none",
+      WebkitMaskImage: "none",
+      "& [role='tablist']": { flexWrap: "wrap" },
+    },
+    // 36px target floor for small TabList tabs (measured 32px in a11y audit)
+    "& [role='tab']": { minHeight: "36px" },
+  },
+  errorBanner: {
+    padding: "12px 16px",
+    borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorPaletteRedBackground1,
+    border: `1px solid ${tokens.colorPaletteRedBorder1}`,
+    color: tokens.colorPaletteRedForeground1,
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px",
+  },
+  noticeBanner: {
+    padding: "10px 14px",
+    borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorNeutralBackground2,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    color: tokens.colorNeutralForeground2,
+  },
+  fieldLabel: {
+    display: "block",
+    color: tokens.colorNeutralForeground2,
+    fontWeight: tokens.fontWeightSemibold,
+    marginBottom: "2px",
   },
   columns: {
     display: "flex",
-    gap: "12px",
+    gap: "16px",
     overflowX: "auto",
+    maxWidth: "100%",
+    boxSizing: "border-box",
+    scrollbarGutter: "stable",
     paddingBottom: "8px",
     alignItems: "flex-start",
   },
@@ -99,22 +209,101 @@ const useStyles = makeStyles({
     minWidth: "248px",
     maxWidth: "280px",
     flex: "0 0 256px",
+    // Ultrawide: let the seven status columns stretch to fill the 1440px
+    // page (equal 1fr tracks) instead of leaving dead space at the right.
+    "@media (min-width: 1600px)": {
+      flex: "1 1 0",
+      minWidth: "0px",
+      maxWidth: "none",
+    },
     maxHeight: "62vh",
     overflowY: "auto",
-    padding: "10px",
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    padding: "12px 4px",
+    backgroundColor: "transparent",
+    borderTop: `1px solid ${tokens.colorNeutralStroke1}`,
     display: "flex",
     flexDirection: "column",
     gap: "8px",
+    boxSizing: "border-box",
+  },
+  colHeader: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: "8px",
+    padding: "0px 4px 8px",
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
+  colEmpty: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "4px",
+    padding: "12px 4px",
+  },
+  docRow: {
+    padding: "12px 4px",
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    color: tokens.colorNeutralForeground1,
+    minWidth: 0,
+    overflowWrap: "anywhere",
+  },
+  discussionDoc: {
+    display: "flex",
+    flexDirection: "column",
+    maxWidth: "860px",
+    width: "100%",
+    boxSizing: "border-box",
+  },
+  synthesisBlock: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px",
+    padding: "16px 4px",
+    borderBottom: `1px solid ${tokens.colorNeutralStroke1}`,
+  },
+  diffPre: {
+    marginTop: "8px",
+    maxHeight: "320px",
+    overflow: "auto",
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+    fontSize: "12px",
+    lineHeight: tokens.lineHeightBase200,
+    fontFamily: tokens.fontFamilyMonospace,
+    padding: "12px",
+    backgroundColor: tokens.colorNeutralBackground2,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderRadius: tokens.borderRadiusMedium,
   },
   taskRow: {
-    padding: "10px 12px",
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    padding: "8px 4px",
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: "transparent",
     color: tokens.colorNeutralForeground1,
+    minWidth: 0,
+    overflowWrap: "anywhere",
+  },
+  taskTitleButton: {
+    border: "none",
+    background: "transparent",
+    color: "inherit",
+    padding: "4px 2px",
+    minHeight: "36px",
+    display: "block",
+    fontFamily: tokens.fontFamilyBase,
+    textAlign: "left",
+    cursor: "pointer",
+    width: "100%",
+    boxSizing: "border-box",
+    ":focus-visible": {
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+      outlineColor: tokens.colorStrokeFocus2,
+      outlineOffset: "-2px",
+      borderRadius: tokens.borderRadiusSmall,
+    },
+  },
+  taskActionButton: {
+    minHeight: "36px",
   },
   subtle: {
     color: tokens.colorNeutralForeground3,
@@ -126,6 +315,9 @@ export interface ProjectsViewProps {
   agents: AgentProfile[];
   api: Hermes365ApiClient;
   onRefreshProjects: () => void;
+  /** Shared App-level selection (null = first project). */
+  selectedProjectId: string | null;
+  onSelectProject: (id: string | null) => void;
 }
 
 export function ProjectsView({
@@ -133,60 +325,211 @@ export function ProjectsView({
   agents,
   api,
   onRefreshProjects,
+  selectedProjectId,
+  onSelectProject,
 }: ProjectsViewProps) {
   const styles = useStyles();
-  const [selectedId, setSelectedId] = useState<string | null>(projects[0]?.id ?? null);
-  const [subTab, setSubTab] = useState<"kanban" | "discussion" | "worktrees" | "settings">("kanban");
-  const [tasks, setTasks] = useState<KanbanTaskDto[]>([]);
+  const selectedId = selectedProjectId;
+  const setSelectedId = onSelectProject;
+  const [subTab, setSubTab] = useState<"discussion" | "worktrees" | "deliverables" | "settings">("discussion");
   const [worktrees, setWorktrees] = useState<Array<Record<string, unknown>>>([]);
+  const [newWorktreeBranch, setNewWorktreeBranch] = useState("");
+  const [worktreeDiffs, setWorktreeDiffs] = useState<Record<string, string>>({});
+  const [worktreeExpanded, setWorktreeExpanded] = useState<Record<string, boolean>>({});
+  const [worktreeMsg, setWorktreeMsg] = useState<string | null>(null);
   const [savedDiscussions, setSavedDiscussions] = useState<
-    Array<{ id: string; topic: string; participants: string[]; turns: Array<{ profileSlug: string; output: string }>; createdAt: string }>
+    Array<{
+      id: string;
+      topic: string;
+      participants: string[];
+      turns: Array<{ profileSlug: string; output: string }>;
+      synthesis?: string;
+      createdAt: string;
+    }>
   >([]);
-  const [activeTask, setActiveTask] = useState<KanbanTaskDto | null>(null);
-  const [taskComment, setTaskComment] = useState("");
-  const [taskAssignee, setTaskAssignee] = useState("");
-  const [taskActionMsg, setTaskActionMsg] = useState<string | null>(null);
-  const [plannerPlanId, setPlannerPlanId] = useState("");
-  const [plannerBucketId, setPlannerBucketId] = useState("");
-  const [newTaskTitle, setNewTaskTitle] = useState("");
-  const [swarmGoal, setSwarmGoal] = useState("");
+  const [spSites, setSpSites] = useState<Array<{ id: string; displayName: string; webUrl: string }>>([]);
+  const [spSitesStatus, setSpSitesStatus] = useState<"idle" | "loading" | "loaded" | "failed">("idle");
+  // In-flight guards: inputs clear only on success, so without these a
+  // second click re-posts the identical mutation.
+  const [worktreeCreating, setWorktreeCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardName, setWizardName] = useState("");
+  const [wizardDescription, setWizardDescription] = useState("");
+  const [wizardRepo, setWizardRepo] = useState("");
+  const [wizardSharePoint, setWizardSharePoint] = useState("");
+  const [wizardChief, setWizardChief] = useState("chief-of-staff");
+  const [wizardMsg, setWizardMsg] = useState<string | null>(null);
 
   const [editGitRepo, setEditGitRepo] = useState("");
+  const [editBoard, setEditBoard] = useState("");
+  const [kanbanBoards, setKanbanBoards] = useState<Array<{ slug: string; name: string }>>([]);
   const [editSharePointSite, setEditSharePointSite] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editPolicy, setEditPolicy] = useState<"strict" | "standard" | "high_autonomy">("standard");
   const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
+  const [confirmingDeleteProject, setConfirmingDeleteProject] = useState(false);
 
+  const [discussionError, setDiscussionError] = useState<string | null>(null);
   const [topic, setTopic] = useState("");
-  const [selectedAgents, setSelectedAgents] = useState<string[]>(
-    agents.slice(0, 2).map((a) => a.slug)
-  );
+  const [selectedAgents, setSelectedAgents] = useState<string[]>(agents.slice(0, 2).map((a) => a.slug));
   const [discussing, setDiscussing] = useState(false);
+  const discussionAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => discussionAbortRef.current?.abort(), []);
+  const [liveTurns, setLiveTurns] = useState<DiscussionResultDto["turns"]>([]);
+  const [postMsg, setPostMsg] = useState<string | null>(null);
   const [discussionResult, setDiscussionResult] = useState<DiscussionResultDto | null>(null);
 
   const selectedProject = projects.find((p) => p.id === selectedId) ?? projects[0] ?? null;
 
+  // Mutation reloads capture the project at click time; if the user switches
+  // projects while one is in flight, its result must not overwrite the newly
+  // selected project's board/worktrees/discussions.
+  const selectedProjectIdRef = useRef<string | null>(null);
+  selectedProjectIdRef.current = selectedProject?.id ?? null;
+  const applyForProject = (pid: string, apply: () => void) => {
+    if (selectedProjectIdRef.current === pid) apply();
+  };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally keyed by project id only, since the selectedProject object identity changes on every data refresh and must not retrigger loads or reset in-progress settings edits
   useEffect(() => {
     if (!selectedProject) return;
+    // Cancellation guard: rapid project switches must not let a slower
+    // earlier response overwrite the newly selected project's data.
+    let cancelled = false;
+    // Discussion state is per-project: abort any in-flight stream and clear
+    // results so project A's synthesis can never be posted to project B's
+    // bound Teams channel (handlePostDiscussion uses the current project).
+    discussionAbortRef.current?.abort();
+    discussionAbortRef.current = null;
+    setLiveTurns([]);
+    setDiscussionResult(null);
+    setPostMsg(null);
+    setDiscussionError(null);
     setEditGitRepo(selectedProject.gitRepoPath ?? "");
+    setEditBoard(selectedProject.hermesKanbanBoard ?? "");
     setEditSharePointSite(selectedProject.sharepointSiteId ?? "");
     setEditDescription(selectedProject.description ?? "");
     setEditPolicy(selectedProject.approvalPolicy);
     setSettingsMsg(null);
     void api
-      .getProjectKanban(selectedProject.id)
-      .then((res) => setTasks(res.tasks))
-      .catch(() => setTasks([]));
-    void api
       .listProjectWorktrees(selectedProject.id)
-      .then(setWorktrees)
-      .catch(() => setWorktrees([]));
+      .then((res) => {
+        if (!cancelled) setWorktrees(res);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setWorktrees([]);
+        setWorktreeMsg(e instanceof Error ? e.message : "Could not load worktrees.");
+      });
     void api
       .listProjectDiscussions(selectedProject.id)
-      .then(setSavedDiscussions)
-      .catch(() => setSavedDiscussions([]));
+      .then((res) => {
+        if (!cancelled) setSavedDiscussions(res);
+      })
+      .catch(() => {
+        if (!cancelled) setSavedDiscussions([]);
+      });
+    void api
+      .listKanbanBoards(selectedProject.id)
+      .then((res) => {
+        if (!cancelled) setKanbanBoards(res);
+      })
+      .catch(() => {
+        if (!cancelled) setKanbanBoards([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [api, selectedProject?.id]);
+
+  // Deliverables tab: lazily load each worktree's diff stat/diff on first
+  // open so the tab can summarize changed files per worktree. Shares the
+  // worktreeDiffs cache with the Worktrees tab toggles.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: worktreeDiffs is read as a cache check, intentionally not a trigger
+  useEffect(() => {
+    if (subTab !== "deliverables" || !selectedProject || worktrees.length === 0) return;
+    let cancelled = false;
+    for (const wt of worktrees) {
+      const treePath = String(wt.path ?? wt.dir ?? "");
+      if (!treePath || worktreeDiffs[treePath] !== undefined) continue;
+      void api
+        .getWorktreeDiff(selectedProject.id, treePath)
+        .then((res) => {
+          if (!cancelled) {
+            setWorktreeDiffs((prev) =>
+              prev[treePath] !== undefined ? prev : { ...prev, [treePath]: `${res.stat}\n${res.status}\n${res.diff}` },
+            );
+          }
+        })
+        .catch(() => {
+          if (!cancelled)
+            setWorktreeDiffs((prev) => (prev[treePath] !== undefined ? prev : { ...prev, [treePath]: "" }));
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab, selectedProject?.id, worktrees, api]);
+
+  const loadSharePointSites = () => {
+    setSpSitesStatus("loading");
+    void api
+      .listSharePointSites()
+      .then((sites) => {
+        setSpSites(sites);
+        setSpSitesStatus("loaded");
+      })
+      .catch(() => setSpSitesStatus("failed"));
+  };
+
+  // SharePoint site picker shared by the wizard + settings forms: a Dropdown
+  // once sites load, the manual ID Input always remains as fallback/paste path.
+  const renderSharePointSiteField = (value: string, setValue: (v: string) => void, inputLabel: string): ReactNode => (
+    <>
+      {spSites.length > 0 && (
+        <Dropdown
+          aria-label="SharePoint site"
+          value={spSites.find((s) => s.id === value)?.displayName ?? value}
+          selectedOptions={value ? [value] : []}
+          onOptionSelect={(_ev, data) => setValue(String(data.optionValue ?? ""))}
+          placeholder="Choose a SharePoint site…"
+          style={{ width: "100%", marginBottom: "8px" }}
+        >
+          {spSites.map((s) => (
+            <Option key={s.id} value={s.id} text={s.displayName || s.webUrl || s.id}>
+              {s.displayName || s.webUrl || s.id}
+            </Option>
+          ))}
+        </Dropdown>
+      )}
+      <Input
+        style={{ width: "100%", minHeight: "44px" }}
+        aria-label={inputLabel}
+        placeholder="Paste the SharePoint site ID, or leave empty"
+        value={value}
+        onChange={(_ev, d) => setValue(d.value)}
+      />
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "6px", flexWrap: "wrap" }}>
+        <Button
+          size="small"
+          appearance="subtle"
+          disabled={spSitesStatus === "loading"}
+          onClick={() => loadSharePointSites()}
+        >
+          {spSitesStatus === "loading" ? "Loading sites…" : "Browse SharePoint sites"}
+        </Button>
+        {spSitesStatus === "failed" && (
+          <Caption1 className={styles.subtle}>
+            Couldn't load sites. Connect Microsoft 365 in Knowledge, or paste a site ID.
+          </Caption1>
+        )}
+        {spSitesStatus === "loaded" && spSites.length === 0 && (
+          <Caption1 className={styles.subtle}>No sites found for this account. Paste a site ID instead.</Caption1>
+        )}
+      </div>
+    </>
+  );
 
   const handleImport = async () => {
     setImporting(true);
@@ -198,76 +541,255 @@ export function ProjectsView({
     }
   };
 
+  const handlePostDiscussion = async (discussionId: string) => {
+    if (!selectedProject) return;
+    setPostMsg(null);
+    try {
+      await api.postDiscussionToChannel(selectedProject.id, discussionId);
+      setPostMsg("Synthesis posted to the bound Teams channel.");
+    } catch (e) {
+      setPostMsg(e instanceof Error ? e.message : "Could not post to the Teams channel.");
+    }
+  };
+
   const handleRunDiscussion = async () => {
     if (!selectedProject || !topic.trim() || selectedAgents.length < 2) return;
     setDiscussing(true);
+    setDiscussionError(null);
+    setLiveTurns([]);
+    setDiscussionResult(null);
+    const controller = new AbortController();
+    discussionAbortRef.current = controller;
     try {
-      const res = await api.runProjectDiscussion(selectedProject.id, {
-        topic: topic.trim(),
-        participants: selectedAgents,
-        rounds: 1,
-      });
+      const res = await api.runProjectDiscussionStream(
+        selectedProject.id,
+        {
+          topic: topic.trim(),
+          participants: selectedAgents,
+          rounds: 1,
+        },
+        (turn) => setLiveTurns((prev) => [...prev, turn]),
+        controller.signal,
+      );
       setDiscussionResult(res);
-      void api.listProjectDiscussions(selectedProject.id).then(setSavedDiscussions).catch(() => undefined);
+      void api
+        .listProjectDiscussions(selectedProject.id)
+        .then((res) => applyForProject(selectedProject.id, () => setSavedDiscussions(res)))
+        .catch(() => undefined);
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        setDiscussionError(e instanceof Error ? e.message : "Discussion failed.");
+      }
     } finally {
       setDiscussing(false);
     }
   };
 
   const toggleParticipant = (slug: string) => {
-    setSelectedAgents((prev) =>
-      prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev, slug].slice(0, 6)
-    );
+    setSelectedAgents((prev) => (prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev, slug].slice(0, 6)));
   };
 
-  const statuses = ["todo", "scheduled", "ready", "in_progress", "review", "blocked", "done"];
+  const agentDisplayName = (slug: string) => agents.find((a) => a.slug === slug)?.displayName ?? slug;
+  const formatProjectDate = (iso: string) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime())
+      ? "—"
+      : d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  };
 
   return (
     <div className={styles.page}>
-      <div className={styles.header}>
-        <div>
-          <Subtitle1 as="h1">Projects ({projects.length})</Subtitle1>
-          <div>
-            <Caption1 className={styles.subtle}>
-              Isolated project contexts bound to native Hermes Kanban boards and Git worktrees.
-            </Caption1>
-          </div>
-        </div>
-        <Button
-          appearance="secondary"
-          icon={<ArrowDownloadRegular />}
-          disabled={importing}
-          onClick={() => void handleImport()}
-        >
-          {importing ? "Importing..." : "Import Existing Hermes Projects"}
-        </Button>
-      </div>
+      <PageHeader
+        eyebrow="Portfolio"
+        title={`Projects (${projects.length})`}
+        titleAccent="Projects"
+        subtitle="Each project is bound to its own Hermes board, agents, and worktrees. Files are never moved."
+        actions={
+          <>
+            <Button appearance="primary" className={styles.target44} onClick={() => setWizardOpen(true)}>
+              New Project
+            </Button>
+            <Button
+              appearance="secondary"
+              className={styles.target44}
+              icon={<ArrowDownloadRegular />}
+              disabled={importing}
+              onClick={() => void handleImport()}
+            >
+              {importing ? "Importing..." : "Import Existing Hermes Projects"}
+            </Button>
+          </>
+        }
+      />
+
+      <Dialog open={wizardOpen} onOpenChange={(_ev, d) => !d.open && setWizardOpen(false)}>
+        <DialogSurface style={{ maxWidth: "560px", width: "92vw" }}>
+          <DialogBody>
+            <DialogTitle>New Project</DialogTitle>
+            <DialogContent style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+              <Caption1 className={styles.subtle}>
+                Give the project a name and a short description. You can bind a Git repository and a SharePoint site now
+                or later in Settings. Files are never moved.
+              </Caption1>
+              <div>
+                <Caption1 className={styles.fieldLabel}>Project name</Caption1>
+                <Input
+                  style={{ width: "100%", minHeight: "44px" }}
+                  aria-label="Project name"
+                  placeholder="e.g. Atlas website redesign"
+                  value={wizardName}
+                  onChange={(_ev, d) => setWizardName(d.value)}
+                />
+              </div>
+              <div>
+                <Caption1 className={styles.fieldLabel}>What is this project about?</Caption1>
+                <Textarea
+                  aria-label="Project description"
+                  placeholder="e.g. Redesign the customer portal and launch in March"
+                  value={wizardDescription}
+                  onChange={(_ev, d) => setWizardDescription(d.value)}
+                />
+              </div>
+              <div>
+                <Caption1 className={styles.fieldLabel}>Git repository folder (optional)</Caption1>
+                <Input
+                  style={{ width: "100%", minHeight: "44px" }}
+                  aria-label="Git repository path"
+                  placeholder="e.g. /Users/you/projects/atlas"
+                  value={wizardRepo}
+                  onChange={(_ev, d) => setWizardRepo(d.value)}
+                />
+              </div>
+              <div>
+                <Caption1 className={styles.fieldLabel}>SharePoint site (optional)</Caption1>
+                {renderSharePointSiteField(wizardSharePoint, setWizardSharePoint, "SharePoint site ID")}
+              </div>
+              <div>
+                <Caption1 className={styles.fieldLabel}>Lead agent</Caption1>
+                <Input
+                  style={{ width: "100%", minHeight: "44px" }}
+                  aria-label="Chief agent slug"
+                  placeholder="e.g. chief-of-staff"
+                  value={wizardChief}
+                  onChange={(_ev, d) => setWizardChief(d.value)}
+                />
+              </div>
+              {wizardMsg && (
+                <Text size={300} role="status" style={{ color: tokens.colorPaletteRedForeground1 }}>
+                  {wizardMsg}
+                </Text>
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button appearance="secondary" onClick={() => setWizardOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                appearance="primary"
+                disabled={!wizardName.trim()}
+                onClick={() => {
+                  const slug =
+                    wizardName
+                      .trim()
+                      .toLowerCase()
+                      .replace(/[^a-z0-9-]+/g, "-")
+                      .replace(/^-+|-+$/g, "")
+                      .slice(0, 128) || "project";
+                  void api
+                    .upsertProject({
+                      slug,
+                      name: wizardName.trim(),
+                      description: wizardDescription.trim(),
+                      gitRepoPath: wizardRepo.trim() || null,
+                      sharepointSiteId: wizardSharePoint.trim() || null,
+                      chiefAgentSlug: wizardChief.trim() || "chief-of-staff",
+                    })
+                    .then((created) => {
+                      setWizardOpen(false);
+                      setWizardName("");
+                      setWizardDescription("");
+                      setWizardRepo("");
+                      setWizardSharePoint("");
+                      onRefreshProjects();
+                      setSelectedId(created.id);
+                    })
+                    .catch((e) => setWizardMsg(e instanceof Error ? e.message : "Could not create the project."));
+                }}
+              >
+                Create Project
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
 
       {projects.length === 0 ? (
-        <Caption1 className={styles.subtle}>
-          No projects registered yet. Click "Import Existing Hermes Projects" to bind your local Hermes workspaces without moving any files.
-        </Caption1>
+        <EmptyState
+          eyebrow="Nothing here yet"
+          title="No projects yet"
+          description="Import your existing Hermes projects to bind each workspace to its own board and worktrees. Files are never moved. Or create a new project to start from scratch."
+          action={
+            <Button appearance="primary" className={styles.target44} onClick={() => setWizardOpen(true)}>
+              New Project
+            </Button>
+          }
+        />
       ) : (
-        <div className={styles.grid}>
+        <div className={styles.portfolioList}>
+          <div className={styles.portfolioHead} aria-hidden="true">
+            <Caption1 className={styles.subtle} style={{ fontWeight: 600 }}>
+              Project
+            </Caption1>
+            <Caption1 className={styles.subtle} style={{ fontWeight: 600 }}>
+              Chief agent
+            </Caption1>
+            <Caption1 className={styles.subtle} style={{ fontWeight: 600 }}>
+              Updated
+            </Caption1>
+            <Caption1 className={styles.subtle} style={{ fontWeight: 600 }}>
+              Status
+            </Caption1>
+          </div>
           {projects.map((p) => (
             <button
               key={p.id}
               type="button"
-              className={`${styles.card} ${selectedProject?.id === p.id ? styles.cardSelected : ""}`}
-              onClick={() => setSelectedId(p.id)}
+              className={`${styles.projectRow} ${selectedProject?.id === p.id ? styles.projectRowSelected : ""}`}
+              aria-current={selectedProject?.id === p.id ? "true" : undefined}
+              onClick={() => {
+                setConfirmingDeleteProject(false);
+                setSelectedId(p.id);
+              }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <Text weight="semibold" size={300}>
+              <span className={styles.projectNameCell}>
+                <Text
+                  weight={selectedProject?.id === p.id ? "semibold" : "medium"}
+                  size={300}
+                  className={styles.ellipsisText}
+                  title={p.name}
+                >
                   {p.name}
                 </Text>
+                <Caption1 className={`${styles.subtle} ${styles.ellipsisText}`} title={p.description || p.slug}>
+                  {p.description || p.slug}
+                </Caption1>
+                <Caption1 className={`${styles.subtle} ${styles.ellipsisText}`}>
+                  Board: {p.hermesKanbanBoard ?? "unbound"} · {p.approvalPolicy}
+                </Caption1>
+              </span>
+              <span className={styles.metaCell}>
+                <span className={styles.ellipsisText} title={agentDisplayName(p.chiefAgentSlug)}>
+                  {agentDisplayName(p.chiefAgentSlug)}
+                </span>
+              </span>
+              <span className={`${styles.metaCell} ${styles.tabular}`}>
+                <span className={styles.ellipsisText}>{formatProjectDate(p.updatedAt)}</span>
+              </span>
+              <span className={styles.statusCell}>
                 <Badge appearance="tint" size="small">
-                  {p.approvalPolicy}
+                  {p.status}
                 </Badge>
-              </div>
-              <Caption1 className={styles.subtle}>{p.description || p.slug}</Caption1>
-              <Caption1 className={styles.subtle}>
-                Board: {p.hermesKanbanBoard ?? "default"} · Lead: {p.chiefAgentSlug}
-              </Caption1>
+              </span>
             </button>
           ))}
         </div>
@@ -277,172 +799,68 @@ export function ProjectsView({
         <>
           <Divider />
           <div className={styles.header}>
-            <Text weight="semibold" size={400}>
-              {selectedProject.name}
-            </Text>
-            <TabList
-              size="small"
-              selectedValue={subTab}
-              onTabSelect={(_ev, d) => setSubTab(d.value as "kanban" | "discussion" | "worktrees" | "settings")}
-              aria-label="Project sections"
-            >
-              <Tab value="kanban" icon={<TaskListSquareLtrRegular />}>
-                Kanban ({tasks.length})
-              </Tab>
-              <Tab value="discussion" icon={<PeopleTeamRegular />}>
-                Discussions ({savedDiscussions.length})
-              </Tab>
-              <Tab value="worktrees" icon={<BranchRegular />}>
-                Worktrees ({worktrees.length})
-              </Tab>
-              <Tab value="settings" icon={<SettingsRegular />}>
-                Settings
-              </Tab>
-            </TabList>
-          </div>
-
-          {subTab === "kanban" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              <div style={{ display: "flex", gap: "8px" }}>
-                <Input
-                  style={{ flex: 1 }}
-                  placeholder="Create a new native Hermes Kanban task..."
-                  aria-label="New Kanban task title"
-                  value={newTaskTitle}
-                  onChange={(_ev, d) => setNewTaskTitle(d.value)}
-                />
-                <Button
-                  appearance="primary"
-                  size="small"
-                  disabled={!newTaskTitle.trim()}
-                  onClick={() => {
-                    const title = newTaskTitle.trim();
-                    setNewTaskTitle("");
-                    void api
-                      .createKanbanTask(selectedProject.id, { title })
-                      .then(() => api.getProjectKanban(selectedProject.id))
-                      .then((res) => setTasks(res.tasks))
-                      .catch(() => undefined);
-                  }}
-                >
-                  Add Task
-                </Button>
-              </div>
-              <div style={{ display: "flex", gap: "8px" }}>
-                <Input
-                  style={{ flex: 1 }}
-                  placeholder="Launch a native Hermes Kanban Swarm (parallel workers -> verifier -> synthesizer)..."
-                  aria-label="Kanban Swarm goal"
-                  value={swarmGoal}
-                  onChange={(_ev, d) => setSwarmGoal(d.value)}
-                />
-                <Button
-                  appearance="secondary"
-                  size="small"
-                  disabled={!swarmGoal.trim()}
-                  onClick={() => {
-                    const goal = swarmGoal.trim();
-                    setSwarmGoal("");
-                    void api
-                      .launchKanbanSwarm(selectedProject.id, goal)
-                      .then(() => api.getProjectKanban(selectedProject.id))
-                      .then((res) => setTasks(res.tasks))
-                      .catch(() => undefined);
-                  }}
-                >
-                  Launch Swarm
-                </Button>
-              </div>
-              <div className={styles.columns}>
-              {statuses.map((st) => {
-                const colTasks = tasks.filter((t) => t.status === st);
-                return (
-                  <div key={st} className={styles.col}>
-                    <Text weight="semibold" size={200}>
-                      {st.toUpperCase()} ({colTasks.length})
-                    </Text>
-                    {colTasks.length === 0 ? (
-                      <Caption1 className={styles.subtle}>Empty</Caption1>
-                    ) : (
-                      colTasks.map((t) => (
-                        <div key={t.id} className={styles.taskRow}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveTask(t);
-                              setTaskAssignee(t.assignee ?? "");
-                              setTaskComment("");
-                              setTaskActionMsg(null);
-                            }}
-                            style={{
-                              border: "none",
-                              background: "transparent",
-                              color: "inherit",
-                              padding: 0,
-                              textAlign: "left",
-                              cursor: "pointer",
-                              width: "100%",
-                            }}
-                          >
-                            <Text size={200} weight="medium">
-                              {t.title}
-                            </Text>
-                          </button>
-                          {t.assignee && (
-                            <div>
-                              <Caption1 className={styles.subtle}>{t.assignee}</Caption1>
-                            </div>
-                          )}
-                          {t.status !== "done" && (
-                            <div style={{ display: "flex", gap: "4px", marginTop: "6px" }}>
-                              <Button
-                                size="small"
-                                appearance="subtle"
-                                onClick={() =>
-                                  void api
-                                    .transitionKanbanTask(selectedProject.id, t.id, "complete")
-                                    .then(() => api.getProjectKanban(selectedProject.id))
-                                    .then((res) => setTasks(res.tasks))
-                                    .catch(() => undefined)
-                                }
-                              >
-                                Done
-                              </Button>
-                              <Button
-                                size="small"
-                                appearance="subtle"
-                                onClick={() =>
-                                  void api
-                                    .transitionKanbanTask(selectedProject.id, t.id, "request-review")
-                                    .then(() => api.getProjectKanban(selectedProject.id))
-                                    .then((res) => setTasks(res.tasks))
-                                    .catch(() => undefined)
-                                }
-                              >
-                                Review
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                );
-              })}
-              </div>
+            <div className={styles.selectedTitleWrap}>
+              <Caption1 className={styles.eyebrow}>Selected project</Caption1>
+              <Text weight="semibold" size={400}>
+                {selectedProject.name}
+              </Text>
+              <Caption1 className={`${styles.subtle} ${styles.tabular}`}>
+                {selectedProject.status} · Board: {selectedProject.hermesKanbanBoard ?? "unbound"} · Chief:{" "}
+                {agentDisplayName(selectedProject.chiefAgentSlug)} · Updated{" "}
+                {formatProjectDate(selectedProject.updatedAt)}
+              </Caption1>
+              {selectedProject.description && (
+                <Caption1 className={styles.subtle}>{selectedProject.description}</Caption1>
+              )}
             </div>
-          )}
+            <div className={styles.tabScroll}>
+              <TabList
+                size="small"
+                selectedValue={subTab}
+                onTabSelect={(_ev, d) => setSubTab(d.value as "discussion" | "worktrees" | "deliverables" | "settings")}
+                aria-label="Project sections"
+              >
+                <Tab value="discussion" icon={<PeopleTeamRegular />}>
+                  Discussions ({savedDiscussions.length})
+                </Tab>
+                <Tab value="worktrees" icon={<BranchRegular />}>
+                  Worktrees ({worktrees.length})
+                </Tab>
+                <Tab value="deliverables" icon={<DocumentRegular />}>
+                  Deliverables ({worktrees.length})
+                </Tab>
+                <Tab value="settings" icon={<SettingsRegular />}>
+                  Settings
+                </Tab>
+              </TabList>
+            </div>
+          </div>
 
           {subTab === "discussion" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              <Caption1 className={styles.eyebrow}>Discussion</Caption1>
               <Caption1 className={styles.subtle}>
-                Select 2–6 existing specialist agents for a bounded discussion round with executive synthesis.
+                Choose two to six agents, ask a question, and get one bounded round back with a short synthesis you can
+                post to Teams.
               </Caption1>
+              {discussionError && (
+                <div className={styles.errorBanner} role="alert">
+                  <Text size={200} weight="semibold" style={{ color: tokens.colorPaletteRedForeground1 }}>
+                    The discussion didn’t run
+                  </Text>
+                  <Caption1 style={{ color: tokens.colorPaletteRedForeground1 }}>{discussionError}</Caption1>
+                  <Caption1 style={{ color: tokens.colorPaletteRedForeground1 }}>
+                    Check your connection, then choose Run Discussion again.
+                  </Caption1>
+                </div>
+              )}
               <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                 {agents.slice(0, 14).map((a) => (
                   <Button
                     key={a.slug}
                     size="small"
+                    className={styles.target44}
+                    aria-pressed={selectedAgents.includes(a.slug)}
                     appearance={selectedAgents.includes(a.slug) ? "primary" : "outline"}
                     onClick={() => toggleParticipant(a.slug)}
                   >
@@ -450,61 +868,130 @@ export function ProjectsView({
                   </Button>
                 ))}
               </div>
-              <div style={{ display: "flex", gap: "8px" }}>
+              <Caption1 className={`${styles.subtle} ${styles.tabular}`} role="status">
+                {selectedAgents.length} of 2–6 agents selected
+                {selectedAgents.length < 2 ? ". Pick at least one more to start." : "."}
+              </Caption1>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                 <Input
-                  style={{ flex: 1 }}
-                  placeholder="Enter architectural question or project decision topic..."
+                  style={{ flex: "1 1 240px", minWidth: 0, minHeight: "44px" }}
+                  aria-label="Discussion topic"
+                  placeholder="Ask a question or name a decision…"
                   value={topic}
                   onChange={(_ev, data) => setTopic(data.value)}
                 />
                 <Button
                   appearance="primary"
+                  className={styles.target44}
                   disabled={discussing || selectedAgents.length < 2 || !topic.trim()}
                   onClick={() => void handleRunDiscussion()}
                 >
                   {discussing ? <Spinner size="tiny" /> : "Run Discussion"}
                 </Button>
+                {discussing && (
+                  <Button
+                    appearance="secondary"
+                    className={styles.target44}
+                    onClick={() => discussionAbortRef.current?.abort()}
+                  >
+                    Cancel
+                  </Button>
+                )}
               </div>
 
-              {discussionResult && (
-                <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                  {discussionResult.turns.map((turn, idx) => (
-                    <div key={`${turn.runId}-${idx}`} className={styles.taskRow}>
-                      <Text weight="semibold" size={200}>
-                        {turn.profileSlug} · Round {turn.round}
+              {(discussionResult || liveTurns.length > 0) && (
+                <div role="log" aria-label="Discussion turns" className={styles.discussionDoc}>
+                  {(discussionResult?.turns ?? liveTurns).map((turn) => (
+                    <article key={turn.runId} className={styles.docRow}>
+                      <div style={{ display: "flex", alignItems: "baseline", gap: "8px", flexWrap: "wrap" }}>
+                        <Text weight="semibold" size={200}>
+                          {agentDisplayName(turn.profileSlug)}
+                        </Text>
+                        <Caption1 className={`${styles.subtle} ${styles.tabular}`}>Round {turn.round}</Caption1>
+                      </div>
+                      <div style={{ marginTop: "4px" }}>
+                        <MarkdownContent text={turn.text} />
+                      </div>
+                    </article>
+                  ))}
+                  {discussionResult && (
+                    <div className={styles.synthesisBlock}>
+                      <Caption1 className={styles.eyebrow}>Synthesis</Caption1>
+                      <Text weight="semibold" size={300}>
+                        Executive Synthesis
                       </Text>
-                      <div style={{ marginTop: "4px", whiteSpace: "pre-wrap" }}>
-                        <Text size={300}>{turn.text}</Text>
+                      <MarkdownContent text={discussionResult.synthesis} />
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: "8px",
+                          alignItems: "center",
+                          marginTop: "6px",
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <Button
+                          size="small"
+                          appearance="secondary"
+                          className={styles.target44}
+                          onClick={() => void handlePostDiscussion(discussionResult.discussionId)}
+                        >
+                          Post synthesis to Teams channel
+                        </Button>
+                        {postMsg && (
+                          <Text size={300} role="status">
+                            {postMsg}
+                          </Text>
+                        )}
                       </div>
                     </div>
-                  ))}
-                  <div className={styles.col}>
-                    <Text weight="semibold" size={300}>
-                      Executive Synthesis
-                    </Text>
-                    <Text size={300} style={{ whiteSpace: "pre-wrap" }}>
-                      {discussionResult.synthesis}
-                    </Text>
-                  </div>
+                  )}
                 </div>
               )}
 
               {savedDiscussions.length > 0 && (
                 <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginTop: "8px" }}>
+                  <Caption1 className={styles.eyebrow}>Saved</Caption1>
                   <Text weight="semibold" size={300}>
                     Saved Discussions ({savedDiscussions.length})
                   </Text>
                   {savedDiscussions.map((disc) => (
-                    <div key={disc.id} className={styles.taskRow}>
-                      <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
-                        <Text weight="semibold" size={300}>{disc.topic}</Text>
-                        <Caption1 className={styles.subtle}>{new Date(disc.createdAt).toLocaleString()}</Caption1>
+                    <div key={disc.id} className={styles.docRow}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                        <Text weight="semibold" size={300} style={{ minWidth: 0 }}>
+                          {disc.topic}
+                        </Text>
+                        <Caption1 className={`${styles.subtle} ${styles.tabular}`}>
+                          {new Date(disc.createdAt).toLocaleString()}
+                        </Caption1>
                       </div>
                       <Caption1 className={styles.subtle}>
-                        Participants: {disc.participants.join(", ")} · {disc.turns.length} turn(s)
+                        {disc.participants.map((slug) => agentDisplayName(slug)).join(", ")} ·{" "}
+                        <span className={styles.tabular}>{disc.turns.length}</span> turn(s)
                       </Caption1>
+                      {disc.synthesis ? (
+                        <div style={{ marginTop: "4px" }}>
+                          <Button
+                            size="small"
+                            appearance="subtle"
+                            className={styles.target44}
+                            onClick={() => void handlePostDiscussion(disc.id)}
+                          >
+                            Post synthesis to Teams channel
+                          </Button>
+                        </div>
+                      ) : null}
                     </div>
                   ))}
+                </div>
+              )}
+              {savedDiscussions.length === 0 && !discussionResult && liveTurns.length === 0 && (
+                <div style={{ borderTop: `1px solid ${tokens.colorNeutralStroke2}`, marginTop: "8px" }}>
+                  <EmptyState
+                    eyebrow="Nothing here yet"
+                    title="No discussions yet"
+                    description="Choose at least two agents above, enter a topic, and run the first discussion. It will be saved here with its synthesis."
+                  />
                 </div>
               )}
             </div>
@@ -512,52 +999,234 @@ export function ProjectsView({
 
           {subTab === "worktrees" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+              <Caption1 className={styles.eyebrow}>Worktrees</Caption1>
               <Caption1 className={styles.subtle}>
-                Isolated Git worktrees managed by Hermes for modifying agent tasks.
+                Each worktree is a separate copy of the repo where an agent can make changes safely. Create one from a
+                branch, or open its diff to see exactly what changed before anything is pushed or merged.
+              </Caption1>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <Input
+                  style={{ flex: "1 1 220px", minWidth: 0, minHeight: "44px" }}
+                  aria-label="New worktree branch"
+                  placeholder="New branch name, e.g. h365/fix-login"
+                  value={newWorktreeBranch}
+                  onChange={(_ev, d) => setNewWorktreeBranch(d.value)}
+                />
+                <Button
+                  size="small"
+                  appearance="secondary"
+                  className={styles.target44}
+                  disabled={worktreeCreating || !newWorktreeBranch.trim() || !selectedProject.gitRepoPath}
+                  onClick={() => {
+                    if (!newWorktreeBranch.trim() || worktreeCreating) return;
+                    setWorktreeCreating(true);
+                    void api
+                      .createWorktree(selectedProject.id, { branch: newWorktreeBranch.trim(), createBranch: true })
+                      .then((res) => {
+                        setWorktreeMsg(`Worktree created at ${res.destPath}`);
+                        setNewWorktreeBranch("");
+                        return api.listProjectWorktrees(selectedProject.id);
+                      })
+                      .then((res) => applyForProject(selectedProject.id, () => setWorktrees(res)))
+                      .catch((e) => setWorktreeMsg(e instanceof Error ? e.message : "Could not create the worktree."))
+                      .finally(() => setWorktreeCreating(false));
+                  }}
+                >
+                  Create Worktree
+                </Button>
+              </div>
+              {!selectedProject.gitRepoPath && (
+                <div className={styles.noticeBanner} role="status">
+                  <Caption1>
+                    No Git repository is bound yet. Add the repository folder in Settings, then you can create worktrees
+                    here.
+                  </Caption1>
+                </div>
+              )}
+              {worktreeMsg && (
+                <div className={styles.noticeBanner} role="status">
+                  <Text size={300}>{worktreeMsg}</Text>
+                </div>
+              )}
+              {worktrees.length === 0 ? (
+                <EmptyState
+                  eyebrow="Nothing here yet"
+                  title="No worktrees yet"
+                  description="Create one from a branch above to give an agent an isolated copy of this repo. Existing worktrees will be listed here with their diffs."
+                />
+              ) : (
+                worktrees.map((wt, idx) => {
+                  const treePath = String(wt.path ?? wt.dir ?? "");
+                  const diffText = worktreeDiffs[treePath];
+                  return (
+                    <div key={String(wt.path ?? wt.branch ?? wt.name ?? JSON.stringify(wt))} className={styles.docRow}>
+                      <Text weight="semibold" size={300}>
+                        {String(wt.branch ?? wt.name ?? `worktree-${idx + 1}`)}
+                      </Text>
+                      <div>
+                        <Caption1 className={styles.subtle}>{treePath}</Caption1>
+                      </div>
+                      <div style={{ marginTop: "6px" }}>
+                        <Button
+                          size="small"
+                          appearance="outline"
+                          className={styles.target44}
+                          disabled={!treePath}
+                          onClick={() => {
+                            if (diffText !== undefined) {
+                              setWorktreeDiffs((prev) => {
+                                const next = { ...prev };
+                                delete next[treePath];
+                                return next;
+                              });
+                              return;
+                            }
+                            void api
+                              .getWorktreeDiff(selectedProject.id, treePath)
+                              .then((res) =>
+                                setWorktreeDiffs((prev) => ({
+                                  ...prev,
+                                  [treePath]: `${res.stat}\n${res.status}\n${res.diff}`,
+                                })),
+                              )
+                              .catch((e) =>
+                                setWorktreeMsg(e instanceof Error ? e.message : "Could not load the diff."),
+                              );
+                          }}
+                        >
+                          {diffText !== undefined ? "Hide Diff" : "View Diff"}
+                        </Button>
+                      </div>
+                      {diffText !== undefined && (
+                        <pre className={styles.diffPre}>{diffText || "(no uncommitted changes)"}</pre>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {subTab === "deliverables" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+              <Caption1 className={styles.eyebrow}>Deliverables</Caption1>
+              <Caption1 className={styles.subtle}>
+                What each worktree changes, at a glance. Open a diff to review the exact edits before anything is pushed
+                or merged.
               </Caption1>
               {worktrees.length === 0 ? (
-                <Caption1 className={styles.subtle}>No active Hermes Git worktrees reported for this project.</Caption1>
+                <EmptyState
+                  eyebrow="Nothing here yet"
+                  title="No deliverables yet"
+                  description="Create a worktree from a branch and let an agent work there — its changed files will be summarized here."
+                />
               ) : (
-                worktrees.map((wt, idx) => (
-                  <div key={idx} className={styles.taskRow}>
-                    <Text weight="semibold" size={300}>
-                      {String(wt.branch ?? wt.name ?? `worktree-${idx + 1}`)}
-                    </Text>
-                    <div>
-                      <Caption1 className={styles.subtle}>{String(wt.path ?? wt.dir ?? "")}</Caption1>
+                worktrees.map((wt, idx) => {
+                  const treePath = String(wt.path ?? wt.dir ?? "");
+                  const diffText = worktreeDiffs[treePath];
+                  const changedMatch = diffText?.match(/(\d+) files? changed/);
+                  const summary = diffText
+                    ? changedMatch
+                      ? `${changedMatch[1]} file${changedMatch[1] === "1" ? "" : "s"} changed`
+                      : diffText.trim()
+                        ? "Changes present"
+                        : "No uncommitted changes"
+                    : "Loading diff…";
+                  return (
+                    <div key={String(wt.path ?? wt.branch ?? wt.name ?? JSON.stringify(wt))} className={styles.docRow}>
+                      <Text weight="semibold" size={300}>
+                        {String(wt.branch ?? wt.name ?? `worktree-${idx + 1}`)}
+                      </Text>
+                      <div>
+                        <Caption1 className={styles.subtle}>
+                          {treePath} · {summary}
+                        </Caption1>
+                      </div>
+                      <div style={{ marginTop: "6px" }}>
+                        <Button
+                          size="small"
+                          appearance="outline"
+                          className={styles.target44}
+                          disabled={!treePath || diffText === undefined}
+                          aria-expanded={Boolean(worktreeExpanded[treePath])}
+                          onClick={() => {
+                            if (!treePath) return;
+                            setWorktreeExpanded((prev) => ({ ...prev, [treePath]: !prev[treePath] }));
+                          }}
+                        >
+                          {worktreeExpanded[treePath] ? "Hide Diff" : "View Diff"}
+                        </Button>
+                      </div>
+                      {worktreeExpanded[treePath] && diffText !== undefined && (
+                        <pre className={styles.diffPre}>{diffText || "(no uncommitted changes)"}</pre>
+                      )}
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}
 
           {subTab === "settings" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px", maxWidth: "560px" }}>
-              <Textarea
-                placeholder="Project description"
-                aria-label="Project description"
-                value={editDescription}
-                onChange={(_ev, d) => setEditDescription(d.value)}
-              />
-              <Input
-                placeholder="Git repository path (e.g. /Users/.../repo)"
-                aria-label="Git repository path"
-                value={editGitRepo}
-                onChange={(_ev, d) => setEditGitRepo(d.value)}
-              />
-              <Input
-                placeholder="SharePoint Site ID (optional)"
-                aria-label="SharePoint Site ID"
-                value={editSharePointSite}
-                onChange={(_ev, d) => setEditSharePointSite(d.value)}
-              />
-              <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-                <Caption1 className={styles.subtle}>Approval policy:</Caption1>
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px", maxWidth: "560px" }}>
+              <Caption1 className={styles.eyebrow}>Settings</Caption1>
+              <div>
+                <Caption1 className={styles.fieldLabel}>Description</Caption1>
+                <Textarea
+                  placeholder="What is this project about?"
+                  aria-label="Project description"
+                  value={editDescription}
+                  onChange={(_ev, d) => setEditDescription(d.value)}
+                />
+              </div>
+              <div>
+                <Caption1 className={styles.fieldLabel}>Git repository folder</Caption1>
+                <Input
+                  style={{ minHeight: "44px" }}
+                  placeholder="Folder on this computer, e.g. /Users/you/projects/atlas"
+                  aria-label="Git repository path"
+                  value={editGitRepo}
+                  onChange={(_ev, d) => setEditGitRepo(d.value)}
+                />
+              </div>
+              <div>
+                <Caption1 className={styles.fieldLabel}>SharePoint site (optional)</Caption1>
+                {renderSharePointSiteField(editSharePointSite, setEditSharePointSite, "SharePoint Site ID")}
+              </div>
+              <div>
+                <Caption1 className={styles.fieldLabel}>Kanban board</Caption1>
+                <Dropdown
+                  aria-label="Kanban board"
+                  value={editBoard}
+                  selectedOptions={editBoard ? [editBoard] : []}
+                  onOptionSelect={(_ev, data) => setEditBoard(String(data.optionValue ?? ""))}
+                  placeholder="(No board bound)"
+                  style={{ width: "100%", maxWidth: "240px" }}
+                >
+                  <Option value="" text="(No board bound)">
+                    (No board bound)
+                  </Option>
+                  {kanbanBoards.map((b) => (
+                    <Option key={b.slug} value={b.slug} text={`${b.name} (${b.slug})`}>
+                      {b.name} ({b.slug})
+                    </Option>
+                  ))}
+                </Dropdown>
+                <Caption1 className={styles.subtle} style={{ display: "block", marginTop: "4px" }}>
+                  The board this project’s Kanban tab shows. Leave unbound to show no board instead of another
+                  project’s.
+                </Caption1>
+              </div>
+              <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                <Caption1 className={styles.fieldLabel} style={{ marginBottom: 0 }}>
+                  Approval policy
+                </Caption1>
                 {(["strict", "standard", "high_autonomy"] as const).map((pol) => (
                   <Button
                     key={pol}
                     size="small"
+                    className={styles.target44}
+                    aria-pressed={editPolicy === pol}
                     appearance={editPolicy === pol ? "primary" : "subtle"}
                     onClick={() => setEditPolicy(pol)}
                   >
@@ -565,11 +1234,16 @@ export function ProjectsView({
                   </Button>
                 ))}
               </div>
-              {settingsMsg && <Caption1 className={styles.subtle}>{settingsMsg}</Caption1>}
-              <div style={{ display: "flex", gap: "8px", justifyContent: "space-between" }}>
+              {settingsMsg && (
+                <div className={styles.noticeBanner} role="status">
+                  <Caption1>{settingsMsg}</Caption1>
+                </div>
+              )}
+              <div style={{ display: "flex", gap: "8px", justifyContent: "space-between", flexWrap: "wrap" }}>
                 <Button
                   appearance="primary"
                   size="small"
+                  className={styles.target44}
                   onClick={() =>
                     void api
                       .patchProject(selectedProject.id, {
@@ -577,6 +1251,7 @@ export function ProjectsView({
                         gitRepoPath: editGitRepo || null,
                         sharepointSiteId: editSharePointSite || null,
                         approvalPolicy: editPolicy,
+                        hermesKanbanBoard: editBoard || null,
                       })
                       .then(() => {
                         setSettingsMsg("Project settings saved.");
@@ -587,157 +1262,56 @@ export function ProjectsView({
                 >
                   Save Settings
                 </Button>
-                <Button
-                  appearance="subtle"
-                  size="small"
-                  icon={<DeleteRegular />}
-                  onClick={() =>
-                    void api
-                      .deleteProject(selectedProject.id)
-                      .then(() => {
-                        setSelectedId(null);
-                        onRefreshProjects();
-                      })
-                      .catch(() => undefined)
-                  }
-                >
-                  Delete Project
-                </Button>
+                {confirmingDeleteProject ? (
+                  <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                    <Caption1 role="alert" style={{ color: tokens.colorPaletteRedForeground1 }}>
+                      Delete “{selectedProject.name}” permanently? This cannot be undone.
+                    </Caption1>
+                    <Button
+                      appearance="primary"
+                      size="small"
+                      className={styles.target44}
+                      aria-label={`Confirm delete project ${selectedProject.name}`}
+                      onClick={() => {
+                        setConfirmingDeleteProject(false);
+                        void api
+                          .deleteProject(selectedProject.id)
+                          .then(() => {
+                            setSelectedId(null);
+                            onRefreshProjects();
+                          })
+                          .catch((e) =>
+                            setSettingsMsg(e instanceof Error ? e.message : "Could not delete the project."),
+                          );
+                      }}
+                    >
+                      Confirm delete
+                    </Button>
+                    <Button
+                      appearance="subtle"
+                      size="small"
+                      className={styles.target44}
+                      onClick={() => setConfirmingDeleteProject(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    appearance="subtle"
+                    size="small"
+                    className={styles.target44}
+                    icon={<DeleteRegular />}
+                    onClick={() => setConfirmingDeleteProject(true)}
+                  >
+                    Delete Project
+                  </Button>
+                )}
               </div>
             </div>
           )}
         </>
       )}
-
-      <Dialog
-        open={Boolean(activeTask && selectedProject)}
-        onOpenChange={(_ev, d) => {
-          if (!d.open) setActiveTask(null);
-        }}
-      >
-        <DialogSurface style={{ maxWidth: "560px", width: "92vw" }}>
-          <DialogBody>
-            <DialogTitle>{activeTask?.title}</DialogTitle>
-            <DialogContent style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              <Caption1 className={styles.subtle}>
-                Status: {activeTask?.status} · Task ID: {activeTask?.id}
-              </Caption1>
-              <div style={{ display: "flex", gap: "8px" }}>
-                <Input
-                  style={{ flex: 1 }}
-                  placeholder="Assign to agent slug (e.g. chief-of-staff)"
-                  value={taskAssignee}
-                  onChange={(_ev, d) => setTaskAssignee(d.value)}
-                />
-                <Button
-                  size="small"
-                  appearance="secondary"
-                  disabled={!taskAssignee.trim() || !activeTask || !selectedProject}
-                  onClick={() => {
-                    if (!activeTask || !selectedProject) return;
-                    void api
-                      .assignKanbanTask(selectedProject.id, activeTask.id, taskAssignee.trim())
-                      .then(() => {
-                        setTaskActionMsg(`Assigned to ${taskAssignee.trim()}.`);
-                        return api.getProjectKanban(selectedProject.id);
-                      })
-                      .then((res) => setTasks(res.tasks))
-                      .catch((e) => setTaskActionMsg(e instanceof Error ? e.message : "Assign failed"));
-                  }}
-                >
-                  Assign
-                </Button>
-              </div>
-              <div style={{ display: "flex", gap: "8px" }}>
-                <Input
-                  style={{ flex: 1 }}
-                  placeholder="Add a comment to this task..."
-                  value={taskComment}
-                  onChange={(_ev, d) => setTaskComment(d.value)}
-                />
-                <Button
-                  size="small"
-                  appearance="secondary"
-                  disabled={!taskComment.trim() || !activeTask || !selectedProject}
-                  onClick={() => {
-                    if (!activeTask || !selectedProject) return;
-                    void api
-                      .commentKanbanTask(selectedProject.id, activeTask.id, taskComment.trim())
-                      .then(() => {
-                        setTaskComment("");
-                        setTaskActionMsg("Comment posted.");
-                      })
-                      .catch((e) => setTaskActionMsg(e instanceof Error ? e.message : "Comment failed"));
-                  }}
-                >
-                  Comment
-                </Button>
-              </div>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                <Button
-                  size="small"
-                  appearance="outline"
-                  onClick={() => {
-                    if (!activeTask || !selectedProject) return;
-                    void api
-                      .decomposeKanbanTask(selectedProject.id, activeTask.id)
-                      .then(() => {
-                        setTaskActionMsg("Decomposed into subtasks.");
-                        return api.getProjectKanban(selectedProject.id);
-                      })
-                      .then((res) => setTasks(res.tasks))
-                      .catch((e) => setTaskActionMsg(e instanceof Error ? e.message : "Decompose failed"));
-                  }}
-                >
-                  Decompose Subtasks
-                </Button>
-              </div>
-              <Divider />
-              <Caption1 className={styles.subtle}>Push milestone to Microsoft Planner</Caption1>
-              <div style={{ display: "flex", gap: "8px" }}>
-                <Input
-                  style={{ flex: 1 }}
-                  placeholder="Planner Plan ID"
-                  value={plannerPlanId}
-                  onChange={(_ev, d) => setPlannerPlanId(d.value)}
-                />
-                <Input
-                  style={{ flex: 1 }}
-                  placeholder="Bucket ID"
-                  value={plannerBucketId}
-                  onChange={(_ev, d) => setPlannerBucketId(d.value)}
-                />
-                <Button
-                  size="small"
-                  appearance="secondary"
-                  disabled={!plannerPlanId.trim() || !plannerBucketId.trim() || !activeTask || !selectedProject}
-                  onClick={() => {
-                    if (!activeTask || !selectedProject) return;
-                    void api
-                      .pushKanbanToPlanner(
-                        selectedProject.id,
-                        plannerPlanId.trim(),
-                        plannerBucketId.trim(),
-                        activeTask.title,
-                        activeTask.id
-                      )
-                      .then(() => setTaskActionMsg("Pushed to Microsoft Planner."))
-                      .catch((e) => setTaskActionMsg(e instanceof Error ? e.message : "Planner push failed"));
-                  }}
-                >
-                  Push
-                </Button>
-              </div>
-              {taskActionMsg && <Caption1 className={styles.subtle}>{taskActionMsg}</Caption1>}
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="primary" onClick={() => setActiveTask(null)}>
-                Done
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
     </div>
   );
 }

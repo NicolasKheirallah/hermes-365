@@ -26,11 +26,13 @@ export interface AttachmentValidationResult {
 /**
  * Validates inbound Teams file attachments against size caps, path traversal, and extension allowlist.
  */
-export function validateTeamsAttachment(params: {
-  fileName: string;
-  sizeBytes: number;
-}): AttachmentValidationResult {
-  if (!params.fileName || params.fileName.includes("..") || params.fileName.includes("/") || params.fileName.includes("\\")) {
+export function validateTeamsAttachment(params: { fileName: string; sizeBytes: number }): AttachmentValidationResult {
+  if (
+    !params.fileName ||
+    params.fileName.includes("..") ||
+    params.fileName.includes("/") ||
+    params.fileName.includes("\\")
+  ) {
     return { valid: false, reason: "Invalid or unsafe attachment filename." };
   }
   if (params.sizeBytes <= 0 || params.sizeBytes > MAX_ATTACHMENT_BYTES) {

@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { filterCommandItems, resolveTeamsTheme, type CommandItem } from "@hermes365/ui";
+import {
+  buildBriefingSynthesisPrompt,
+  Hermes365ApiClient,
+  isDiscussionResult,
+  isDiscussionTurn,
+} from "../apps/web/src/api/client.js";
 
 describe("@hermes365/ui", () => {
   it("resolves Teams Light, Dark, and High-Contrast Fluent UI v9 themes", () => {
@@ -34,5 +40,87 @@ describe("@hermes365/ui", () => {
     expect(filterCommandItems(items, "briefing").map((i) => i.id)).toEqual(["a1"]);
     expect(filterCommandItems(items, "qa").map((i) => i.id)).toEqual(["a2"]);
     expect(filterCommandItems(items, "nonexistent")).toHaveLength(0);
+    // Fuzzy subsequence: "cos" matches "Chief of Staff" label.
+    expect(filterCommandItems(items, "cos").map((i) => i.id)).toContain("a1");
+  });
+});
+
+describe("discussion stream shape guards (web client)", () => {
+  it("accepts well-formed turns/results and rejects malformed payloads", () => {
+    expect(isDiscussionTurn({ round: 1, profileSlug: "chief-of-staff", text: "hi", runId: "r1", timestamp: "t" })).toBe(
+      true,
+    );
+    expect(isDiscussionTurn(null)).toBe(false);
+    expect(isDiscussionTurn("turn")).toBe(false);
+    expect(isDiscussionTurn({ profileSlug: 42, text: "hi" })).toBe(false);
+    expect(isDiscussionTurn({ profileSlug: "chief-of-staff" })).toBe(false);
+    expect(isDiscussionResult({ discussionId: "d1", turns: [], synthesis: "done" })).toBe(true);
+    expect(isDiscussionResult({ discussionId: "d1" })).toBe(false);
+    expect(isDiscussionResult(null)).toBe(false);
+    expect(isDiscussionResult({ turns: "nope", synthesis: "done" })).toBe(false);
+    expect(isDiscussionResult({ turns: [] })).toBe(false);
+    expect(isDiscussionResult({ turns: [], synthesis: 42 })).toBe(false);
+  });
+
+  it("streamRunEvents yields raw events and warns exactly once on schema drift", async () => {
+    const encoder = new TextEncoder();
+    const valid = { type: "delta", runId: "r1", text: "hi", timestamp: "2026-12-15T02:00:00.000Z" };
+    const invalidShape = { type: "delta", runId: "r1" };
+    const invalidType = { type: "nope" };
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const evt of [valid, invalidShape, invalidType]) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(evt)}\n\n`));
+        }
+        controller.close();
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, body })),
+    );
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const client = new Hermes365ApiClient(async () => null, "http://test.local");
+      const seen: Array<Record<string, unknown>> = [];
+      for await (const evt of client.streamRunEvents("chief-of-staff", "r1")) {
+        seen.push(evt as Record<string, unknown>);
+      }
+      // Detect-only: every JSON frame is yielded raw, valid or not.
+      expect(seen).toHaveLength(3);
+      expect(seen[0]).toMatchObject({ type: "delta", text: "hi" });
+      const driftWarns = warnSpy.mock.calls.filter((c) => String(c[0]).includes("RunEvent validation failed"));
+      expect(driftWarns).toHaveLength(1);
+    } finally {
+      warnSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("buildBriefingSynthesisPrompt (web client)", () => {
+  it("grounds the prompt in supplied facts with empty-section fallbacks", () => {
+    const prompt = buildBriefingSynthesisPrompt({
+      projectName: "Apollo",
+      calendarLines: ["- Design review (2026-12-16)"],
+      statsLines: ["- todo: 2", "- done: 1"],
+      decisionLines: ["- Ship on Friday"],
+    });
+    expect(prompt).toContain('executive briefing draft for "Apollo"');
+    expect(prompt).toContain("do not invent");
+    expect(prompt).toContain("- Design review (2026-12-16)");
+    expect(prompt).toContain("- todo: 2");
+    expect(prompt).toContain("- Ship on Friday");
+    expect(prompt).toContain("Risks and next steps");
+
+    const empty = buildBriefingSynthesisPrompt({
+      projectName: "Apollo",
+      calendarLines: [],
+      statsLines: [],
+      decisionLines: [],
+    });
+    expect(empty).toContain("- (none scheduled)");
+    expect(empty).toContain("- (board statistics unavailable)");
+    expect(empty).toContain("- (none recorded yet)");
   });
 });

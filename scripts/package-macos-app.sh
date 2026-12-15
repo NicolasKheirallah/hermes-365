@@ -36,4 +36,16 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+plutil -lint "$APP_BUNDLE/Contents/Info.plist" >/dev/null
+
+# Ad-hoc sign so LaunchServices/notifications treat this as a proper app bundle.
+# Distribution signing/notarization still requires a Developer ID certificate.
+if command -v codesign >/dev/null 2>&1; then
+  codesign --force --deep --sign - "$APP_BUNDLE"
+  codesign --verify --strict "$APP_BUNDLE"
+  echo "Ad-hoc signed and verified: $APP_BUNDLE"
+else
+  echo "WARN: codesign not found; bundle left unsigned." >&2
+fi
+
 echo "Packaged macOS app bundle at: $APP_BUNDLE"

@@ -2,6 +2,7 @@
   "name": "hermes365",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@10.34.10",
   "description": "Local-first Microsoft Teams collaboration workspace for an existing Hermes Agent organization",
   "type": "module",
   "engines": {
@@ -9,18 +10,31 @@
   },
   "scripts": {
     "build": "pnpm -r --if-present build",
-    "typecheck": "pnpm -r --if-present typecheck",
+    "typecheck": "pnpm -r --if-present typecheck && tsc -p tsconfig.json",
+    "lint": "biome lint .",
     "test": "vitest run",
     "test:live": "node scripts/test-live.mjs",
     "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "setup": "node scripts/setup.mjs",
+    "setup:dry": "node scripts/setup.mjs --dry-run",
+    "setup:ui": "node apps/setup-ui/server.mjs --open",
     "dev:integration": "pnpm --filter @hermes365/integration dev",
     "package:teams": "node scripts/package-teams-app.mjs",
-    "clean": "pnpm -r --if-present clean"
+    "clean": "pnpm -r --if-present clean",
+    "licenses:check": "node scripts/check-licenses.mjs"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@biomejs/biome": "^2.6.11",
+    "@playwright/test": "^1.66.0",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^22.15.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "axe-core": "^4.14.1",
+    "jsdom": "^31.3.0",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
-    "vitest": "^3.1.4"
+    "vitest": "^5.1.2"
   }
 }

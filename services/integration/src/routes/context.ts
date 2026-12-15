@@ -1,0 +1,371 @@
+import { randomUUID } from "node:crypto";
+import type { NextFunction, Request, Response } from "express";
+import type { HealthDetailed, AgentProfile } from "@hermes365/contracts";
+import {
+  type AllowlistPolicy,
+  AuthenticationError,
+  AuthorizationError,
+  type EntraJwtVerifier,
+  type VerifiedPrincipal,
+} from "@hermes365/auth";
+import {
+  DiscussionOrchestrator,
+  HermesCliBridge,
+  ProjectService,
+  type KanbanWatcherState,
+} from "@hermes365/project-management";
+import { GraphTokenUnavailableError, GraphApiError } from "@hermes365/microsoft-graph";
+import {
+  discoverHermesProfiles,
+  HermesApiError,
+  type HermesGatewayClient,
+  HermesOfflineError,
+} from "@hermes365/hermes-client";
+import type { Hermes365Store } from "@hermes365/persistence";
+import type { ProactiveSender } from "@hermes365/teams-adapter";
+import type { IntegrationConfig } from "../config.js";
+import { ActivityFire } from "../activity-fire.js";
+import { createApprovalForwarding } from "./approval-forwarding.js";
+import { createAuthGuards } from "./auth-guards.js";
+import { createHealthReport, type DbIntegrityStatus } from "./health.js";
+import { logEvent } from "../logger.js";
+import type { TunnelProvider } from "../tunnel.js";
+
+export interface AuthenticatedRequest extends Request {
+  principal?: VerifiedPrincipal;
+  correlationId?: string;
+}
+
+export interface IntegrationAppDeps {
+  config: IntegrationConfig;
+  store: Hermes365Store;
+  hermesClient: HermesGatewayClient;
+  jwtVerifier: EntraJwtVerifier;
+  allowlist: AllowlistPolicy;
+  tunnelProvider: TunnelProvider;
+  proactiveSender: ProactiveSender;
+  discoverProfiles?: () => AgentProfile[];
+  cliBridge?: HermesCliBridge;
+  getUnhandledRejectionCount?: () => number;
+  localDiagToken?: string;
+  webDistDir?: string;
+  enableApprovalForwardRetry?: boolean;
+  /** Optional Kanban watcher health source for /system/metrics (wired in index.ts). */
+  getKanbanWatcherState?: () => KanbanWatcherState | null;
+  verifyBotRequest?: (req: Request) => Promise<void>;
+}
+
+export interface ApiAuthContext {
+  oidOf: (req: AuthenticatedRequest) => string;
+  tenantOf: (req: AuthenticatedRequest) => string;
+  requireEntraAuth: (req: AuthenticatedRequest, res: Response, next: NextFunction) => Promise<void>;
+  requireRole: (
+    minRole: VerifiedPrincipal["role"],
+  ) => (req: AuthenticatedRequest, res: Response, next: NextFunction) => void;
+  requireOwner: (req: AuthenticatedRequest, res: Response, next: NextFunction) => void;
+  requireCollaborator: (req: AuthenticatedRequest, res: Response, next: NextFunction) => void;
+  rateLimitExceeded: (map: Map<string, { count: number; resetAt: number }>, key: string, limit: number) => boolean;
+}
+
+export interface ApiEventContext {
+  sseClients: Set<Response>;
+  sseByOid: Map<string, Set<Response>>;
+  broadcastEvent: (event: { type: string; payload: Record<string, unknown> }) => void;
+}
+
+export interface ApiApprovalContext {
+  updateApprovalCard: (updated: { id: string }) => Promise<void>;
+  forwardApprovalDecision: (
+    updated: { id: string; profileSlug: string; runId: string; projectId?: string | null },
+    decision: "approved" | "denied",
+    reason?: string,
+  ) => Promise<boolean>;
+}
+
+export interface ApiProfileContext {
+  getProfiles: () => AgentProfile[];
+  getChiefOfStaffSlug: () => string;
+  cliBridge: HermesCliBridge;
+  projectService: ProjectService;
+  discussionOrchestrator: DiscussionOrchestrator;
+}
+
+export interface ApiHealthContext {
+  buildDetailedHealth: (principal?: { oid: string; role: VerifiedPrincipal["role"] }) => Promise<HealthDetailed>;
+  dbIntegrity: DbIntegrityStatus;
+  refreshDbIntegrityIfStale: () => void;
+}
+
+export interface ApiContext {
+  deps: IntegrationAppDeps;
+  auditMutation: (req: AuthenticatedRequest, action: string, target: string, projectId?: string | null) => void;
+  getGraphToken: (req: AuthenticatedRequest, res: Response, requiredScopes?: readonly string[]) => string | null;
+  auth: ApiAuthContext;
+  events: ApiEventContext;
+  approvals: ApiApprovalContext;
+  profiles: ApiProfileContext;
+  health: ApiHealthContext;
+}
+
+// Token-usage types + reader live in health.ts (re-exported for compatibility).
+export { readPersistedTokenUsage, type PersistedTokenUsage } from "./health.js";
+
+/** How long default profile discovery (full filesystem scan) is cached. */
+const PROFILE_CACHE_TTL_MS = 10_000;
+
+/** Memoizes a synchronous producer for `ttlMs`; producer failures are never cached. */
+export function withTtlCache<T>(produce: () => T, ttlMs: number): () => T {
+  let cached: { at: number; value: T } | null = null;
+  return () => {
+    const now = Date.now();
+    if (cached && now - cached.at < ttlMs) return cached.value;
+    const value = produce();
+    cached = { at: now, value };
+    return value;
+  };
+}
+
+/** Keyed variant of withTtlCache (bounded, FIFO-evicting; producer throws stay uncached). */
+export function withKeyedTtlCache<K, T>(
+  produce: (key: K) => T,
+  ttlMs: number,
+  maxEntries = 64,
+): (key: K) => T {
+  const cache = new Map<K, { at: number; value: T }>();
+  return (key: K) => {
+    const now = Date.now();
+    const hit = cache.get(key);
+    if (hit && now - hit.at < ttlMs) return hit.value;
+    const value = produce(key);
+    if (cache.size >= maxEntries) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(key, { at: now, value });
+    return value;
+  };
+}
+
+export function createApiContext(deps: IntegrationAppDeps): ApiContext {
+  // Server-side Teams activity ping on approval.created (app-permission Graph
+  // token; no-op until bot credentials are configured). De-duped per approval.
+  const activityFire = new ActivityFire({
+    botAppId: deps.config.botAppId,
+    botAppPassword: deps.config.botAppPassword,
+    botTenantId: deps.config.botTenantId,
+    recipientOids: deps.config.allowedUserOids,
+    publicBaseUrl: deps.config.publicBaseUrl,
+    log: logEvent,
+  });
+  // Real-time SSE Event Bus broadcasting cross-surface updates to all open Teams Tabs
+  const sseClients = new Set<Response>();
+  const sseByOid = new Map<string, Set<Response>>();
+  const broadcastEvent = (event: { type: string; payload: Record<string, unknown> }) => {
+    const line = `event: ${event.type}\ndata: ${JSON.stringify({ ...event, timestamp: new Date().toISOString() })}\n\n`;
+    for (const client of sseClients) {
+      try {
+        // Backpressure guard: a wedged client (suspended tab, half-open
+        // socket) must not accumulate unbounded buffered writes. End it so
+        // the client reconnects and resyncs from a fresh snapshot.
+        if (client.writableLength > 1_000_000) {
+          client.end();
+          sseClients.delete(client);
+          continue;
+        }
+        client.write(line);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+    if (event.type === "approval.created") {
+      void activityFire.fireApprovalCreated(event.payload.approvalId, event.payload.profileSlug);
+    }
+  };
+
+  const { oidOf, tenantOf, rateLimitExceeded, requireEntraAuth, requireRole, requireOwner, requireCollaborator } =
+    createAuthGuards({
+      jwtVerifier: deps.jwtVerifier,
+      store: deps.store,
+      onAuthError: handleError,
+    });
+
+  const auditMutation = (
+    req: AuthenticatedRequest,
+    action: string,
+    target: string,
+    projectId?: string | null,
+  ): void => {
+    deps.store.appendAuditEvent({
+      correlationId: req.correlationId ?? randomUUID(),
+      actorOid: oidOf(req),
+      tenantId: tenantOf(req),
+      projectId: projectId ?? null,
+      action,
+      target,
+      outcome: "allowed",
+    });
+  };
+
+  // Approval-decision forwarding (single path for web/bot/diag surfaces,
+  // outbox retry timer included) lives in approval-forwarding.ts.
+  const { updateApprovalCard, forwardApprovalDecision } = createApprovalForwarding({
+    store: deps.store,
+    hermesClient: deps.hermesClient,
+    proactiveSender: deps.proactiveSender,
+    allowedTenantId: deps.config.allowedTenantId,
+    log: logEvent,
+    enableRetry: deps.enableApprovalForwardRetry,
+  });
+
+  // Delegated Graph token must belong to the authenticated principal
+  // (claim-level binding; Microsoft Graph remains the cryptographic verifier).
+  const getGraphToken = (
+    req: AuthenticatedRequest,
+    res: Response,
+    requiredScopes?: readonly string[],
+  ): string | null => {
+    const token = req.headers["x-graph-access-token"];
+    if (typeof token !== "string" || !token.trim()) {
+      res.status(401).json({ error: "Delegated X-Graph-Access-Token header required" });
+      return null;
+    }
+    // Fail closed: require a parseable JWT bound to this principal.
+    // (Graph remains the cryptographic verifier; this prevents token swapping.)
+    // Binding failures log only the failing claim category (never token
+    // material or claim values beyond the public audience identifier) so a
+    // live 403 can be diagnosed from server logs alone.
+    let bindingFailure: "malformed" | "oid_mismatch" | "audience" | "expired" | "scope" | null = null;
+    let tokenAudience: string | undefined;
+    try {
+      const parts = token.trim().split(".");
+      if (parts.length !== 3 || !parts[1] || !req.principal) {
+        bindingFailure = "malformed";
+      } else {
+        const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as {
+          oid?: unknown;
+          exp?: unknown;
+          aud?: unknown;
+          scp?: unknown;
+        };
+        const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+        tokenAudience = audiences.find((a): a is string => typeof a === "string");
+        // Entra issues Graph v2 tokens with either the URL audience or
+        // Graph's well-known application GUID (verified live 2026-12-15:
+        // aud=00000003-0000-0000-c000-000000000000 was rejected here while
+        // every other claim matched). Both forms name only Graph.
+        const isGraphAudience = audiences.some(
+          (a) =>
+            a === "https://graph.microsoft.com" ||
+            a === "https://graph.microsoft.com/" ||
+            a === "00000003-0000-0000-c000-000000000000",
+        );
+        if (typeof payload.oid !== "string" || payload.oid.toLowerCase() !== req.principal.oid.toLowerCase()) {
+          bindingFailure = "oid_mismatch";
+        } else if (!isGraphAudience) {
+          bindingFailure = "audience";
+        } else if (typeof payload.exp !== "number" || payload.exp * 1000 <= Date.now()) {
+          bindingFailure = "expired";
+        } else if (requiredScopes && requiredScopes.length > 0) {
+          // Defense in depth: the route's required delegated scopes must be
+          // present in the token's scp claim (space-separated in v2 tokens).
+          // Graph remains the enforcer of record; this stops a token minted
+          // for one surface (e.g. Mail.ReadWrite) being replayed at another
+          // (e.g. SharePoint publish) from this service.
+          const granted = new Set(
+            typeof payload.scp === "string" ? payload.scp.split(/\s+/).filter(Boolean) : [],
+          );
+          if (!requiredScopes.every((s) => granted.has(s))) bindingFailure = "scope";
+        }
+      }
+    } catch {
+      bindingFailure = "malformed";
+    }
+    if (bindingFailure) {
+      logEvent("warn", "graph.token_binding_failed", {
+        reason: bindingFailure,
+        ...(tokenAudience ? { audience: tokenAudience } : {}),
+        correlationId: req.correlationId,
+      });
+      res.status(403).json({ error: "Graph token does not belong to the authenticated principal" });
+      return null;
+    }
+    return token.trim();
+  };
+
+  const cliBridge = deps.cliBridge ?? new HermesCliBridge();
+
+  const getChiefOfStaffSlug = () => deps.store.getSetting("chief_of_staff_slug") ?? deps.config.defaultChiefOfStaffSlug;
+
+  // Default discovery scans every profile dir + YAML on disk, and health
+  // builds / routing / dispatch call it per request, so cache it for one TTL
+  // window (a newly created profile appears in pickers/routing within it).
+  // An injected discoverProfiles keeps caller-owned freshness (tests).
+  const getProfiles = deps.discoverProfiles
+    ? deps.discoverProfiles
+    : withTtlCache(
+        () =>
+          discoverHermesProfiles({
+            hermesHome: deps.config.hermesHome,
+            chiefOfStaffSlug: getChiefOfStaffSlug(),
+          }),
+        PROFILE_CACHE_TTL_MS,
+      );
+  const projectService = new ProjectService(deps.store, cliBridge);
+  const discussionOrchestrator = new DiscussionOrchestrator(deps.hermesClient, deps.store);
+
+  // DB-integrity caching + detailed-health builder live in health.ts.
+  const { dbIntegrity, refreshDbIntegrityIfStale, buildDetailedHealth } = createHealthReport({
+    store: deps.store,
+    hermesClient: deps.hermesClient,
+    tunnelProvider: deps.tunnelProvider,
+    getProfiles,
+  });
+  return {
+    deps,
+    auditMutation,
+    getGraphToken,
+    auth: { oidOf, tenantOf, requireEntraAuth, requireRole, requireOwner, requireCollaborator, rateLimitExceeded },
+    events: { sseClients, sseByOid, broadcastEvent },
+    approvals: { updateApprovalCard, forwardApprovalDecision },
+    profiles: { cliBridge, projectService, discussionOrchestrator, getChiefOfStaffSlug, getProfiles },
+    health: { buildDetailedHealth, dbIntegrity, refreshDbIntegrityIfStale },
+  };
+}
+
+export function handleError(err: unknown, res: Response, correlationId?: string): void {
+  const isAuthError = err instanceof AuthenticationError || err instanceof AuthorizationError;
+  // Missing-header 401s are expected signed-out client traffic (the SPA
+  // polls while showing Sign-in) logs at debug tier; present-but-invalid
+  // credentials and all other auth failures stay warn.
+  const isMissingAuthHeader = err instanceof AuthenticationError && err.message === "Missing Authorization header.";
+  logEvent(isMissingAuthHeader ? "debug" : isAuthError ? "warn" : "error", "http.error", {
+    correlationId,
+    errorClass: err instanceof Error ? err.name : "UnknownError",
+    message: err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300),
+  });
+  if (err instanceof AuthenticationError) {
+    res.status(401).json({ error: err.message });
+    return;
+  }
+  if (err instanceof AuthorizationError) {
+    res.status(403).json({ error: err.message });
+    return;
+  }
+  if (err instanceof GraphTokenUnavailableError) {
+    res.status(401).json({ error: err.message, code: "GRAPH_TOKEN_UNAVAILABLE" });
+    return;
+  }
+  if (err instanceof GraphApiError) {
+    res.status(err.statusCode).json({ error: err.message });
+    return;
+  }
+  if (err instanceof HermesOfflineError) {
+    res.status(503).json({ error: err.message, code: "HERMES_OFFLINE" });
+    return;
+  }
+  if (err instanceof HermesApiError) {
+    res.status(err.statusCode >= 500 ? 502 : err.statusCode).json({ error: err.message });
+    return;
+  }
+  res.status(500).json({ error: "Internal server error" });
+}

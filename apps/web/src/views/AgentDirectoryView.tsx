@@ -3,8 +3,12 @@ import {
   Badge,
   Button,
   Caption1,
+  Dropdown,
   Input,
   makeStyles,
+  Option,
+  Skeleton,
+  SkeletonItem,
   Subtitle2,
   Tab,
   TabList,
@@ -19,26 +23,42 @@ const useStyles = makeStyles({
     display: "flex",
     flexDirection: "column",
     gap: "20px",
-    padding: "24px 32px 32px",
+    padding: "24px clamp(16px, 4vw, 32px) 32px",
     maxWidth: "1160px",
+    "@media (min-width: 1600px)": {
+      // Ultrawide panes: fill the canvas (directory grid stretches) instead
+      // of centering a 1440px column in dead space.
+      maxWidth: "none",
+      paddingTop: "16px",
+      gap: "16px",
+    },
     margin: "0 auto",
-  },
-  toolbar: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "12px",
-    flexWrap: "wrap",
   },
   tabsWrap: {
     overflowX: "auto",
     maxWidth: "100%",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    maskImage: "linear-gradient(to right, black calc(100% - 48px), transparent)",
+    WebkitMaskImage: "linear-gradient(to right, black calc(100% - 48px), transparent)",
+    // Narrow panes: wrap tabs to two rows instead of clipping the last tab
+    // mid-word behind a scroll fade (measured at 375px).
+    "@media (max-width: 560px)": {
+      overflowX: "visible",
+      maskImage: "none",
+      WebkitMaskImage: "none",
+      "& [role='tablist']": { flexWrap: "wrap" },
+    },
   },
   search: {
-    minWidth: "260px",
+    minWidth: 0,
     maxWidth: "380px",
     width: "100%",
+    flex: "1 1 180px",
+    minHeight: "36px",
+    "@media (max-width: 560px)": {
+      flex: "1 1 100%",
+      maxWidth: "none",
+    },
   },
   group: {
     display: "flex",
@@ -54,11 +74,12 @@ const useStyles = makeStyles({
     gridTemplateColumns: "minmax(220px, 1.2fr) minmax(0, 1.5fr) auto",
     alignItems: "center",
     gap: "16px",
-    padding: "12px 10px",
+    padding: "10px 10px",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     borderRadius: tokens.borderRadiusSmall,
-    transitionProperty: "background-color",
-    transitionDuration: "100ms",
+    transitionProperty: "opacity",
+    transitionDuration: "150ms",
+    transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
     ":hover": {
       backgroundColor: tokens.colorNeutralBackground1Hover,
     },
@@ -84,21 +105,45 @@ const useStyles = makeStyles({
     gap: "6px",
     alignItems: "center",
     justifyContent: "flex-end",
+    flexWrap: "wrap",
+    "@media (max-width: 820px)": {
+      justifyContent: "flex-start",
+    },
+  },
+  actionBtn: {
+    minHeight: "44px",
   },
   subtle: {
     color: tokens.colorNeutralForeground3,
+  },
+  nums: {
+    fontVariantNumeric: "tabular-nums",
+  },
+  sortDropdown: {
+    flex: "0 1 200px",
+    minWidth: 0,
+    minHeight: "36px",
+    "@media (max-width: 560px)": {
+      flex: "1 1 100%",
+      maxWidth: "none",
+    },
   },
 });
 
 export interface AgentDirectoryViewProps {
   agents: AgentProfile[];
+  /** True until the first workspace fetch settles; distinguishes loading from an empty org. */
+  loading?: boolean;
   onOpenAgent: (slug: string) => void;
   onChangeModel: (agent: AgentProfile) => void;
   onSetChiefOfStaff: (slug: string) => void;
 }
 
+type AgentSortMode = "name" | "running";
+
 export function AgentDirectoryView({
   agents,
+  loading = false,
   onOpenAgent,
   onChangeModel,
   onSetChiefOfStaff,
@@ -106,6 +151,7 @@ export function AgentDirectoryView({
   const styles = useStyles();
   const [query, setQuery] = useState("");
   const [selectedSection, setSelectedSection] = useState<string>("All");
+  const [sortMode, setSortMode] = useState<AgentSortMode>("name");
 
   const sections = useMemo(() => {
     const set = new Set<string>();
@@ -136,25 +182,59 @@ export function AgentDirectoryView({
       list.push(a);
       map.set(sec, list);
     }
+    // Sort applies within each existing section group; group order itself
+    // (first appearance in the filtered source) is unchanged.
+    const byName = (a: AgentProfile, b: AgentProfile) =>
+      a.displayName.localeCompare(b.displayName) || a.slug.localeCompare(b.slug);
+    for (const list of map.values()) {
+      list.sort(sortMode === "running" ? (a, b) => b.activeRunCount - a.activeRunCount || byName(a, b) : byName);
+    }
     return Array.from(map.entries());
-  }, [filtered]);
+  }, [filtered, sortMode]);
 
   return (
     <div className={styles.page}>
       <PageHeader
         title={`Agents (${filtered.length})`}
+        titleAccent="Agents"
         subtitle="Discovered read-only from your local Hermes profiles."
         actions={
-          <Input
-            className={styles.search}
-            contentBefore={<SearchRegular />}
-            placeholder="Filter by name, skill, or model..."
-            aria-label="Filter agents"
-            value={query}
-            onChange={(_ev, data) => setQuery(data.value)}
-          />
+          agents.length > 0 ? (
+            <>
+              <Dropdown
+                className={styles.sortDropdown}
+                aria-label="Sort agents"
+                selectedOptions={[sortMode]}
+                value={sortMode === "running" ? "Running first" : "Name A–Z"}
+                onOptionSelect={(_ev, data) => setSortMode(data.optionValue === "running" ? "running" : "name")}
+              >
+                <Option value="name" text="Name A–Z">
+                  Name A–Z
+                </Option>
+                <Option value="running" text="Running first">
+                  Running first
+                </Option>
+              </Dropdown>
+              <Input
+                className={styles.search}
+                contentBefore={<SearchRegular />}
+                placeholder="Filter by name or skill…"
+                aria-label="Filter by name, skill, or model"
+                value={query}
+                onChange={(_ev, data) => setQuery(data.value)}
+              />
+            </>
+          ) : undefined
         }
       />
+
+      <Caption1 role="status" aria-live="polite" className={`${styles.subtle} ${styles.nums}`}>
+        {loading && agents.length === 0
+          ? "Loading agents…"
+          : agents.length === 0
+            ? "0 agents"
+            : `${filtered.length} of ${agents.length} agents shown${selectedSection !== "All" ? ` in ${selectedSection}` : ""}`}
+      </Caption1>
 
       <div className={styles.tabsWrap}>
         <TabList
@@ -171,15 +251,44 @@ export function AgentDirectoryView({
         </TabList>
       </div>
 
-      {grouped.length === 0 ? (
+      {loading && agents.length === 0 ? (
+        <div role="status" aria-label="Loading agents" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          {[0, 1, 2, 3, 4, 5].map((n) => (
+            <Skeleton key={`agent-skeleton-${n}`} aria-hidden="true">
+              <SkeletonItem style={{ height: "44px", width: "100%" }} />
+            </Skeleton>
+          ))}
+          <Caption1 className={styles.subtle}>Loading agents…</Caption1>
+          <Caption1 className={styles.subtle}>
+            Discovering agents from your local Hermes profiles. This usually takes a moment.
+          </Caption1>
+        </div>
+      ) : agents.length === 0 ? (
         <EmptyState
           icon={<PeopleTeamRegular />}
-          title="No matching agents"
-          description="Try clearing your search or switching to All teams."
+          title="No agents discovered yet"
+          description="Hermes hasn't reported any agent profiles yet. If the gateway is running, check Diagnostics for discovery issues. Agents appear here as soon as they're found."
           action={
             <Button
               appearance="secondary"
               size="small"
+              className={styles.actionBtn}
+              onClick={() => window.location.reload()}
+            >
+              Refresh
+            </Button>
+          }
+        />
+      ) : grouped.length === 0 ? (
+        <EmptyState
+          icon={<PeopleTeamRegular />}
+          title="No matching agents"
+          description="No agents match this search in this team. Try a different name, skill, or model, or clear the filters to see everyone again."
+          action={
+            <Button
+              appearance="secondary"
+              size="small"
+              className={styles.actionBtn}
               onClick={() => {
                 setQuery("");
                 setSelectedSection("All");
@@ -192,7 +301,7 @@ export function AgentDirectoryView({
       ) : (
         grouped.map(([sectionName, list]) => (
           <section key={sectionName} className={styles.group}>
-            <Subtitle2 as="h2">
+            <Subtitle2 as="h2" className={styles.nums}>
               {sectionName} ({list.length})
             </Subtitle2>
             <div className={styles.list}>
@@ -211,7 +320,7 @@ export function AgentDirectoryView({
                           </Badge>
                         ))}
                         {agent.skills.length > 3 && (
-                          <Caption1 className={styles.subtle}>+{agent.skills.length - 3}</Caption1>
+                          <Caption1 className={`${styles.subtle} ${styles.nums}`}>+{agent.skills.length - 3}</Caption1>
                         )}
                       </div>
                     )}
@@ -220,7 +329,9 @@ export function AgentDirectoryView({
                     {!agent.isChiefOfStaff && (
                       <Button
                         size="small"
-                        appearance="subtle"
+                        appearance="outline"
+                        className={styles.actionBtn}
+                        aria-label={`Set Chief of Staff: ${agent.displayName}`}
                         onClick={() => onSetChiefOfStaff(agent.slug)}
                       >
                         Set Chief
@@ -228,8 +339,10 @@ export function AgentDirectoryView({
                     )}
                     <Button
                       size="small"
-                      appearance="subtle"
+                      appearance="outline"
+                      className={styles.actionBtn}
                       icon={<SettingsRegular />}
+                      aria-label={`Change model for ${agent.displayName}`}
                       onClick={() => onChangeModel(agent)}
                     >
                       Model
@@ -237,7 +350,9 @@ export function AgentDirectoryView({
                     <Button
                       size="small"
                       appearance="secondary"
+                      className={styles.actionBtn}
                       icon={<ChatRegular />}
+                      aria-label={`Chat with ${agent.displayName}`}
                       onClick={() => onOpenAgent(agent.slug)}
                     >
                       Chat

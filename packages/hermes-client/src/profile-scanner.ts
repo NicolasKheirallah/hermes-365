@@ -71,22 +71,14 @@ export function discoverHermesProfiles(options: DiscoverProfilesOptions): AgentP
       | undefined;
 
     const displayName =
-      typeof uiMeta?.title === "string" && uiMeta.title.trim()
-        ? uiMeta.title.trim()
-        : humanizeSlug(slug);
+      typeof uiMeta?.title === "string" && uiMeta.title.trim() ? uiMeta.title.trim() : humanizeSlug(slug);
 
-    const description =
-      typeof profileYaml?.description === "string" ? profileYaml.description.trim() : "";
+    const description = typeof profileYaml?.description === "string" ? profileYaml.description.trim() : "";
 
-    const sectionId =
-      typeof uiMeta?.sectionId === "string" && uiMeta.sectionId.trim()
-        ? uiMeta.sectionId.trim()
-        : null;
+    const sectionId = typeof uiMeta?.sectionId === "string" && uiMeta.sectionId.trim() ? uiMeta.sectionId.trim() : null;
 
     const sectionName =
-      typeof uiMeta?.sectionName === "string" && uiMeta.sectionName.trim()
-        ? uiMeta.sectionName.trim()
-        : null;
+      typeof uiMeta?.sectionName === "string" && uiMeta.sectionName.trim() ? uiMeta.sectionName.trim() : null;
 
     // Only extract non-secret model & provider identifiers from config.yaml
     const modelSection = configYaml?.model as Record<string, unknown> | string | undefined;

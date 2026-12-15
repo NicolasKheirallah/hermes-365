@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Hermes 365 — Primary Zero-Cost Stable HTTPS Ingress via Tailscale Funnel
+# Hermes 365: primary zero-cost stable HTTPS ingress via Tailscale Funnel
 # Exposes ONLY the Hermes 365 Integration Service port (default 3978).
 # NEVER exposes the local Hermes gateway (8642) or local diagnostics port (3979).
 

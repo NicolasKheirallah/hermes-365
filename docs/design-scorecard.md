@@ -1,0 +1,131 @@
+# Design Scorecard: 24 metrics, target ≥ 9.5/10
+
+Rounds 1–2 baseline (2026-12-15); per-round evidence appended in-place and logged below (through Round 18). Method: round-1 baseline (auditor 5.7 avg → fresh-eyes 8.2 → lead 8.6), then per-round multi-agent rebuilds with independent fresh-eyes re-scores (R5 8.50, R9 8.80, R10 8.84, R12 8.80, R14 8.86, R16 8.83, R18 8.77 — converged ≈8.8).
+
+Tests (latest rounds): `pnpm build` ✓. Vitest 227/227 ✓. Playwright e2e 32/32 ✓ (axe serious/critical = [] on every view, light/dark/HC, 400px pane; live-region announcements + focus management; density persistence; SharePoint folder flow with seeded MSAL cache). Biome lint/format clean; typecheck clean. Swift companion builds + tests pass (runtime launchd behavior needs-live-check — see Round 11 log). Perf measured (localhost + CDP-emulated, labelled): Brotli wire 69KB; Fast3G data-ready 2.52s with Brotli vs 6.49s identity (round 11). Real-network timings still estimated/unavailable.
+
+**Mean: ≈8.8/10 (211.6/240). Target ≥9.5 on every metric: NOT met.** Remaining blockers are evidence/frontier items, not known defects: real assistive-technology walkthrough (#10/#21), live Teams-host validation incl. TeamsJS gate on desktop/mobile (#18), real-network perf timings (#17), full 200%-zoom walkthrough sweep (#11). Design-judgment ceilings: #14 density default (compact shipped as opt-in), #15 specificity (Teams-native mandate cap), #16 delight (deliberate quiet per DESIGN.md), #2 sparse-data voids inherent to fixture-scale data.
+
+> Reconstruction note (2026-12-15): this file was overwritten by a parallel session at 11:56 CET, leaving only the last appended paragraph. It was reconstructed the same day from the lead session's authored round entries and score-update scripts. Round 1–8 log entries below are summarized from those records; Round 9+ entries are verbatim. Metric scores are the lead's adopted (reviewer-converged) values.
+
+| # | Metric | Score | Current evidence |
+|---|---|---|---|
+| 1 | Visual hierarchy | 8.7 | Home brief-first single column; waiting queue above projects; Chief weakest (hero void) |
+| 2 | Layout & whitespace rhythm | 8.4 | 920px Home column + ultrawide widths disciplined; Chief/Kanban sparse-data voids remain |
+| 3 | Typography | 8.9 | One italic Segoe accent per title systemwide (incl. Kanban); Segoe numerals; ≤24px/20px≤560px |
+| 4 | Color & elevation | 9.0 | Semantic tokens only; red reserved for badges/errors/targets; dark holds |
+| 5 | Component consistency | 8.6 | Boxed action grammar unified (incl. Kanban board-admin row); disabled primaries token-pale |
+| 6 | Navigation / IA | 8.8 | Grouped rail + counts + Approvals badge; Teams tab mode hides rail inside Chief/Approvals tabs; 375 icon-only by design |
+| 7 | Task-path efficiency | 9.0 | Brief/approve/add-task one-row paths; palette recents measured (R9) |
+| 8 | Microcopy / human voice | 8.9 | "Nothing moves until you say so", will-act-on target box, per-column empty copy, scoped error headlines |
+| 9 | States completeness | 8.9 | Zero-state disabled+described; scoped Diagnostics banners; Kanban loading distinct from empty; decided-history present |
+| 10 | Accessibility (WCAG 2.2 AA) | 9.1 | Axe 0 serious/critical on every view + HC (e2e); focus walks + tree audit measured; live-region e2e. Real AT walkthrough pending |
+| 11 | Responsive / zoom | 8.8 | All-view 375px sweep overflow-clean; tabs wrap ≤560px; zoom beyond captured widths estimated |
+| 12 | Motion & reduced-motion | 9.0 | Staggers/palette/turns computed-verified both preferences (R12 probe); in-class guards zero duration+delay |
+| 13 | Data truthfulness | 9.0 | "—" (unmeasured) vs 0 distinction; token-usage-unavailable label; full-list running counts |
+| 14 | Ops density | 8.4 | Compact density toggle shipped + persisted; comfortable default airy at sparse data (product judgment) |
+| 15 | Specificity / neighbor test | 8.5 | Italic-accent system + "h" badge structural on all surfaces; Teams-native Fluent chrome caps distinctiveness |
+| 16 | Signature delight | 8.4 | Accent + motion system shipped; ceiling is deliberate restraint per DESIGN.md |
+| 17 | Performance hygiene | 9.0 | Brotli-preferred (69,110B wire measured); async boot pre-warm; Fast3G emulated 2.52s. Real-network pending |
+| 18 | Dark & high-contrast fidelity | 9.0 | Dark shots + HC axe/forced-colors probe measured; live Teams host unverified |
+| 19 | First-run / empty states | 8.8 | Conditional zero hints; Brief/Skills/starters disabled with reason; honest "— skills" |
+| 20 | Error recovery | 8.8 | Scoped banners with local Retry+Details (Diagnostics/Knowledge); people-search disabled under principals error |
+| 21 | Keyboard fluency | 9.0 | Palette chords + Escape-focus restore (e2e), shortcuts dialog truthful, focus walks measured. Live walk pending |
+| 22 | Polish details | 8.6 | 375 wraps/clips fixed (R13–R17); residues: Kanban 4th-column fade clip at 1280, disabled pale text, tab orphans |
+| 23 | Trust & safety | 9.1 | Will-act-on target + expiry + two-step confirms (web + macOS companion); scoped RBAC errors |
+| 24 | Cross-surface cohesion | 8.9 | Serif-accent titles + hairlines + boxed grammar consistent light/dark/HC incl. Kanban/Run |
+
+## Round log
+
+Round 1 (2026-12-15): baseline audit 5.7 → 4-agent rebuild → fresh-eyes 8.2 → lead 8.6. Foundation in packages/ui (editorial PageHeader with eyebrow + titleAccent, EmptyState, grouped palette, markdown rendering, dvh fix); DESIGN.md codified the editorial layer and the serif=Hermes's-voice device; this scorecard created.
+
+Round 2 (2026-12-15): signature pass (serif numerals, view transitions, serif "h" badge), ultrawide widths, keyboard/perf/zero-agent verifier. Palette Escape-focus defect found and fixed (focusin invoker + rAF restore; later superseded by owner-passed invokerRef).
+
+Round 3 (2026-12-15): API deep dive (8 agents). Route↔client↔UI audit: all 81 client methods gained callers. Wired persisted session-create, Kanban task edit, Block/Unblock, Planner dropdown pickers, SharePoint site picker + document read-back (inert text), single-run poll, CLI task detail, Diagnostics service metrics + test activity notification.
+
+Round 4 (2026-12-15): gzip compression measured (260,217→79,709B); deep-a11y probe; live smoke 4/4 (Hermes 0.23.1, 80 agents).
+
+Round 5 (2026-12-15): fresh reviewer 8.50 → fixed 6 defects (zero-state actions, separator grouping, chat Recent conversations, scoped Diagnostics banners, Graph people-picker UI, chip truncation). Skill-count guessed-slug bug and Recent-activity humanization also fixed. Brotli preferred (260,549→69,110B).
+
+Round 6 (2026-12-15): serif-accent titles systemwide, serif metric numerals, palette recents (≤5 persistent), Zod deferral off first paint (browser-idle gated), es2022 target.
+
+Round 7 (2026-12-15): merged into the Round 8 entry below (palette Escape-focus and approvals focus-to-heading fixes shipped and e2e-verified with that round; no separate log line was recorded at the time).
+
+Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, successful decisions only); TeamsJS framed-context gate shipped in teams-auth.ts (framed‖opener‖nativeInterface; provably identical fallback); Kanban serif title (mtime-guarded). Published-counts era totals: vitest 203/203, e2e 31/31.
+
+- Round 9 (2026-12-15): fresh-eyes re-score 8.80 (vs scorecard 8.82 — converged). Round-5 defects verified fixed in shots; remaining fixes: zero-state hints copy, separator dots hidden ≤560px, chat hero recent conversations + humanized skill starter, agent-chip running separator, Diagnostics people-search disabled under principals error, legacy "Chat" copy -> "conversation", Approved/Denied short labels, RunView usage "Unavailable" label + Back-to-Agents exits, markdown/palette mono tokens, Kanban serif title (mtime-guarded). Parallel session's KanbanView extraction integrated (its e2e tests pass in-suite); Kanban 30px dropdown / loading-state / error-live-board fixes applied at integration once its 10-min quiet window elapsed (607s verified; targeted Kanban e2e green). Build ✓ vitest 218/218 ✓ e2e 31/31 ✓ (isolated port). Scores above are reviewer-converged (≈8.8 mean). Goal remains ACTIVE: real AT walkthrough, live Teams host, and real-network perf are the only remaining evidence frontier.
+
+- Round 10 (2026-12-15): schema of evidence carried forward — fresh-eyes re-score 8.84 (converged). Zero-state Brief/Skills/starters disabled+described with faded chip styling; status separator glyphs hidden ≤560px (screenshot-verified); chat hero humanized skill starter + Recent conversations + duplicate avatar dropped; Diagnostics errors scoped per-section (principals banner inside Who-can-access with local Retry — screenshot-verified in HC+compact), people-search disabled+dimmed under principals error; Graph people-picker for principal grants (owner-only users/search route + client + OpenAPI; manual OID under disclosure); Kanban 36px targets ×18 (guarded agent), loading state distinct from empty, create controls disabled under board error, no-projects CTA banner; TeamsJS gate shipped and later behaviorally verified (round 10 probe: standalone 0 TeamsJS requests, framed chunk fetched + shell renders via fallback); palette recents (≤5 persistent, combined keyboard order); Brotli preferred compression (260,549→69,110B measured); Zod deferral off first paint (browser-idle gated, test semantics preserved); serif-accent titles systemwide incl. Kanban + serif metric numerals; live-region/focus e2e (approvals announce+focus, palette Escape both chords, density persist) catching and fixing 2 focus defects. Build ✓ vitest 218/218 ✓ e2e 31/31 ✓ (isolated-port verified; parallel-session KanbanView/RunView extraction integrated, its tests pass in-suite; shared-tree rebuild races documented). Mean ≈8.8 reviewer-converged.
+
+- Round 11 (2026-12-15): premium-motion pass (list mount staggers in Notifications/Automations/Knowledge/Capabilities, palette scale-open, SP hover lift; all class-based delays with in-class reduced-motion guards, transform/opacity only) + chat turn mount animation + streaming status line; Chief "Active now" runs strip fills sparse hero (silent-fail fetch); Agents-375 sort/filter stack full-width ≤560px + Set-Chief outline grammar; chip running-count separator; Diagnostics Chat->conversation copy. macOS companion design audit found P0s (1-click approve/stop/clear-secret, no loading states, 0-vs-unknown ambiguity, no a11y labels, mini targets, badge glyph collisions) — fixes shipped: two-step confirms with risk/target + editable deny reason, recoverable Start via launchctl bootstrap, honest loading/unknown states with HTTP-code-aware errors (502 recorded-but-unforwarded distinguished), per-item a11y labels + combined status rows + Cmd+R, pending-count menu-bar badge + distinct down-state glyphs, per-section Setup feedback. swift build + 3 CompanionTests pass (launchd/MenuBarExtra rendering needs-live-check — flagged). Perf measured under CDP throttling: Fast3G (150ms RTT, 1.6Mbps) Home data-ready 2.52s / 281KB JS with Brotli vs 6.49s / 1,214KB identity (2.58x, localhost+mock-API labelled); CPU 4x no measurable effect. Build ✓ vitest 220/220 ✓ swift ✓ e2e 31/31 ✓ (isolated-port verified; one density-persist timeout from parallel-session rebuild interference, passes solo in 1.7s). Mean ≈8.8. Goal remains ACTIVE: real AT walkthrough, live Teams-host validation, real-network perf unchanged.
+
+- Round 12 (2026-12-15): fresh-eyes re-score 8.84→8.80 convergence (no metric ≥0.5 disputed; cover-the-logo PASS on all surfaces incl. Kanban). Fixes: zero-state hint copy conditional + projects CTA→Diagnostics at zero agents; status separator glyphs hidden ≤560px (screenshot-verified, no leading dot); Agents tabs wrap ≤560px instead of clipping; chip secondary wraps with grouped dot+running segment; Diagnostics people-search disabled+dimmed under principals error, legacy "Chat" copy corrected, test buttons renamed with tooltips; RunView token-usage "Unavailable" label + Back-to-Agents/Go-to exits; markdown/palette mono tokenized; Kanban (parallel session's view) — its own session applied the same fade/outline fixes convergently, root applied 36px dropdown floor + board loading state + create-controls disabled under board error + no-projects CTA at 607s quiet (targeted Kanban e2e green). Motion behavior probe-verified: staggers/palette/turns correct durations under no-preference, ~0 under reduced-motion (in-class guards), with one measured defect found+fixed — palette surfaceAnim class dropped by Fluent Dialog slot cloning, replaced by global CSS class on an owned wrapper div (computed-verified 0.16s open / ~0s reduced). Build ✓ vitest 218/218 ✓ e2e 31/31 ✓ isolated-port (+ palette regression subset green after wrapper move). Mean ≈8.8. Goal remains ACTIVE: real AT walkthrough, live Teams host, real-network perf unchanged.
+
+- Round 13 (2026-12-15): 375px visual sweep extended to every remaining view (approvals/capabilities/knowledge/automations/notifications/diagnostics/chief captured light at 375 — all overflow-clean). Fixes from sweep: Knowledge tabs wrap ≤560px instead of clipping mid-word; Automations row actions unified to boxed grammar (Pause/Edit outline, Delete outline+danger, confirm-delete stays primary). Kanban visual verification: columns edge-fade present, Done/Review outlined, dropdown 36px, serif title — parallel session's own convergent fixes confirmed in shots. Mean ≈8.8 (reviewer-converged; #5/#22 +0.1). Goal remains ACTIVE: remaining frontier is real AT walkthrough, live Teams-host validation, real-network perf.
+
+- Round 14 (2026-12-15): fresh-eyes re-score 8.84 (converged, no metric disputed ≥0.5; cover-the-logo PASS on all surfaces incl. Kanban). Visual defect hunt across the new 38-shot set (375px sweep of every view) found Projects tab mid-word clip, Kanban masked-column clip, chip metadata hyphen-wrap, Automations ragged action wrap — fixes: Projects/Knowledge tabs wrap ≤560px (mask removed there), chip secondary truncates with title recovery + grouped dot/running segment, Automations status badge moved to title line with unified boxed actions (Delete outline+danger), Approvals Details + Knowledge project toggle + Diagnostics test actions to outline grammar, composer footer wraps with Send pinned right. Kanban column-mask removal deferred: parallel session applied convergent fade/outline fixes itself (verified read-only) and owned the file during the round. Build ✓ targeted e2e (touched views) green on isolated port. Mean ≈8.8 converged across three independent reviewers (8.80 / 8.84 / 8.80). Goal remains ACTIVE: AT walkthrough, live Teams host, real-network perf unchanged.
+
+- Round 15 (2026-12-15): 375px visual sweep completed for every view (all overflow-clean) + Kanban deep verification (axe 0/0 populated board, focus clean, 375 overflow 0) found: Kanban chrome stack consumed 45% of 1280 viewport (88% at 375), priority caption clipped when details open, no loading state, live create controls under board error. Fixes: swarm row collapsed behind disclosure (board +44px), Add details outlined, priority caption flexBasis 100%, 36px dropdown floor, boardLoaded loading caption, create controls disabled under loadError, no-projects CTA banner — applied under mtime protocol at ≥10-min quiet (parallel session's convergent fade/outline fixes verified present). Docs-truth audit: 10 drifts fixed (README Kanban nav + /help + session wording, DESIGN shell dimensions 248/68/52/min(340px,88vw), DESIGN density/pulse/shortcuts/recents devices, FEATURES shipped-features bullet, backlog skeleton/open-item hygiene, scorecard header refresh + Round 7 log line + trailing-pipe cleanup). Build ✓ vitest 220/220 ✓ e2e 31/31 ✓ targeted Kanban green ✓ screenshots kanban-1280 verified. Mean ≈8.8 (reviewer-converged). Goal remains ACTIVE: AT walkthrough, live Teams host, real-network perf unchanged frontier.
+
+- Round 15 addendum (user-directed Home redesign): right rail restructured — Chief of Staff elevated above agents; agents list replaced by running-first compact rows (≤3, full-list running count) or an avatar-cluster summary ("N agents ready") when idle, removing the 6-row roster from Home (full directory remains one click away in Agents). Status label clarified to "active runs" vs rail "agents working now". Screenshot-verified at 1280.
+
+- Round 16 (2026-12-15): Kanban chrome stack closed (swarm behind disclosure, Add details outlined, priority caption full-width, columns basis 224px <1600px so 4th column fits at 1280 with fade peek); compression cache pre-warmed at boot (first-hit vendor Brotli 456ms -> ~1ms measured, healthz responsive throughout warmup, 52/52 variants); docs-truth pass (README nav/commands/sessions, DESIGN shell dimensions + density/pulse/shortcuts/recents devices, FEATURES shipped-features bullet, backlog skeleton/open hygiene, scorecard header + trailing-pipe cleanup); OpenAPI parity restored for parallel session's 22 new Kanban routes (22/22 documented, methods from registrations). Build ✓ vitest 224/224 ✓ e2e targeted green (isolated port) ✓ targeted Kanban green ✓. Mean ≈8.8 (reviewer-converged). Goal remains ACTIVE: AT walkthrough, live Teams host, real-network perf unchanged.
+
+- Round 16 correction (2026-12-15): boot pre-warm initially compressed synchronously (Brotli q11 per file blocked the event loop up to ~450ms, starving async bot-flow timers — caught by tests/integration-service.test.ts deterministic failure). Warmup now compresses via async zlib (libuv pool) with identical cache semantics; bot-flow test passes 2/2 isolated reruns, SPA compression tests green, first-hit-after-warmup unchanged (~1ms). Kanban priority caption also fixed (flexBasis 100%, no right-edge clip).
+
+- Round 17 (user-reported): Teams tab-strip vs in-app rail desync fixed via tab mode — path entries (/app/chief-of-staff, /app/approvals from the parallel session's 3-tab Teams manifest) hide the in-app rail so the Teams strip is the single navigation there; hash entries keep full Workspace chrome; palette/hash navigation away exits tab mode and the rail returns. Probe-verified 4/4 cases. Home simultaneously restructured to a single 920px column (brief -> status -> waiting queue -> projects -> chief row -> compact agents) with Recent activity removed per user direction (audit lives in Notifications). Targeted shell e2e green.
+
+- Round 17 continued (2026-12-15): Kanban cards collapsible per user request — chevron disclosure per card (aria-expanded, 36px), long titles (>60 chars) start collapsed with 2-line clamp hiding assignee/actions, short titles expanded; applied under mtime protocol after parallel writer paused (620s quiet verified), e2e kanban test green, screenshot-verified. SharePoint folder flow gained real e2e coverage (seeded MSAL cache helper + SP list/calendar fixture routes; folder→back→read test passes, 20s first assertion documented with measured MSAL boot-iframe cause). Knowledge SP reader now scrolls into view on open (reduced-motion aware). Kanban board-admin row (parallel session) still has bare-text Rename/Archive — flagged for next quiet window.
+- Round 19 (2026-12-15): Kanban column fit closed — the ≤1599px basis change
+  alone was clamped by minWidth:248px outside the media query (found by the
+  guarded agent's screenshot FAIL); basis+minWidth now 208px ≤1599px, so at
+  1280px four columns render fully readable with the 5th peeking into the
+  fade as scroll cue (screenshot-verified). Perf stack re-verified:
+  async pre-warm keeps /healthz ≤3ms throughout the ~1.6-1.9s warmup (vs
+  300ms sync-era max), post-warmup first-hit ~1ms, cold-boot first-400ms
+  lazy-compress edge documented by design, OpenAPI registry 111 paths.
+  Board-admin actions (Rename/Archive) outlined to match row grammar.
+  Build ✓ targeted e2e green ✓. Mean ≈8.8 (converged). Goal remains ACTIVE:
+  AT walkthrough, live Teams host, real-network perf unchanged frontier.
+  Note: this file was overwritten by a parallel-session write at 11:56 CET
+  (only the last paragraph survived); reconstructed same day from authored
+  round entries — see Reconstruction note at top.
+- Round 20 (2026-12-15): API wiring re-audit (110 client methods: 105 wired,
+  5 dead — setKanbanBoardWorkdir/export/import/reassign wiring deferred to
+  guarded KanbanView edits; redundant getKanbanTaskRuns deleted), orphan
+  POST /kanban/gc wired (client gcKanbanBoard + Run GC admin button),
+  OpenAPI parity restored (POST /boards documented; 44/44 concrete ops).
+  Kanban task dialog verified at 375/1280 (axe 0): dropdown-over-Assign/
+  Link-Parent paint overlap at 375 fixed (minWidth/maxWidth on comboboxes,
+  measured 18-35px overlap -> 8px gap), Esc focus now restores to the task
+  card button (data-kanban-task-title + closeTaskDialog), DialogActions
+  Done 32px -> target44 (measured 37px). Perf stack re-verified: async
+  pre-warm keeps /healthz ≤3ms during ~1.7s warmup, post-warmup first-hit
+  ~1ms, 111 OpenAPI paths. Build ✓ targeted e2e green ✓. Mean ≈8.8.
+  Goal remains ACTIVE: AT walkthrough, live Teams host, real-network perf.
+- Round 21 (2026-12-15): last 4 dead Kanban client methods wired (board
+  default-workdir set + board export in the rename form; board import beside
+  create-board; task reassign with reclaim checkbox beside Assign) — client
+  surface now 109/109 public methods with production callers, 0 dead.
+  Board-admin row collapses behind "Board tools" disclosure on narrow panes
+  (default open ≥960px, desktop unchanged). Applied under mtime protocol
+  (window opened at poll 9, 647s quiet); typecheck/biome/build clean,
+  isolated-port Kanban e2e green (default 4178 held by the live user
+  service — left running). Mean ≈8.8 (converged). Goal remains ACTIVE:
+  AT walkthrough, live Teams host, real-network perf unchanged frontier.
+- Round 21 addendum (user-reported ultrawide dead space): Kanban, Agents,
+  and Capabilities pages now fill the canvas at ≥1600px (maxWidth none;
+  board/directory columns stretch edge-to-edge, screenshot-verified at
+  2560px). ProjectsView retains its 1440px cap until its writer pauses
+  (parallel session active there); list views (Approvals/Knowledge/
+  Automations/Notifications/Diagnostics) keep editorial measure caps by
+  design. Screenshot script gained kanban/agents/capabilities 2560px shots.
+- Round 22 (2026-12-15, user-directed): Microsoft default font adopted —
+  every serif stack (9 sites: App brand/rail numerals, Home hero/status,
+  PageHeader accents, markdown blockquotes) swapped to Fluent's Segoe UI
+  base (tokens.fontFamilyBase); italic accent semantics retained in Segoe.
+  DESIGN.md serif doctrine rewritten accordingly. Ultrawide fill completed
+  on all remaining pages (Projects, Approvals, Knowledge, Automations,
+  Notifications, Diagnostics, ChannelConfig, Run page: ≥1600px maxWidth
+  none; Home 920px single-column and chat 820px measure kept by design).
+  Screenshot-verified at 2560px (Projects/Approvals edge-to-edge).

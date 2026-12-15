@@ -8,13 +8,24 @@
 const localBase = process.env.HERMES365_LOCAL_URL || "http://127.0.0.1:3978";
 const diagBase = process.env.HERMES365_DIAG_URL || "http://127.0.0.1:3979";
 
+// Loopback diagnostics are token-protected; resolve the token the same way
+// the macOS companion does (env override, then the generated token file).
+import { readFileSync, existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+const diagToken =
+  process.env.HERMES365_LOCAL_DIAG_TOKEN ||
+  (existsSync(join(homedir(), ".hermes365", "local-diag-token"))
+    ? readFileSync(join(homedir(), ".hermes365", "local-diag-token"), "utf8").trim()
+    : "");
+
 async function check(name, fn) {
   try {
     const detail = await fn();
-    console.log(`PASS  ${name}${detail ? ` — ${detail}` : ""}`);
+    console.log(`PASS  ${name}${detail ? `: ${detail}` : ""}`);
     return true;
   } catch (err) {
-    console.error(`FAIL  ${name} — ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`FAIL  ${name}: ${err instanceof Error ? err.message : String(err)}`);
     return false;
   }
 }
@@ -52,7 +63,9 @@ async function main() {
 
   results.push(
     await check("Loopback /local/diagnostics & Hermes Gateway", async () => {
-      const res = await fetch(`${diagBase}/local/diagnostics`);
+      const res = await fetch(`${diagBase}/local/diagnostics`, {
+        headers: diagToken ? { Authorization: `Bearer ${diagToken}` } : {},
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = await res.json();
       if (!body.hermes?.gatewayReachable) {

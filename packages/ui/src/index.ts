@@ -13,5 +13,6 @@ export {
   type CommandPaletteProps,
 } from "./command-palette.js";
 export { MarkdownContent, type MarkdownContentProps } from "./markdown-content.js";
-export { PageHeader, type PageHeaderProps } from "./page-header.js";
+export { PageHeader, SERIF_ACCENT_FONT, type PageHeaderProps } from "./page-header.js";
 export { EmptyState, type EmptyStateProps } from "./empty-state.js";
+export { ErrorBoundary } from "./error-boundary.js";

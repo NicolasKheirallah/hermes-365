@@ -1,14 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { AllowlistPolicy, computeApprovalPayloadHash, generateApprovalNonce } from "@hermes365/auth";
 import { Hermes365Store } from "@hermes365/persistence";
-import {
-  buildApprovalDecisionReceiptCard,
-  TeamsBotHandler,
-  type AdaptiveCardPayload,
-} from "@hermes365/teams-adapter";
+import { buildApprovalDecisionReceiptCard, TeamsBotHandler, type AdaptiveCardPayload } from "@hermes365/teams-adapter";
 import type { HermesGatewayClient } from "@hermes365/hermes-client";
 
-describe("P0/P1 Features — Migration v3, In-Place Card Update, Bot Commands & Task Modules", () => {
+describe("P0/P1 Features: Migration v3, In-Place Card Update, Bot Commands & Task Modules", () => {
   const tenantId = "11111111-1111-1111-1111-111111111111";
   const ownerOid = "33333333-3333-3333-3333-333333333333";
 
@@ -50,6 +46,7 @@ describe("P0/P1 Features — Migration v3, In-Place Card Update, Bot Commands & 
         projectsCli: true,
         jobsApi: true,
         teammatesPlugin: true,
+        runUnknownResolution: true,
         probedAt: new Date().toISOString(),
       }),
       submitApproval: async () => undefined,
@@ -163,6 +160,94 @@ describe("P0/P1 Features — Migration v3, In-Place Card Update, Bot Commands & 
       expect(updatedCards[0]?.activityId).toBe("teams-msg-777");
       expect(JSON.stringify(updatedCards[0]?.card)).toContain("Approval Granted");
       expect(buildApprovalDecisionReceiptCard({ ...approval, status: "approved" }).actions).toBeUndefined();
+    } finally {
+      store.close();
+    }
+  });
+
+  it("approval card action delegates forwarding + receipt update to injected callbacks", async () => {
+    const store = new Hermes365Store(":memory:");
+    const forwarded: Array<{ id: string; decision: string }> = [];
+    const receiptUpdated: string[] = [];
+    let submitApprovalCalls = 0;
+    let forwardResult = true;
+    const mockHermes = {
+      submitApproval: async () => {
+        submitApprovalCalls++;
+      },
+    } as unknown as HermesGatewayClient;
+    const handler = new TeamsBotHandler({
+      store,
+      allowlist: new AllowlistPolicy({ allowedTenantId: tenantId, allowedUserOids: [ownerOid] }),
+      hermesClient: mockHermes,
+      getProfiles: () => [],
+      defaultChiefOfStaffSlug: "chief-of-staff",
+      publicBaseUrl: "https://mac.tailnet.ts.net",
+      approvalTtlSeconds: 3600,
+      proactiveSender: {
+        async send() {
+          return { activityId: "act-1" };
+        },
+        async updateActivity() {
+          throw new Error("inline receipt path must not run when callback is injected");
+        },
+      },
+      forwardApprovalDecision: async (updated, decision) => {
+        forwarded.push({ id: updated.id, decision });
+        return forwardResult;
+      },
+      updateApprovalCard: async (updated) => {
+        receiptUpdated.push(updated.id);
+      },
+    });
+
+    try {
+      const makeApproval = (runId: string) => {
+        const nonce = generateApprovalNonce();
+        const approval = store.createApprovalRequest({
+          runId,
+          profileSlug: "chief-of-staff",
+          actionType: "git_push",
+          summary: "Push release tag",
+          resourceTarget: "origin/main",
+          riskLevel: "high",
+          payloadHash: computeApprovalPayloadHash({
+            runId,
+            profileSlug: "chief-of-staff",
+            actionType: "git_push",
+            resourceTarget: "origin/main",
+            summary: "Push release tag",
+          }),
+          nonce,
+          requestedBy: "chief-of-staff",
+          ttlSeconds: 3600,
+        });
+        return { approval, nonce };
+      };
+      const decide = (approvalId: string, nonce: string, clickId: string) =>
+        handler.handleActivity({
+          type: "invoke",
+          id: clickId,
+          serviceUrl: "https://smba.trafficmanager.net/emea/",
+          conversation: { id: "conv-1", tenantId },
+          from: { aadObjectId: ownerOid },
+          value: { action: "h365_approval", approvalId, nonce, decision: "approved" },
+        });
+
+      const first = makeApproval("r-cb-1");
+      const okRes = await decide(first.approval.id, first.nonce, "appr-cb-1");
+      expect(okRes.status).toBe(200);
+      expect(forwarded).toEqual([{ id: first.approval.id, decision: "approved" }]);
+      expect(submitApprovalCalls).toBe(0);
+      expect(receiptUpdated).toEqual([first.approval.id]);
+      expect(okRes.body).not.toHaveProperty("forwardingPending");
+
+      forwardResult = false;
+      const second = makeApproval("r-cb-2");
+      const failRes = await decide(second.approval.id, second.nonce, "appr-cb-2");
+      expect(failRes.status).toBe(200);
+      expect(failRes.body.forwardingPending).toBe(true);
+      expect(submitApprovalCalls).toBe(0);
     } finally {
       store.close();
     }

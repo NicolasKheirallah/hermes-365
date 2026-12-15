@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
 import {
   Badge,
   Button,
   Caption1,
   Input,
   makeStyles,
-  Subtitle1,
+  Skeleton,
+  SkeletonItem,
   Text,
   tokens,
 } from "@fluentui/react-components";
+import { PageHeader } from "@hermes365/ui";
+import { useCallback, useEffect, useState } from "react";
 import type { Hermes365ApiClient } from "../api/client.js";
 
 const useStyles = makeStyles({
@@ -16,19 +18,113 @@ const useStyles = makeStyles({
     display: "flex",
     flexDirection: "column",
     gap: "20px",
-    padding: "24px 32px 32px",
+    padding: "24px clamp(16px, 4vw, 32px) 32px",
     maxWidth: "960px",
+    "@media (min-width: 1600px)": {
+      maxWidth: "none",
+    },
     margin: "0 auto",
   },
   row: {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    padding: "12px 10px",
+    padding: "10px 10px",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     gap: "12px",
+    flexWrap: "wrap",
+  },
+  createForm: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "10px",
+  },
+  formRow: {
+    display: "flex",
+    gap: "8px",
+    flexWrap: "wrap",
+  },
+  editForm: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px",
+    padding: "8px 10px 14px",
+  },
+  actions: {
+    "& > button": { flex: "1 1 40%" },
+    display: "flex",
+    gap: "6px",
+    alignItems: "center",
+    flexWrap: "wrap",
+  },
+  actionBtn: {
+    minHeight: "44px",
+  },
+  banner: {
+    padding: "10px 12px",
+    borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorPaletteRedBackground1,
+    border: `1px solid ${tokens.colorPaletteRedBorderActive}`,
+    display: "flex",
+    flexDirection: "column",
+    gap: "4px",
+  },
+  bannerRow: {
+    display: "flex",
+    gap: "8px",
+    alignItems: "center",
+    flexWrap: "wrap",
+  },
+  dangerText: {
+    color: tokens.colorPaletteRedForeground1,
   },
   subtle: { color: tokens.colorNeutralForeground3 },
+  nums: { fontVariantNumeric: "tabular-nums" },
+  mono: {
+    fontFamily: tokens.fontFamilyMonospace,
+    fontSize: "12px",
+  },
+  filterInput: {
+    minWidth: 0,
+    maxWidth: "380px",
+    width: "100%",
+    minHeight: "36px",
+    "& input": { minHeight: "36px" },
+  },
+  textInput: {
+    minHeight: "36px",
+    "& input": { minHeight: "36px" },
+  },
+  detailsSummary: {
+    minHeight: "36px",
+    lineHeight: "36px",
+    cursor: "pointer",
+  },
+  // Mount stagger: fade + 6px rise, transform/opacity only, fill backwards so
+  // the from-state applies during each row's delay. Delay lives in classes
+  // (never inline) so the reduced-motion guard can zero duration AND delay.
+  mountIn: {
+    animationName: {
+      from: { opacity: 0, transform: "translateY(6px)" },
+      to: { opacity: 1, transform: "translateY(0px)" },
+    },
+    animationDuration: "200ms",
+    animationTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+    animationFillMode: "backwards",
+    "@media (prefers-reduced-motion: reduce)": { animationDuration: "0ms" },
+  },
+  mountIn40: {
+    animationDelay: "40ms",
+    "@media (prefers-reduced-motion: reduce)": { animationDelay: "0ms", animationDuration: "0ms" },
+  },
+  mountIn80: {
+    animationDelay: "80ms",
+    "@media (prefers-reduced-motion: reduce)": { animationDelay: "0ms", animationDuration: "0ms" },
+  },
+  mountIn120: {
+    animationDelay: "120ms",
+    "@media (prefers-reduced-motion: reduce)": { animationDelay: "0ms", animationDuration: "0ms" },
+  },
 });
 
 export interface AutomationsViewProps {
@@ -37,123 +133,401 @@ export interface AutomationsViewProps {
 
 export function AutomationsView({ api }: AutomationsViewProps) {
   const styles = useStyles();
+  const mountStagger = ["", styles.mountIn40, styles.mountIn80, styles.mountIn120];
   const [jobs, setJobs] = useState<Array<Record<string, unknown>>>([]);
   const [profile, setProfile] = useState("chief-of-staff");
   const [jobName, setJobName] = useState("");
   const [jobSchedule, setJobSchedule] = useState("0 9 * * 1-5");
   const [jobPrompt, setJobPrompt] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editSchedule, setEditSchedule] = useState("");
+  const [editPrompt, setEditPrompt] = useState("");
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
+  // In-flight guard: fields clear only on success, so without this a second
+  // click re-posts the identical create/update payload.
+  const [mutating, setMutating] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [filterQuery, setFilterQuery] = useState("");
 
-  const load = () => {
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const load = useCallback(() => {
     void api
       .listJobs()
       .then((res) => {
         setProfile(res.profile);
         setJobs(res.jobs);
+        setLoadError(null);
       })
-      .catch(() => setJobs([]));
-  };
+      .catch((e) => setLoadError(e instanceof Error ? e.message : "Could not load scheduled jobs."))
+      .finally(() => setLoading(false));
+  }, [api]);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
+
+  const showJobFilter = jobs.length > 3;
+  const trimmedJobQuery = filterQuery.trim().toLowerCase();
+  const isFilteringJobs = showJobFilter && trimmedJobQuery !== "";
+  const filteredJobs = jobs
+    .map((job, idx) => ({ job, idx }))
+    .filter(({ job, idx }) => {
+      if (!isFilteringJobs) return true;
+      const id = String(job.id ?? job.job_id ?? idx);
+      const name = String(job.name ?? job.prompt ?? id);
+      return [name, String(job.prompt ?? ""), String(job.schedule ?? job.cron ?? "")]
+        .join(" ")
+        .toLowerCase()
+        .includes(trimmedJobQuery);
+    });
 
   const act = async (jobId: string, action: "pause" | "resume" | "run") => {
-    await api.controlJob(jobId, action, profile);
-    load();
+    setConfirmingDeleteId(null);
+    try {
+      await api.controlJob(jobId, action, profile);
+      setLoadError(null);
+      load();
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : "Job action failed.");
+    }
+  };
+
+  const startEdit = (job: Record<string, unknown>, id: string) => {
+    setConfirmingDeleteId(null);
+    setEditingId(id);
+    const baseName = String(job.name ?? "");
+    const baseSchedule = String(job.schedule ?? job.cron ?? "");
+    const basePrompt = String(job.prompt ?? "");
+    setEditName(baseName);
+    setEditSchedule(baseSchedule);
+    setEditPrompt(basePrompt);
+    // Enrich from the single-job read (list payloads may omit the prompt);
+    // failures keep the list-data prefill above. Functional updates only
+    // replace fields the user hasn't typed into since the edit started.
+    void api
+      .getJob(id, profile)
+      .then((detail) => {
+        const nextName = detail.name;
+        if (typeof nextName === "string") setEditName((cur) => (cur === baseName ? nextName : cur));
+        const nextSchedule =
+          typeof detail.schedule === "string" ? detail.schedule : typeof detail.cron === "string" ? detail.cron : "";
+        if (nextSchedule) setEditSchedule((cur) => (cur === baseSchedule ? nextSchedule : cur));
+        const nextPrompt = detail.prompt;
+        if (typeof nextPrompt === "string" && nextPrompt) {
+          setEditPrompt((cur) => (cur === basePrompt ? nextPrompt : cur));
+        }
+      })
+      .catch(() => undefined);
+  };
+
+  const saveEdit = async (jobId: string) => {
+    if (mutating) return;
+    setMutating(true);
+    try {
+      await api.updateJob(jobId, profile, {
+        name: editName.trim(),
+        schedule: editSchedule.trim(),
+        prompt: editPrompt.trim(),
+      });
+      setEditingId(null);
+      setLoadError(null);
+      load();
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : "Job update failed.");
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const removeJob = async (jobId: string) => {
+    if (mutating) return;
+    setMutating(true);
+    try {
+      await api.deleteJob(jobId, profile);
+      setConfirmingDeleteId(null);
+      if (editingId === jobId) setEditingId(null);
+      setLoadError(null);
+      load();
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : "Job delete failed.");
+    } finally {
+      setMutating(false);
+    }
   };
 
   return (
     <div className={styles.page}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      <PageHeader
+        title="Automations & Scheduled Jobs"
+        titleAccent="Automations"
+        subtitle={`Backed directly by native Hermes /api/jobs for profile ${profile}. Paused jobs stay paused until you resume them.`}
+        actions={
+          <Button appearance="secondary" size="small" className={styles.actionBtn} onClick={load}>
+            Refresh
+          </Button>
+        }
+      />
+      {loadError && (
+        <div role="alert" className={styles.banner}>
+          <div className={styles.bannerRow}>
+            <Text size={300} style={{ color: tokens.colorPaletteRedForeground1 }}>
+              We couldn't do that just now.
+            </Text>
+            <Button size="small" className={styles.actionBtn} onClick={load}>
+              Retry
+            </Button>
+          </div>
+          <details>
+            <summary className={styles.detailsSummary}>Details</summary>
+            <Caption1 className={styles.subtle}>{loadError}</Caption1>
+          </details>
+        </div>
+      )}
+
+      <div className={styles.createForm}>
         <div>
-          <Subtitle1 as="h1">Automations & Scheduled Jobs</Subtitle1>
+          <Text weight="semibold" size={300}>
+            New scheduled job
+          </Text>
           <div>
             <Caption1 className={styles.subtle}>
-              Backed directly by native Hermes `/api/jobs` for profile `{profile}`.
+              The prompt runs autonomously on the schedule you set. Leave a field blank and Create stays disabled.
             </Caption1>
           </div>
         </div>
-        <Button appearance="secondary" size="small" onClick={load}>
-          Refresh
-        </Button>
+        <div className={styles.formRow}>
+          <Input
+            className={styles.textInput}
+            style={{ flex: "1 1 180px", minWidth: 0 }}
+            aria-label="Job name"
+            placeholder="Job name (e.g. Daily Brief)"
+            value={jobName}
+            onChange={(_ev, d) => setJobName(d.value)}
+          />
+          <Input
+            className={styles.textInput}
+            style={{ flex: "1 1 150px", minWidth: 0 }}
+            aria-label="Cron schedule"
+            placeholder={'Schedule e.g. "0 9 * * 1-5"'}
+            value={jobSchedule}
+            onChange={(_ev, d) => setJobSchedule(d.value)}
+          />
+          <Input
+            className={styles.textInput}
+            style={{ flex: "2 1 220px", minWidth: 0 }}
+            aria-label="Job prompt"
+            placeholder="Prompt for autonomous execution..."
+            value={jobPrompt}
+            onChange={(_ev, d) => setJobPrompt(d.value)}
+          />
+          <Button
+            appearance="primary"
+            size="small"
+            className={styles.actionBtn}
+            disabled={mutating || !jobName.trim() || !jobSchedule.trim() || !jobPrompt.trim()}
+            onClick={() => {
+              if (mutating) return;
+              setMutating(true);
+              void api
+                .createJob({
+                  profileSlug: profile,
+                  name: jobName.trim(),
+                  schedule: jobSchedule.trim(),
+                  prompt: jobPrompt.trim(),
+                })
+                .then(() => {
+                  setJobName("");
+                  setJobPrompt("");
+                  load();
+                })
+                .catch((e) => setLoadError(e instanceof Error ? e.message : "Could not create the job."))
+                .finally(() => setMutating(false));
+            }}
+          >
+            Create Job
+          </Button>
+        </div>
       </div>
 
-      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-        <Input
-          placeholder="Job name (e.g. Daily Brief)"
-          value={jobName}
-          onChange={(_ev, d) => setJobName(d.value)}
-        />
-        <Input
-          placeholder="Cron (0 9 * * 1-5)"
-          value={jobSchedule}
-          onChange={(_ev, d) => setJobSchedule(d.value)}
-        />
-        <Input
-          style={{ flex: 1, minWidth: "220px" }}
-          placeholder="Prompt for autonomous execution..."
-          value={jobPrompt}
-          onChange={(_ev, d) => setJobPrompt(d.value)}
-        />
-        <Button
-          appearance="primary"
-          size="small"
-          disabled={!jobName.trim() || !jobSchedule.trim() || !jobPrompt.trim()}
-          onClick={() => {
-            void api
-              .createJob({
-                profileSlug: profile,
-                name: jobName.trim(),
-                schedule: jobSchedule.trim(),
-                prompt: jobPrompt.trim(),
-              })
-              .then(() => {
-                setJobName("");
-                setJobPrompt("");
-                load();
-              })
-              .catch(() => undefined);
-          }}
+      {loading ? (
+        <div
+          role="status"
+          aria-label="Loading scheduled jobs"
+          style={{ display: "flex", flexDirection: "column", gap: "8px" }}
         >
-          Create Job
-        </Button>
-      </div>
-
-      {jobs.length === 0 ? (
-        <Caption1 className={styles.subtle}>
-          No scheduled Hermes jobs configured for this profile.
-        </Caption1>
+          {[0, 1, 2].map((n) => (
+            <Skeleton key={`job-skeleton-${n}`} aria-hidden="true">
+              <SkeletonItem style={{ height: "48px", width: "100%" }} />
+            </Skeleton>
+          ))}
+          <Caption1 className={styles.subtle}>Loading scheduled jobs…</Caption1>
+        </div>
+      ) : jobs.length === 0 ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: "4px", padding: "12px 10px" }}>
+          <Caption1 className={styles.subtle}>No scheduled Hermes jobs configured for this profile.</Caption1>
+          <Caption1 className={styles.subtle}>
+            Fill in a name, schedule, and prompt above, then choose Create Job to schedule the first one.
+          </Caption1>
+        </div>
       ) : (
-        jobs.map((job, idx) => {
-          const id = String(job.id ?? job.job_id ?? idx);
-          const name = String(job.name ?? job.prompt ?? id);
-          const paused = Boolean(job.paused);
-          return (
-            <div key={id} className={styles.row}>
+        <>
+          {showJobFilter && (
+            <Input
+              className={styles.filterInput}
+              aria-label="Filter jobs"
+              placeholder="Filter jobs…"
+              value={filterQuery}
+              onChange={(_ev, data) => setFilterQuery(data.value)}
+            />
+          )}
+          {isFilteringJobs && (
+            <Caption1 role="status" className={`${styles.subtle} ${styles.nums}`}>
+              {filteredJobs.length} of {jobs.length} jobs shown
+            </Caption1>
+          )}
+          {isFilteringJobs && filteredJobs.length === 0 ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "12px 10px" }}>
+              <Caption1 className={styles.subtle}>No jobs match “{filterQuery.trim()}”.</Caption1>
               <div>
-                <Text weight="semibold" size={300}>
-                  {name}
-                </Text>
-                <div>
-                  <Caption1 className={styles.subtle}>
-                    Schedule: {String(job.schedule ?? job.cron ?? "custom")}
-                  </Caption1>
-                </div>
-              </div>
-              <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-                <Badge appearance="tint" color={paused ? "warning" : "success"} size="small">
-                  {paused ? "Paused" : "Active"}
-                </Badge>
-                <Button size="small" appearance="subtle" onClick={() => void act(id, paused ? "resume" : "pause")}>
-                  {paused ? "Resume" : "Pause"}
-                </Button>
-                <Button size="small" appearance="secondary" onClick={() => void act(id, "run")}>
-                  Run Now
+                <Button
+                  appearance="secondary"
+                  size="small"
+                  className={styles.actionBtn}
+                  onClick={() => setFilterQuery("")}
+                >
+                  Clear filter
                 </Button>
               </div>
             </div>
-          );
-        })
+          ) : (
+            filteredJobs.map(({ job, idx }, rowIndex) => {
+              const id = String(job.id ?? job.job_id ?? idx);
+              const name = String(job.name ?? job.prompt ?? id);
+              const paused = Boolean(job.paused);
+              const editing = editingId === id;
+              const confirmingDelete = confirmingDeleteId === id;
+              return (
+                <div key={id}>
+                  <div className={`${styles.row} ${styles.mountIn} ${mountStagger[rowIndex % 4]}`}>
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <Text weight="semibold" size={300}>
+                          {name}
+                        </Text>
+                        <Badge appearance="tint" color={paused ? "warning" : "success"} size="small">
+                          {paused ? "Paused" : "Active"}
+                        </Badge>
+                      </div>
+                      <div>
+                        <Caption1 className={`${styles.mono} ${styles.subtle}`}>
+                          Schedule: {String(job.schedule ?? job.cron ?? "custom")}
+                        </Caption1>
+                      </div>
+                      {confirmingDelete && (
+                        <Caption1 className={styles.dangerText} role="status">
+                          “{name}” will be deleted permanently and will not run again.
+                        </Caption1>
+                      )}
+                    </div>
+                    <div className={styles.actions}>
+                      <Button
+                        size="small"
+                        appearance="outline"
+                        className={styles.actionBtn}
+                        aria-label={paused ? `Resume job ${name}` : `Pause job ${name}`}
+                        onClick={() => void act(id, paused ? "resume" : "pause")}
+                      >
+                        {paused ? "Resume" : "Pause"}
+                      </Button>
+                      <Button
+                        size="small"
+                        appearance="secondary"
+                        className={styles.actionBtn}
+                        aria-label={`Run Now: ${name}`}
+                        onClick={() => void act(id, "run")}
+                      >
+                        Run Now
+                      </Button>
+                      <Button
+                        size="small"
+                        appearance="outline"
+                        className={styles.actionBtn}
+                        aria-label={`Edit job ${name}`}
+                        onClick={() => (editing ? setEditingId(null) : startEdit(job, id))}
+                      >
+                        {editing ? "Cancel edit" : "Edit"}
+                      </Button>
+                      <Button
+                        size="small"
+                        appearance={confirmingDelete ? "primary" : "outline"}
+                        color={confirmingDelete ? undefined : "danger"}
+                        className={styles.actionBtn}
+                        aria-label={confirmingDelete ? `Confirm delete job ${name}` : `Delete job ${name}`}
+                        onClick={() => (confirmingDelete ? void removeJob(id) : setConfirmingDeleteId(id))}
+                      >
+                        {confirmingDelete ? "Confirm delete" : "Delete"}
+                      </Button>
+                      {confirmingDelete && (
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          className={styles.actionBtn}
+                          onClick={() => setConfirmingDeleteId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {editing && (
+                    <div className={styles.editForm}>
+                      <Text weight="semibold" size={300}>
+                        Editing {name}
+                      </Text>
+                      <Caption1 className={styles.subtle}>Changes apply when you choose Save job.</Caption1>
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                        <Input
+                          className={styles.textInput}
+                          style={{ flex: "1 1 160px", minWidth: 0 }}
+                          aria-label="Edit job name"
+                          placeholder="Job name"
+                          value={editName}
+                          onChange={(_ev, d) => setEditName(d.value)}
+                        />
+                        <Input
+                          className={styles.textInput}
+                          style={{ flex: "1 1 140px", minWidth: 0 }}
+                          aria-label="Edit cron schedule"
+                          placeholder={'Schedule e.g. "0 9 * * 1-5"'}
+                          value={editSchedule}
+                          onChange={(_ev, d) => setEditSchedule(d.value)}
+                        />
+                        <Input
+                          className={styles.textInput}
+                          style={{ flex: "2 1 220px", minWidth: 0 }}
+                          aria-label="Edit job prompt"
+                          placeholder="Prompt for autonomous execution..."
+                          value={editPrompt}
+                          onChange={(_ev, d) => setEditPrompt(d.value)}
+                        />
+                        <Button
+                          appearance="primary"
+                          size="small"
+                          className={styles.actionBtn}
+                          disabled={mutating || !editName.trim() || !editSchedule.trim() || !editPrompt.trim()}
+                          onClick={() => void saveEdit(id)}
+                        >
+                          Save job
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </>
       )}
     </div>
   );

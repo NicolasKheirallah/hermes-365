@@ -20,7 +20,7 @@
     "@hermes365/project-management": "workspace:*",
     "@hermes365/teams-adapter": "workspace:*",
     "express": "^5.1.0",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/express": "^5.0.1"

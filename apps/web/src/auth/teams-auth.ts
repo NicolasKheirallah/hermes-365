@@ -1,9 +1,23 @@
-import * as teamsJs from "@microsoft/teams-js";
-import {
-  createNestablePublicClientApplication,
-  PublicClientApplication,
-  type IPublicClientApplication,
-} from "@azure/msal-browser";
+let teamsJsModule: typeof import("@microsoft/teams-js") | null = null;
+
+/** Lazily load TeamsJS so standalone web visitors don't pay its bundle cost. */
+async function loadTeamsJs(): Promise<typeof import("@microsoft/teams-js")> {
+  if (!teamsJsModule) {
+    teamsJsModule = await import("@microsoft/teams-js");
+  }
+  return teamsJsModule;
+}
+import type { IPublicClientApplication } from "@azure/msal-browser";
+
+let msalModule: typeof import("@azure/msal-browser") | null = null;
+
+/** Lazily load MSAL so the ~75KB auth vendor chunk is not eager on first paint. */
+async function loadMsal(): Promise<typeof import("@azure/msal-browser")> {
+  if (!msalModule) {
+    msalModule = await import("@azure/msal-browser");
+  }
+  return msalModule;
+}
 import type { TeamsThemeMode } from "@hermes365/ui";
 
 export interface TeamsHostContext {
@@ -19,10 +33,30 @@ function normalizeTheme(raw?: string): TeamsThemeMode {
   return "default";
 }
 
-export async function initializeTeamsHost(
-  onThemeChange: (mode: TeamsThemeMode) => void
-): Promise<TeamsHostContext> {
+export async function initializeTeamsHost(onThemeChange: (mode: TeamsThemeMode) => void): Promise<TeamsHostContext> {
+  const standaloneFallback = (): TeamsHostContext => {
+    const prefersDark = typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+    return {
+      inTeams: false,
+      themeMode: prefersDark ? "dark" : "default",
+      channelId: null,
+      teamId: null,
+    };
+  };
+  // Skip the TeamsJS chunk entirely when no Teams host can exist: the SDK's
+  // own initializeCommunication requires a parent window (framed or opener)
+  // or the mobile frameless nativeInterface, and otherwise rejects with
+  // "No Parent window found" into the exact fallback below. Gating on those
+  // three signals is therefore behavior-identical for direct-nav standalone
+  // boots and saves the ~92KB chunk (plus its validOrigins CDN prefetch).
+  // A pure framed-only gate would break Teams mobile (top-level webview).
+  const hostWindow = window as unknown as { nativeInterface?: unknown };
+  const mayBeInTeams =
+    typeof window !== "undefined" &&
+    (window.self !== window.top || window.opener !== null || Boolean(hostWindow.nativeInterface));
+  if (!mayBeInTeams) return standaloneFallback();
   try {
+    const teamsJs = await loadTeamsJs();
     await teamsJs.app.initialize();
     const ctx = await teamsJs.app.getContext();
     const initialMode = normalizeTheme(ctx.app.theme);
@@ -36,15 +70,7 @@ export async function initializeTeamsHost(
       teamId: ctx.team?.groupId ?? null,
     };
   } catch {
-    const prefersDark =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-color-scheme: dark)").matches;
-    return {
-      inTeams: false,
-      themeMode: prefersDark ? "dark" : "default",
-      channelId: null,
-      teamId: null,
-    };
+    return standaloneFallback();
   }
 }
 
@@ -55,6 +81,9 @@ export class HermesAuthClient {
   private clientId: string;
   private tenantId: string;
   private publicHost: string;
+  /** Last token-acquisition failure (user-presentable), cleared on success. */
+  authError: string | null = null;
+  private initPromise: Promise<void> | null = null;
 
   constructor() {
     this.clientId = (import.meta.env.VITE_ENTRA_CLIENT_ID as string | undefined) ?? "";
@@ -65,18 +94,30 @@ export class HermesAuthClient {
 
   private updateScopes(): void {
     const host = this.publicHost || (typeof window !== "undefined" ? window.location.host : "");
-    this.scopes = this.clientId
-      ? [`api://${host}/${this.clientId}/access_as_user`]
-      : ["User.Read"];
+    this.scopes = this.clientId ? [`api://${host}/${this.clientId}/access_as_user`] : ["User.Read"];
   }
 
   get isConfigured(): boolean {
     return Boolean(this.clientId && this.tenantId);
   }
 
-  async init(inTeams: boolean): Promise<void> {
+  /**
+   * Record Teams-host context WITHOUT loading MSAL. Full MSAL init is
+   * deferred to the first token acquisition (see acquireScopes), so the
+   * common Teams-SSO boot path never pays the MSAL chunk cost.
+   */
+  setInTeams(inTeams: boolean): void {
     this.inTeams = inTeams;
+  }
 
+  /** Idempotent full init (app-config fetch + MSAL app creation). */
+  init(inTeams: boolean): Promise<void> {
+    this.inTeams = inTeams;
+    this.initPromise ??= this.doInit();
+    return this.initPromise;
+  }
+
+  private async doInit(): Promise<void> {
     // Load non-secret Entra clientId / tenantId dynamically from the local integration service
     if (!this.isConfigured) {
       try {
@@ -103,60 +144,131 @@ export class HermesAuthClient {
       auth: {
         clientId: this.clientId,
         authority: `https://login.microsoftonline.com/${this.tenantId}`,
-        redirectUri: window.location.origin + "/app/",
+        redirectUri: `${window.location.origin}/app/`,
+      },
+      // Persist accounts/refresh tokens across browser sessions. The MSAL
+      // default (sessionStorage) loses them on tab close, which made Graph
+      // silent acquisition fail with "not connected" at every new session
+      // despite tenant-side consent existing. This app's rendering never
+      // injects raw HTML (text-node markdown), so the localStorage tradeoff
+      // is acceptable here.
+      cache: {
+        cacheLocation: "localStorage" as const,
       },
     };
 
     try {
-      if (inTeams) {
-        this.msalApp = await createNestablePublicClientApplication(config);
+      const msal = await loadMsal();
+      if (this.inTeams) {
+        this.msalApp = await msal.createNestablePublicClientApplication(config);
       } else {
-        const pca = new PublicClientApplication(config);
+        const pca = new msal.PublicClientApplication(config);
         await pca.initialize();
+        await pca.handleRedirectPromise().catch(() => null);
         this.msalApp = pca;
       }
     } catch {
       this.msalApp = null;
+      this.authError = "Could not initialise Microsoft sign-in.";
     }
   }
 
+  /** Shared in-flight acquisition: concurrent callers (the first workspace
+   * refresh fires five requests at once) must not race MSAL's cache-refresh
+   * redemption against itself. Cold-cache, every racer used to fail silent
+   * acquisition and surface a transient 401 banner that mysteriously healed
+   * on the next refresh. */
+  private tokenInFlight: Promise<string | null> | null = null;
+
   async acquireAccessToken(): Promise<string | null> {
+    if (this.tokenInFlight) return this.tokenInFlight;
+    this.tokenInFlight = this.acquireAccessTokenImpl().finally(() => {
+      this.tokenInFlight = null;
+    });
+    return this.tokenInFlight;
+  }
+
+  private async acquireAccessTokenImpl(): Promise<string | null> {
     // 1. Prefer Teams native SSO getAuthToken when inside Teams (zero popup friction on teams.cloud.microsoft)
     if (this.inTeams) {
       try {
+        const teamsJs = await loadTeamsJs();
         const ssoToken = await teamsJs.authentication.getAuthToken();
-        if (ssoToken) return ssoToken;
+        if (ssoToken) {
+          this.authError = null;
+          return ssoToken;
+        }
       } catch {
         // Fall through to MSAL NAA
       }
     }
-    return this.acquireScopes(this.scopes);
+    // Silent only: never force a popup on page load (popup blockers + surprise redirects).
+    return this.acquireScopes(this.scopes, false);
+  }
+
+  /**
+   * Explicit user-gesture sign-in for the app API scope (popup).
+   */
+  async signIn(): Promise<boolean> {
+    const token = await this.acquireScopes(this.scopes, true);
+    return token !== null;
   }
 
   /**
    * Acquires incremental least-privilege Microsoft Graph delegated tokens (e.g. Sites.Selected,
-   * Tasks.ReadWrite, Calendars.Read, Mail.ReadWrite) via MSAL NAA.
+   * Tasks.ReadWrite, Calendars.Read, Mail.ReadWrite) via MSAL NAA. Silent by default;
+   * use the interactive variant behind an explicit "Connect Microsoft 365" action.
    */
   async acquireGraphToken(graphScopes: string[]): Promise<string | null> {
-    return this.acquireScopes(graphScopes);
+    const token = await this.acquireScopes(graphScopes, false);
+    if (!token) {
+      // Surface WHY silent acquisition failed (expired session, missing
+      // consent for a scope, network) instead of a bare null the caller can
+      // only render as a generic "not connected".
+      throw new Error(this.authError ?? "Microsoft Graph silent token acquisition failed.");
+    }
+    return token;
   }
 
-  private async acquireScopes(scopes: string[]): Promise<string | null> {
-    if (!this.msalApp) return null;
+  async acquireGraphTokenInteractive(graphScopes: string[]): Promise<boolean> {
+    const token = await this.acquireScopes(graphScopes, true);
+    return token !== null;
+  }
+
+  private async acquireScopes(scopes: string[], interactive: boolean): Promise<string | null> {
+    // First actual token need: run full MSAL init now (single-flight).
+    await this.init(this.inTeams);
+    if (!this.msalApp) {
+      this.authError = this.isConfigured
+        ? "Microsoft sign-in is not ready yet."
+        : "Microsoft sign-in is not configured on this deployment.";
+      return null;
+    }
     const accounts = this.msalApp.getAllAccounts();
     try {
       const result = await this.msalApp.acquireTokenSilent({
         scopes,
         account: accounts[0],
       });
+      this.authError = null;
       return result.accessToken;
-    } catch {
+    } catch (silentErr) {
+      if (!interactive) {
+        const detail = (silentErr instanceof Error ? silentErr.message : String(silentErr)).slice(0, 200);
+        this.authError = `Session expired or permission not granted (${detail}). Sign in / Connect Microsoft 365 to reconnect.`;
+        return null;
+      }
       try {
-        const interactive = await this.msalApp.acquireTokenPopup({
-          scopes,
-        });
-        return interactive.accessToken;
-      } catch {
+        const result = await this.msalApp.acquireTokenPopup({ scopes });
+        this.authError = null;
+        return result.accessToken;
+      } catch (popupErr) {
+        this.authError =
+          popupErr instanceof Error && popupErr.message
+            ? `Sign-in failed: ${popupErr.message}`
+            : silentErr instanceof Error
+              ? `Sign-in failed: ${silentErr.message}`
+              : "Sign-in failed.";
         return null;
       }
     }

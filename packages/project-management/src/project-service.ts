@@ -68,6 +68,7 @@ export class ProjectService {
             localWorkspacePath: null,
             gitRepoPath: null,
             sharepointSiteId: null,
+            plannerPlanId: null,
             approvalPolicy: "standard",
             chiefAgentSlug: "chief-of-staff",
             createdAt: now,

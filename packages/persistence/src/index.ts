@@ -399,6 +399,11 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_token_usage_runs_project ON token_usage_runs(project_id);
     `,
   },
+  {
+    version: 14,
+    name: "project_planner_plan_binding",
+    sql: `ALTER TABLE projects ADD COLUMN planner_plan_id TEXT;`,
+  },
 ];
 
 export interface TokenUsageRunRow {
@@ -871,9 +876,9 @@ export class Hermes365Store {
         `INSERT INTO projects (
           id, slug, name, description, status, priority,
           hermes_project_slug, hermes_kanban_board, teams_channel_id, teams_team_id,
-          local_workspace_path, git_repo_path, sharepoint_site_id,
+          local_workspace_path, git_repo_path, sharepoint_site_id, planner_plan_id,
           approval_policy, chief_agent_slug, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           description = excluded.description,
@@ -886,6 +891,7 @@ export class Hermes365Store {
           local_workspace_path = excluded.local_workspace_path,
           git_repo_path = excluded.git_repo_path,
           sharepoint_site_id = excluded.sharepoint_site_id,
+          planner_plan_id = excluded.planner_plan_id,
           approval_policy = excluded.approval_policy,
           chief_agent_slug = excluded.chief_agent_slug,
           updated_at = excluded.updated_at`,
@@ -904,6 +910,7 @@ export class Hermes365Store {
         project.localWorkspacePath,
         project.gitRepoPath,
         project.sharepointSiteId,
+        project.plannerPlanId,
         project.approvalPolicy,
         project.chiefAgentSlug,
         project.createdAt,
@@ -1778,6 +1785,7 @@ export class Hermes365Store {
       localWorkspacePath: row.local_workspace_path ? String(row.local_workspace_path) : null,
       gitRepoPath: row.git_repo_path ? String(row.git_repo_path) : null,
       sharepointSiteId: row.sharepoint_site_id ? String(row.sharepoint_site_id) : null,
+      plannerPlanId: row.planner_plan_id ? String(row.planner_plan_id) : null,
       approvalPolicy: row.approval_policy as ProjectContext["approvalPolicy"],
       chiefAgentSlug: String(row.chief_agent_slug ?? "chief-of-staff"),
       createdAt: String(row.created_at),

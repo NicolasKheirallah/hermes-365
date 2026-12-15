@@ -120,13 +120,23 @@ export function registerProjectsRoutes(app: Express, ctx: ApiContext): void {
         res.status(404).json({ error: "Project not found" });
         return;
       }
-      const graphToken = getGraphToken(req, res, ["Tasks.ReadWrite"]);
-      if (!graphToken) return;
       const parsed = PlannerPushBodySchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ error: "Invalid Planner push payload" });
         return;
       }
+      // Project-level plan binding: when the project names its Planner plan,
+      // pushes must target it — a wrong-plan push would otherwise succeed
+      // silently against any plan the caller's token can write.
+      if (project.plannerPlanId && parsed.data.planId !== project.plannerPlanId) {
+        res.status(409).json({
+          error: "planId does not match this project's bound Planner plan",
+          code: "PLANNER_PLAN_MISMATCH",
+        });
+        return;
+      }
+      const graphToken = getGraphToken(req, res, ["Tasks.ReadWrite"]);
+      if (!graphToken) return;
       try {
         const graph = new MicrosoftGraphClient({ accessToken: graphToken });
         const existing = deps.store.getPlannerMapping(parsed.data.kanbanTaskId);

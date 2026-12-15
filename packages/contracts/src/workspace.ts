@@ -20,6 +20,7 @@ export const ProjectContextSchema = z.object({
   localWorkspacePath: z.string().nullable().default(null),
   gitRepoPath: z.string().nullable().default(null),
   sharepointSiteId: z.string().nullable().default(null),
+  plannerPlanId: z.string().nullable().default(null),
   approvalPolicy: ApprovalPolicyTierSchema.default("standard"),
   chiefAgentSlug: z.string().default("chief-of-staff"),
   createdAt: z.string().datetime(),

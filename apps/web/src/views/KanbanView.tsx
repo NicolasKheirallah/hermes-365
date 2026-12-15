@@ -293,7 +293,7 @@ export function KanbanView({
   const [expandedColumns, setExpandedColumns] = useState<Record<string, boolean>>({});
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [cardCollapseOverrides, setCardCollapseOverrides] = useState<Record<string, boolean>>({});
-  const [batchConfirming, setBatchConfirming] = useState(false);
+  const [pendingBatchAction, setPendingBatchAction] = useState<"complete" | "archive" | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
   const [assignees, setAssignees] = useState<KanbanAssigneeDto[]>([]);
   const [diagnostics, setDiagnostics] = useState<unknown>(null);
@@ -383,7 +383,7 @@ export function KanbanView({
       prevBoardProjectRef.current = selectedProject.id;
     }
     setSelectedTaskIds([]);
-    setBatchConfirming(false);
+    setPendingBatchAction(null);
     setTaskSearch("");
     setAssigneeFilter("");
     setExpandedColumns({});
@@ -775,7 +775,7 @@ export function KanbanView({
             : `Archived ${selectedTaskIds.length} task(s).`,
         );
         setSelectedTaskIds([]);
-        setBatchConfirming(false);
+        setPendingBatchAction(null);
       })
       .catch((e) => setTaskActionMsg(e instanceof Error ? e.message : "Batch action failed"))
       .finally(() => setBatchBusy(false));
@@ -1339,30 +1339,32 @@ export function KanbanView({
               </div>
             )}
             {selectedTaskIds.length > 0 && (
-              <div
+              <section
                 className={styles.noticeBanner}
-                role="status"
+                aria-label="Batch actions"
                 style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}
               >
-                <Caption1>{selectedTaskIds.length} selected</Caption1>
-                {batchConfirming ? (
+                <Caption1 role="status">{selectedTaskIds.length} selected</Caption1>
+                {pendingBatchAction !== null ? (
                   <>
-                    <Caption1>Archive selected tasks?</Caption1>
+                    <Caption1>
+                      {pendingBatchAction === "archive" ? "Archive selected tasks?" : "Complete selected tasks?"}
+                    </Caption1>
                     <Button
                       appearance="primary"
                       size="small"
                       className={styles.taskActionButton}
                       disabled={batchBusy}
-                      onClick={() => handleBatch("archive")}
+                      onClick={() => handleBatch(pendingBatchAction === "archive" ? "archive" : "complete")}
                     >
-                      Confirm archive
+                      {pendingBatchAction === "archive" ? "Confirm archive" : "Confirm complete"}
                     </Button>
                     <Button
                       appearance="subtle"
                       size="small"
                       className={styles.taskActionButton}
                       disabled={batchBusy}
-                      onClick={() => setBatchConfirming(false)}
+                      onClick={() => setPendingBatchAction(null)}
                     >
                       Cancel
                     </Button>
@@ -1374,7 +1376,10 @@ export function KanbanView({
                       size="small"
                       className={styles.taskActionButton}
                       disabled={batchBusy}
-                      onClick={() => handleBatch("complete")}
+                      onClick={() => {
+                        setTaskActionMsg(null);
+                        setPendingBatchAction("complete");
+                      }}
                     >
                       Complete selected
                     </Button>
@@ -1383,7 +1388,10 @@ export function KanbanView({
                       size="small"
                       className={styles.taskActionButton}
                       disabled={batchBusy}
-                      onClick={() => setBatchConfirming(true)}
+                      onClick={() => {
+                        setTaskActionMsg(null);
+                        setPendingBatchAction("archive");
+                      }}
                     >
                       Archive selected
                     </Button>
@@ -1398,7 +1406,7 @@ export function KanbanView({
                     </Button>
                   </>
                 )}
-              </div>
+              </section>
             )}
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
               <Input
@@ -1656,11 +1664,13 @@ export function KanbanView({
                                 <Checkbox
                                   aria-label={`Select task ${t.title} for batch actions`}
                                   checked={selectedTaskIds.includes(t.id)}
+                                  style={{ minWidth: "44px", minHeight: "44px" }}
                                   onChange={(_ev, d) => {
                                     setSelectedTaskIds((prev) =>
                                       d.checked ? [...prev, t.id] : prev.filter((id) => id !== t.id),
                                     );
-                                    if (!d.checked) setBatchConfirming(false);
+                                    if (d.checked) setTaskActionMsg(null);
+                                    if (!d.checked) setPendingBatchAction(null);
                                   }}
                                 />
                                 <button

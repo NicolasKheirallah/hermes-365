@@ -280,3 +280,17 @@ Round 8 (2026-12-15): Approvals "Recently decided" history (audit-sourced, succe
   after close gestures (exit-animation mutations re-added inert and
   swallowed palette focus restore — flake 1/3 runs pre-fix, 3/3 green
   post-fix). Net R34 HomeView diff vs R33: none (labels fully reverted).
+- Round 35 (2026-12-15): fresh re-score 8.82 (exact convergence, Δ0 on all
+  24 metrics vs scorecard). Kanban batch flow verified end-to-end
+  (select → bar → complete/archive/clear, correct POST bodies, axe clean)
+  and hardened: Complete now confirm-gated like Archive (was instant,
+  asymmetric irreversibility), selection checkboxes 32px → 44px min-hit,
+  stale success banner cleared on new selection/confirm, batch bar is a
+  labelled section with the count as sole live region. Accepted residues:
+  Chief mid-void (anchored strip tradeoff), Kanban-375 chrome height
+  (disclosures already collapse admin; search/create stay visible by
+  design), Knowledge tab stack (Fluent internal sizing), Agents-2560 row
+  void (full-width rows), Kanban Running peek fade (scroll cue).
+  Committed and pushed. Mean ≈8.8 (eight reviewers band 8.74-8.86).
+  Goal remains ACTIVE: AT walkthrough, live Teams host, real-network
+  perf + Segoe/comfortable mandates unchanged frontier.

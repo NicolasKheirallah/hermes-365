@@ -325,6 +325,7 @@ export const UpsertProjectBodySchema = z.object({
   localWorkspacePath: z.string().nullable().default(null),
   gitRepoPath: z.string().nullable().default(null),
   sharepointSiteId: z.string().nullable().default(null),
+  plannerPlanId: z.string().nullable().default(null),
   approvalPolicy: z.enum(["strict", "standard", "high_autonomy"]).default("standard"),
   chiefAgentSlug: z.string().default("chief-of-staff"),
 });
@@ -367,6 +368,7 @@ export const UpdateProjectBodySchema = z.object({
   gitRepoPath: z.string().max(500).nullable().optional(),
   localWorkspacePath: z.string().max(500).nullable().optional(),
   sharepointSiteId: z.string().max(300).nullable().optional(),
+  plannerPlanId: z.string().max(300).nullable().optional(),
   approvalPolicy: z.enum(["strict", "standard", "high_autonomy"]).optional(),
   chiefAgentSlug: z
     .string()

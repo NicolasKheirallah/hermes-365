@@ -1279,7 +1279,7 @@ function WorkspaceShell() {
                   size="small"
                   icon={systemPaused ? <PlayRegular /> : <PauseRegular />}
                   aria-label={isVeryNarrow ? (systemPaused ? "Resume all agents" : "Pause all agents") : undefined}
-                  style={{ minHeight: "36px" }}
+                  style={{ minHeight: "36px", minWidth: isVeryNarrow ? "36px" : undefined }}
                   onClick={() => void togglePause()}
                 >
                   {!isVeryNarrow && (systemPaused ? "Resume" : "Pause")}

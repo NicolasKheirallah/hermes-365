@@ -173,6 +173,7 @@ async function main(): Promise<void> {
       cacheReadTokens?: number;
       cacheWriteTokens?: number;
       reasoningTokens?: number;
+      model?: string;
     },
     runId: string,
   ): void => {
@@ -225,6 +226,7 @@ async function main(): Promise<void> {
         cacheReadTokens: cacheRead,
         cacheWriteTokens: cacheWrite,
         reasoningTokens: reasoning,
+        model: usage.model ?? null,
       });
     } catch (err) {
       // Ledger is additive attribution; aggregate totals above remain

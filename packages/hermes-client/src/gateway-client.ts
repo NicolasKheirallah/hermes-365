@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import type { CreateRunInput, HermesCapabilities, RunEvent, RunStatus, RunUsage } from "@hermes365/contracts";
 
 /** Extracts token usage from heterogeneous Hermes payloads (nested or flat, snake/camel). */
-function extractUsage(payload: Record<string, unknown>): RunUsage | undefined {
+export function extractUsage(payload: Record<string, unknown>): RunUsage | undefined {
   const src = (payload.usage ?? payload) as Record<string, unknown>;
   const num = (...keys: string[]): number | undefined => {
     for (const k of keys) {
@@ -25,6 +25,12 @@ function extractUsage(payload: Record<string, unknown>): RunUsage | undefined {
   if (cacheRead !== undefined) usage.cacheReadTokens = cacheRead;
   if (cacheWrite !== undefined) usage.cacheWriteTokens = cacheWrite;
   if (reasoning !== undefined) usage.reasoningTokens = reasoning;
+  // Model attribution for ledger cost estimation (forward-looking: payloads
+  // without a model string simply leave it unset, never guessed).
+  const modelRaw = [src.model, src.model_name, src.modelId, src.model_id, payload.model, payload.model_name].find(
+    (v): v is string => typeof v === "string" && v.trim().length > 0,
+  );
+  if (modelRaw) usage.model = modelRaw.trim().slice(0, 128);
   return Object.keys(usage).length > 0 ? usage : undefined;
 }
 

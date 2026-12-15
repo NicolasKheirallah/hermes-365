@@ -321,6 +321,7 @@ export function createApiContext(deps: IntegrationAppDeps): ApiContext {
     hermesClient: deps.hermesClient,
     tunnelProvider: deps.tunnelProvider,
     getProfiles,
+    tokenPrices: deps.config.tokenPrices,
   });
   return {
     deps,

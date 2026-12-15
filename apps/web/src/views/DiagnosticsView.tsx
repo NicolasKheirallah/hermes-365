@@ -856,6 +856,9 @@ export function DiagnosticsView({
                     : ""}
                   {health.tokenUsage.reasoningTokens
                     ? ` · ${health.tokenUsage.reasoningTokens.toLocaleString()} reasoning`
+                    : ""}
+                  {health.tokenUsage.estimatedCostUsd != null && health.tokenUsage.costProvenance === "estimated"
+                    ? ` · ~$${health.tokenUsage.estimatedCostUsd >= 0.01 ? health.tokenUsage.estimatedCostUsd.toFixed(2) : health.tokenUsage.estimatedCostUsd.toFixed(4)} est.`
                     : ""}{" "}
                   ({health.tokenUsage.runsObserved} run(s) observed, measured)
                 </Caption1>

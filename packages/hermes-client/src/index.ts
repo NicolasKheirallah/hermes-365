@@ -14,6 +14,7 @@ export {
   type ArtifactSummaryDto,
 } from "./memory-and-artifacts.js";
 export {
+  extractUsage,
   HermesGatewayClient,
   HermesOfflineError,
   HermesApiError,

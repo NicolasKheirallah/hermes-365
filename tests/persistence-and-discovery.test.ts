@@ -263,6 +263,40 @@ describe("@hermes365/persistence & profile discovery", () => {
     }
   });
 
+  it("groups ledger tokens by model for cost estimation (null bucket for pre-capture rows)", () => {
+    const store = new Hermes365Store(":memory:");
+    try {
+      store.recordTokenUsageRun({
+        runId: "m-1",
+        profileSlug: "builder",
+        model: "model-a",
+        inputTokens: 1000,
+        outputTokens: 500,
+      });
+      store.recordTokenUsageRun({
+        runId: "m-2",
+        profileSlug: "chief",
+        model: "model-a",
+        inputTokens: 2000,
+        outputTokens: 100,
+      });
+      store.recordTokenUsageRun({ runId: "m-3", profileSlug: "builder", inputTokens: 700, outputTokens: 300 });
+      const byModel = store.tokenUsageByModel();
+      expect(byModel.find((r) => r.model === "model-a")).toMatchObject({
+        inputTokens: 3000,
+        outputTokens: 600,
+        runs: 2,
+      });
+      expect(byModel.find((r) => r.model === null)).toMatchObject({ inputTokens: 700, runs: 1 });
+      expect(store.queryTokenUsageRuns({ profileSlug: "builder" }).find((r) => r.runId === "m-1")?.model).toBe(
+        "model-a",
+      );
+      expect(store.recentTokenUsageRuns(1)[0]?.model).toBeDefined();
+    } finally {
+      store.close();
+    }
+  });
+
   it("discovers Hermes profiles without ever reading .env or auth.json", () => {
     const fakeHermesHome = mkdtempSync(join(tmpdir(), "hermes-home-"));
     tempDirs.push(fakeHermesHome);

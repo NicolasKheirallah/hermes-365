@@ -73,6 +73,11 @@ export const HealthDetailedSchema = z.object({
       reasoningTokens: z.coerce.number().int().min(0).optional(),
       runsObserved: z.coerce.number().int().min(0),
       provenance: z.enum(["measured", "estimated", "unavailable"]),
+      /** Operator-price-table estimate over priced ledger rows (USD). Null when no priced rows exist. */
+      estimatedCostUsd: z.number().min(0).nullable().optional(),
+      costProvenance: z.enum(["estimated", "unavailable"]).optional(),
+      /** Ledger runs excluded from the estimate (no model captured or no price configured). */
+      unpricedRuns: z.coerce.number().int().min(0).optional(),
       observedAt: z.string().datetime(),
       note: z.string().optional(),
       byProfile: z

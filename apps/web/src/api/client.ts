@@ -294,6 +294,9 @@ export interface SystemMetricsDto {
     reasoningTokens?: number;
     runsObserved: number;
     provenance: "measured" | "estimated" | "unavailable";
+    estimatedCostUsd?: number | null;
+    costProvenance?: "estimated" | "unavailable";
+    unpricedRuns?: number;
     observedAt?: string;
     byProfile?: Record<
       string,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HermesGatewayClient } from "@hermes365/hermes-client";
+import { extractUsage, HermesGatewayClient } from "@hermes365/hermes-client";
 
 type RecordedCall = { url: string; method: string; body: unknown };
 
@@ -21,6 +21,17 @@ function makeClient(handler: (url: string) => Record<string, unknown>) {
   });
   return { client, calls };
 }
+
+describe("extractUsage model attribution", () => {
+  it("picks the model from nested usage or top-level payload, trims and caps it", () => {
+    expect(extractUsage({ usage: { input_tokens: 10, model: "  deepseek-v4  " } })?.model).toBe("deepseek-v4");
+    expect(extractUsage({ inputTokens: 5, model_name: "m-top" })?.model).toBe("m-top");
+    expect(extractUsage({ usage: { input_tokens: 1 }, model: "m-fallback" })?.model).toBe("m-fallback");
+    expect(extractUsage({ usage: { input_tokens: 1, model: "   " } })?.model).toBeUndefined();
+    expect(extractUsage({ usage: { input_tokens: 1 } })?.model).toBeUndefined();
+    expect(extractUsage({ usage: { input_tokens: 1, model: "x".repeat(200) } })?.model).toHaveLength(128);
+  });
+});
 
 describe("HermesGatewayClient canonical-authority run statuses", () => {
   it("getRun maps unknown and carries admission identity for resolution", async () => {

@@ -404,12 +404,18 @@ const MIGRATIONS: Migration[] = [
     name: "project_planner_plan_binding",
     sql: `ALTER TABLE projects ADD COLUMN planner_plan_id TEXT;`,
   },
+  {
+    version: 15,
+    name: "token_usage_model",
+    sql: `ALTER TABLE token_usage_runs ADD COLUMN model TEXT;`,
+  },
 ];
 
 export interface TokenUsageRunRow {
   runId: string;
   profileSlug: string;
   projectId: string | null;
+  model: string | null;
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
@@ -424,6 +430,7 @@ function mapTokenUsageRunRow(r: Record<string, unknown>): TokenUsageRunRow {
     runId: String(r.run_id),
     profileSlug: String(r.profile_slug),
     projectId: r.project_id ? String(r.project_id) : null,
+    model: r.model ? String(r.model) : null,
     inputTokens: Number(r.input_tokens ?? 0),
     outputTokens: Number(r.output_tokens ?? 0),
     totalTokens: Number(r.total_tokens ?? 0),
@@ -1194,13 +1201,14 @@ export class Hermes365Store {
     cacheReadTokens?: number;
     cacheWriteTokens?: number;
     reasoningTokens?: number;
+    model?: string | null;
   }): boolean {
     const result = this.db
       .prepare(
         `INSERT OR IGNORE INTO token_usage_runs
            (run_id, profile_slug, project_id, input_tokens, output_tokens, total_tokens,
-            cache_read_tokens, cache_write_tokens, reasoning_tokens, recorded_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            cache_read_tokens, cache_write_tokens, reasoning_tokens, recorded_at, model)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.runId,
@@ -1213,6 +1221,7 @@ export class Hermes365Store {
         Math.trunc(input.cacheWriteTokens ?? 0),
         Math.trunc(input.reasoningTokens ?? 0),
         new Date().toISOString(),
+        input.model?.trim() ? input.model.trim().slice(0, 128) : null,
       );
     return Number(result.changes) === 1;
   }
@@ -1253,12 +1262,48 @@ export class Hermes365Store {
     }));
   }
 
+  /** Per-model token aggregates from the ledger (forward-looking: rows recorded before model capture, or payloads without a model, key null). Price application happens at the health surface, not in the store. */
+  tokenUsageByModel(): Array<{
+    model: string | null;
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    reasoningTokens: number;
+    runs: number;
+  }> {
+    const rows = this.db
+      .prepare(
+        `SELECT model,
+                SUM(input_tokens) AS input_tokens,
+                SUM(output_tokens) AS output_tokens,
+                SUM(total_tokens) AS total_tokens,
+                SUM(cache_read_tokens) AS cache_read_tokens,
+                SUM(cache_write_tokens) AS cache_write_tokens,
+                SUM(reasoning_tokens) AS reasoning_tokens,
+                COUNT(*) AS runs
+         FROM token_usage_runs GROUP BY model`,
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      model: r.model ? String(r.model) : null,
+      inputTokens: Number(r.input_tokens ?? 0),
+      outputTokens: Number(r.output_tokens ?? 0),
+      totalTokens: Number(r.total_tokens ?? 0),
+      cacheReadTokens: Number(r.cache_read_tokens ?? 0),
+      cacheWriteTokens: Number(r.cache_write_tokens ?? 0),
+      reasoningTokens: Number(r.reasoning_tokens ?? 0),
+      runs: Number(r.runs ?? 0),
+    }));
+  }
+
   /** Most recent per-run ledger rows for owner metrics surfacing. */
   recentTokenUsageRuns(limit = 20): TokenUsageRunRow[] {
     const safeLimit = Math.max(1, Math.min(Math.trunc(limit) || 20, 100));
     const rows = this.db
       .prepare(
-        `SELECT run_id, profile_slug, project_id, input_tokens, output_tokens, total_tokens,
+        `SELECT run_id, profile_slug, project_id, model, input_tokens, output_tokens, total_tokens,
                 cache_read_tokens, cache_write_tokens, reasoning_tokens, recorded_at
          FROM token_usage_runs ORDER BY recorded_at DESC, rowid DESC LIMIT ?`,
       )
@@ -1296,7 +1341,7 @@ export class Hermes365Store {
     const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
     const rows = this.db
       .prepare(
-        `SELECT run_id, profile_slug, project_id, input_tokens, output_tokens, total_tokens,
+        `SELECT run_id, profile_slug, project_id, model, input_tokens, output_tokens, total_tokens,
                 cache_read_tokens, cache_write_tokens, reasoning_tokens, recorded_at
          FROM token_usage_runs${where} ORDER BY recorded_at DESC, rowid DESC LIMIT ?`,
       )

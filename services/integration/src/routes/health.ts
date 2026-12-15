@@ -2,6 +2,7 @@ import type { VerifiedPrincipal } from "@hermes365/auth";
 import type { AgentProfile, HealthDetailed } from "@hermes365/contracts";
 import type { HermesGatewayClient } from "@hermes365/hermes-client";
 import type { Hermes365Store } from "@hermes365/persistence";
+import type { TokenPrices } from "../config.js";
 import type { TunnelProvider } from "../tunnel.js";
 
 /**
@@ -96,6 +97,48 @@ export function readPersistedTokenUsage(store: {
   }
 }
 
+export interface TokenModelAggregate {
+  model: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  runs: number;
+}
+
+/**
+ * Estimated USD cost from per-model ledger aggregates × operator prices
+ * ($/1K tokens). Rows whose model is null (pre-capture) or absent from the
+ * price table count as unpriced — never silently zero-priced. Returns null
+ * cost when no priced rows exist (provenance "unavailable" at the surface).
+ */
+export function estimateTokenCostUsd(
+  prices: TokenPrices | undefined,
+  rows: TokenModelAggregate[],
+): { estimatedCostUsd: number | null; unpricedRuns: number } {
+  if (!prices || Object.keys(prices).length === 0) return { estimatedCostUsd: null, unpricedRuns: 0 };
+  let total = 0;
+  let pricedRuns = 0;
+  let unpricedRuns = 0;
+  for (const row of rows) {
+    const price = row.model ? prices[row.model] : undefined;
+    if (!price) {
+      unpricedRuns += row.runs;
+      continue;
+    }
+    pricedRuns += row.runs;
+    total +=
+      (row.inputTokens / 1000) * price.input +
+      (row.outputTokens / 1000) * price.output +
+      (row.cacheReadTokens / 1000) * (price.cacheRead ?? 0) +
+      (row.cacheWriteTokens / 1000) * (price.cacheWrite ?? 0);
+  }
+  return {
+    estimatedCostUsd: pricedRuns > 0 ? Math.round(total * 10000) / 10000 : null,
+    unpricedRuns,
+  };
+}
+
 export interface DbIntegrityStatus {
   ok: boolean;
   issueCount: number;
@@ -114,6 +157,8 @@ export function createHealthReport(deps: {
   hermesClient: HermesGatewayClient;
   tunnelProvider: TunnelProvider;
   getProfiles: () => AgentProfile[];
+  /** Operator price table ($/1K tokens by model) for estimated cost; absent = cost unavailable. */
+  tokenPrices?: TokenPrices;
 }): HealthReport {
   // Integrity is checked at startup (post-migration) and surfaced in
   // health/readyz: fail-visible, not fail-closed (local-first posture). The
@@ -215,10 +260,30 @@ export function createHealthReport(deps: {
             return undefined;
           }
         })();
+        // Estimated dollar cost: operator price table × ledger per-model
+        // tokens. Forward-looking only — rows recorded before model capture
+        // (or models without a configured price) are excluded and counted
+        // as unpriced, never silently zero-priced. Provenance is "estimated"
+        // (AGENTS.md honesty rule); token counts above stay "measured".
+        const estimatedCost = ((): { estimatedCostUsd: number | null; unpricedRuns: number } => {
+          try {
+            return estimateTokenCostUsd(deps.tokenPrices, deps.store.tokenUsageByModel());
+          } catch {
+            return { estimatedCostUsd: null, unpricedRuns: 0 };
+          }
+        })();
+        const costFields = {
+          estimatedCostUsd: estimatedCost.estimatedCostUsd,
+          costProvenance: (estimatedCost.estimatedCostUsd !== null ? "estimated" : "unavailable") as
+            | "estimated"
+            | "unavailable",
+          unpricedRuns: estimatedCost.unpricedRuns,
+        };
         if (totals) {
           return {
             ...totals,
             ...(byProject ? { byProject } : {}),
+            ...costFields,
             provenance: "measured" as const,
             note: "Measured from Hermes run-completion payloads across web, Teams bot, and discussion streams; persisted in the local database.",
           };
@@ -229,6 +294,7 @@ export function createHealthReport(deps: {
           totalTokens: 0,
           runsObserved: 0,
           ...(byProject ? { byProject } : {}),
+          ...costFields,
           provenance: "unavailable" as const,
           observedAt: now,
           note: "No run-completion payloads with token usage have been observed yet on this deployment.",

@@ -22,6 +22,8 @@ export const RunUsageSchema = z.object({
   cacheReadTokens: z.coerce.number().int().min(0).optional(),
   cacheWriteTokens: z.coerce.number().int().min(0).optional(),
   reasoningTokens: z.coerce.number().int().min(0).optional(),
+  /** Model that produced the run, when the payload carries it (cost attribution). */
+  model: z.string().max(128).optional(),
 });
 export type RunUsage = z.infer<typeof RunUsageSchema>;
 

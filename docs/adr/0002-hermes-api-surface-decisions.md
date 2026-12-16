@@ -84,7 +84,7 @@ re-audit + bump per release.
 ### 5. Approval identity is gateway-shaped end to end
 
 **Decision:** Approval rows persist the gateway `request_id`,
-`execution_generation`, and offered `choices[]` (migration v16);
+`execution_generation`, offered `choices[]` (migration v16), and the redacted flagged `command`/`description` (v17)
 decisions record the chosen scope (`once|session|always|deny`);
 submission follows the mode the gateway is in (authority exact-shape
 when generation+request_id resolve, legacy `{choice, request_id?}`

@@ -200,6 +200,11 @@ export async function dispatchAndDeliverAsync(
           nonce,
           requestedBy: params.profile.slug,
           ttlSeconds: deps.approvalTtlSeconds,
+          gatewayRequestId: evt.requestId ?? (evt.approvalId || null),
+          gatewayChoices: evt.choices ?? [],
+          executionGeneration: evt.executionGeneration ?? null,
+          command: evt.command ?? null,
+          description: evt.description ?? null,
         });
         const sent = await deps.proactiveSender.send({
           conversationId: params.conversationId,
@@ -230,6 +235,8 @@ export async function dispatchAndDeliverAsync(
             runId: run.runId,
             profileSlug: params.profile.slug,
             question: evt.question,
+            requestId: evt.requestId,
+            executionGeneration: evt.executionGeneration,
           }),
         });
       } else if (evt.type === "cancelled") {

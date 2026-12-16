@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
+import { z } from "zod";
 import { ApprovalDecisionInputSchema } from "@hermes365/contracts";
 import { computeApprovalPayloadHash } from "@hermes365/auth";
 import { logEvent } from "../logger.js";
@@ -96,6 +97,7 @@ export function buildDiagApp(ctx: ApiContext): { diagApp: Express; localDiagToke
       decidedByOid: "local-macos-companion",
       reason: parsed.data.reason ?? "Decided via macOS companion",
       expectedPayloadHash,
+      choice: parsed.data.choice,
     });
     if (!decided) {
       res.status(409).json({ error: "Approval already decided, expired, or invalid nonce" });
@@ -132,6 +134,67 @@ export function buildDiagApp(ctx: ApiContext): { diagApp: Express; localDiagToke
       return;
     }
     res.json({ approval: fresh });
+  });
+
+  // Plugin callback ingress (loopback + diag token, same trust as the
+  // diagnostics surface): the thin plugins/hermes365 bridge posts kanban
+  // lifecycle and approval/human-input observations here so Teams surfaces
+  // update without polling. Events are advisory hints only — the service
+  // re-reads authoritative state via its normal hermes-client/CLI paths
+  // and never trusts plugin-supplied payloads beyond bounded summary text.
+  const hermesEventSchema = z.object({
+    // Normalize on_* hook names (older plugin builds) to wire kinds.
+    kind: z
+      .string()
+      .transform((v) => (v.startsWith("on_") ? v.slice(3) : v))
+      .pipe(
+        z.enum([
+          "kanban_task_claimed",
+          "kanban_task_completed",
+          "kanban_task_blocked",
+          "kanban_worker_spawned",
+          "kanban_worker_exited",
+          "kanban_worker_stale_claim",
+          "kanban_task_updated",
+          "kanban_dispatch_tick",
+          "approval_requested",
+          "human_input_requested",
+        ]),
+      ),
+    profileSlug: z.string().max(128).optional(),
+    boardSlug: z.string().max(128).optional(),
+    taskId: z.string().max(128).optional(),
+    summary: z.string().max(500).optional(),
+  });
+
+  diagApp.post("/local/hermes-events", express.json({ limit: "64kb" }), async (req: Request, res: Response) => {
+    if (!requireDiagAuth(req, res)) return;
+    const parsed = hermesEventSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid hermes event payload" });
+      return;
+    }
+    const evt = parsed.data;
+    deps.store.appendAuditEvent({
+      correlationId: randomUUID(),
+      actorOid: "hermes-plugin",
+      tenantId: deps.config.allowedTenantId,
+      action: `hermes_event.${evt.kind}`,
+      target: evt.taskId ?? evt.boardSlug ?? evt.profileSlug ?? "hermes",
+      outcome: "allowed",
+      metadata: { profileSlug: evt.profileSlug ?? null, boardSlug: evt.boardSlug ?? null },
+    });
+    broadcastEvent({
+      type: "hermes.event",
+      payload: { kind: evt.kind, profileSlug: evt.profileSlug, boardSlug: evt.boardSlug, taskId: evt.taskId },
+    });
+    if (evt.kind.startsWith("kanban_")) {
+      broadcastEvent({
+        type: "kanban.updated",
+        payload: { boardSlug: evt.boardSlug, taskId: evt.taskId, kind: evt.kind, external: true },
+      });
+    }
+    res.status(202).json({ ok: true, kind: evt.kind });
   });
 
   return { diagApp, localDiagToken: resolvedDiagToken };

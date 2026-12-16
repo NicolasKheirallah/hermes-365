@@ -446,12 +446,20 @@ export class Hermes365ApiClient {
     return parseAgentProfiles(data.agents ?? []);
   }
 
-  async getModelOptions(profileSlug?: string): Promise<ModelOptionsResponse> {
-    const key = profileSlug ?? "";
+  async getModelOptions(
+    profileSlug?: string,
+    opts?: { refresh?: boolean; includeUnconfigured?: boolean },
+  ): Promise<ModelOptionsResponse> {
+    const key = `${profileSlug ?? ""}|${opts?.includeUnconfigured === false ? "auth-only" : "all"}`;
+    if (opts?.refresh) this.modelOptionsCache.delete(key);
     let pending = this.modelOptionsCache.get(key);
     if (!pending) {
-      const q = profileSlug ? `?profile=${encodeURIComponent(profileSlug)}` : "";
-      pending = this.request<ModelOptionsResponse>(`/api/v1/models/options${q}`);
+      const params = new URLSearchParams();
+      if (profileSlug) params.set("profile", profileSlug);
+      if (opts?.refresh) params.set("refresh", "true");
+      if (opts?.includeUnconfigured !== undefined) params.set("includeUnconfigured", String(opts.includeUnconfigured));
+      const qs = params.toString();
+      pending = this.request<ModelOptionsResponse>(`/api/v1/models/options${qs ? `?${qs}` : ""}`);
       this.modelOptionsCache.set(key, pending);
       // A failed fetch must not poison the cache for the session.
       pending.catch(() => {
@@ -467,8 +475,11 @@ export class Hermes365ApiClient {
       body: JSON.stringify(payload),
     });
     // The saved model/provider changes what options mark as current.
-    this.modelOptionsCache.delete(slug);
-    this.modelOptionsCache.delete("");
+    // Cache keys are `${slug}|all|auth-only` (see getModelOptions).
+    this.modelOptionsCache.delete(`${slug}|all`);
+    this.modelOptionsCache.delete(`${slug}|auth-only`);
+    this.modelOptionsCache.delete("|all");
+    this.modelOptionsCache.delete("|auth-only");
     return updated;
   }
 
@@ -725,9 +736,216 @@ export class Hermes365ApiClient {
     });
   }
 
-  async listJobs(profile?: string): Promise<{ profile: string; jobs: Array<Record<string, unknown>> }> {
-    const q = profile ? `?profile=${encodeURIComponent(profile)}` : "";
-    return this.request(`/api/v1/jobs${q}`);
+  async listJobs(
+    profile?: string,
+    opts?: { includeDisabled?: boolean },
+  ): Promise<{ profile: string; jobs: Array<Record<string, unknown>> }> {
+    const params = new URLSearchParams();
+    if (profile) params.set("profile", profile);
+    if (opts?.includeDisabled) params.set("includeDisabled", "true");
+    const qs = params.toString();
+    return this.request(`/api/v1/jobs${qs ? `?${qs}` : ""}`);
+  }
+
+  /** Cron CLI listing (stdout passthrough; HTTP jobs API remains authoritative). */
+  async cronList(all = false): Promise<{ stdout: string }> {
+    return this.request(`/api/v1/cron/list${all ? "?all=true" : ""}`);
+  }
+
+  /** Stop a job's live run without touching its schedule (owner). */
+  async cronCancel(jobId: string, reason?: string): Promise<{ ok: boolean; output: string }> {
+    return this.request(`/api/v1/cron/jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  }
+
+  async cronIncidentAck(incidentId: string): Promise<{ ok: boolean; output: string }> {
+    return this.request(`/api/v1/cron/incidents/${encodeURIComponent(incidentId)}/ack`, { method: "POST", body: "{}" });
+  }
+
+  async cronNotepad(jobId: string, action: "get" | "list" = "list", key?: string): Promise<{ stdout: string }> {
+    const params = new URLSearchParams({ action });
+    if (key) params.set("key", key);
+    return this.request(`/api/v1/cron/jobs/${encodeURIComponent(jobId)}/notepad?${params.toString()}`);
+  }
+
+  async cronNotepadWrite(
+    jobId: string,
+    payload: { action: "set" | "delete"; key?: string; value?: string },
+  ): Promise<{ ok: boolean; output: string }> {
+    return this.request(`/api/v1/cron/jobs/${encodeURIComponent(jobId)}/notepad`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  // ── Hermes diagnostics (owner; CLI-bridged stdout/JSON passthroughs) ──
+  async hermesUsage(provider?: string): Promise<{ usage: unknown; raw: string; exitCode: number }> {
+    const q = provider ? `?provider=${encodeURIComponent(provider)}` : "";
+    return this.request(`/api/v1/system/hermes/usage${q}`);
+  }
+
+  async hermesInsights(params?: { days?: number; source?: string }): Promise<{ stdout: string }> {
+    const qs = new URLSearchParams();
+    if (params?.days !== undefined) qs.set("days", String(params.days));
+    if (params?.source) qs.set("source", params.source);
+    const s = qs.toString();
+    return this.request(`/api/v1/system/hermes/insights${s ? `?${s}` : ""}`);
+  }
+
+  async hermesLogs(params?: {
+    log?: string;
+    lines?: number;
+    level?: string;
+    session?: string;
+    since?: string;
+    component?: string;
+  }): Promise<{ stdout: string }> {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params ?? {})) if (v !== undefined) qs.set(k, String(v));
+    const s = qs.toString();
+    return this.request(`/api/v1/system/hermes/logs${s ? `?${s}` : ""}`);
+  }
+
+  async hermesDoctor(): Promise<{ stdout: string }> {
+    return this.request("/api/v1/system/hermes/doctor");
+  }
+
+  async hermesStatus(deep = false): Promise<{ stdout: string }> {
+    return this.request(`/api/v1/system/hermes/status${deep ? "?deep=true" : ""}`);
+  }
+
+  async hermesMonitoring(): Promise<{ stdout: string }> {
+    return this.request("/api/v1/system/hermes/monitoring");
+  }
+
+  async hermesGatewayEnsure(): Promise<{ stdout: string; exitCode: number; ready: boolean }> {
+    return this.request("/api/v1/system/hermes/gateway-ensure", { method: "POST", body: "{}" });
+  }
+
+  async hermesGatewayStatus(): Promise<{ stdout: string }> {
+    return this.request("/api/v1/system/hermes/gateway-status");
+  }
+
+  async hermesGatewayList(): Promise<{ stdout: string }> {
+    return this.request("/api/v1/system/hermes/gateway-list");
+  }
+
+  async hermesPlugins(): Promise<{ stdout: string }> {
+    return this.request("/api/v1/system/hermes/plugins");
+  }
+
+  async hermesPlugin(name: string): Promise<{ stdout: string }> {
+    return this.request(`/api/v1/system/hermes/plugins/${encodeURIComponent(name)}`);
+  }
+
+  async hermesPluginCapabilities(name?: string): Promise<{ stdout: string }> {
+    const q = name ? `?name=${encodeURIComponent(name)}` : "";
+    return this.request(`/api/v1/system/hermes/plugins-capabilities${q}`);
+  }
+
+  async approvalsSuggestions(params?: {
+    days?: number;
+    minCount?: number;
+    limit?: number;
+  }): Promise<{ suggestions: unknown; raw: string; exitCode: number }> {
+    const qs = new URLSearchParams();
+    if (params?.days !== undefined) qs.set("days", String(params.days));
+    if (params?.minCount !== undefined) qs.set("minCount", String(params.minCount));
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    const s = qs.toString();
+    return this.request(`/api/v1/system/hermes/approvals/suggestions${s ? `?${s}` : ""}`);
+  }
+
+  /** Dry-run approval verdict; never executes the command. */
+  async approvalsTest(payload: {
+    command: string;
+    envType?: string;
+  }): Promise<{ verdict: string; exitCode: number; detail: unknown; raw: string }> {
+    return this.request("/api/v1/system/hermes/approvals/test", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async skillsCatalogSearch(q: string, limit?: number): Promise<{ stdout: string }> {
+    const params = new URLSearchParams({ q });
+    if (limit !== undefined) params.set("limit", String(limit));
+    return this.request(`/api/v1/system/hermes/skills/search?${params.toString()}`);
+  }
+
+  async skillsInspect(identifier: string): Promise<{ stdout: string }> {
+    return this.request(`/api/v1/system/hermes/skills/inspect?identifier=${encodeURIComponent(identifier)}`);
+  }
+
+  async skillsCheck(name?: string): Promise<{ stdout: string }> {
+    const q = name ? `?name=${encodeURIComponent(name)}` : "";
+    return this.request(`/api/v1/system/hermes/skills/check${q}`);
+  }
+
+  async skillsCliList(params?: {
+    profile?: string;
+    source?: string;
+    enabledOnly?: boolean;
+  }): Promise<{ stdout: string }> {
+    const qs = new URLSearchParams();
+    if (params?.profile) qs.set("profile", params.profile);
+    if (params?.source) qs.set("source", params.source);
+    if (params?.enabledOnly) qs.set("enabledOnly", "true");
+    const s = qs.toString();
+    return this.request(`/api/v1/system/hermes/skills/list${s ? `?${s}` : ""}`);
+  }
+
+  async hermesProfiles(): Promise<{ stdout: string }> {
+    return this.request("/api/v1/system/hermes/profiles");
+  }
+
+  async hermesProfile(slug: string): Promise<{ stdout: string }> {
+    return this.request(`/api/v1/system/hermes/profiles/${encodeURIComponent(slug)}`);
+  }
+
+  async createHermesProfile(payload: {
+    profileName: string;
+    description?: string;
+    noSkills?: boolean;
+    noAlias?: boolean;
+  }): Promise<{ ok: boolean; output: string }> {
+    return this.request("/api/v1/system/hermes/profiles", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async describeHermesProfile(slug: string, text: string): Promise<{ ok: boolean; output: string }> {
+    return this.request(`/api/v1/system/hermes/profiles/${encodeURIComponent(slug)}/describe`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    });
+  }
+
+  async sessionsStats(profileSlug: string): Promise<{ stdout: string }> {
+    return this.request(`/api/v1/agents/${encodeURIComponent(profileSlug)}/sessions/stats`);
+  }
+
+  /** Downloads a session export (JSONL/trace text) as a browser Blob. */
+  async exportSessionsText(
+    profileSlug: string,
+    params?: { format?: "jsonl" | "trace"; sessionId?: string },
+  ): Promise<{ text: string; truncated: boolean }> {
+    const qs = new URLSearchParams();
+    if (params?.format) qs.set("format", params.format);
+    if (params?.sessionId) qs.set("sessionId", params.sessionId);
+    const s = qs.toString();
+    const token = await this.getToken();
+    const headers = new Headers();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/agents/${encodeURIComponent(profileSlug)}/sessions/export${s ? `?${s}` : ""}`,
+      { headers, signal: AbortSignal.timeout(120_000) },
+    );
+    if (!res.ok) throw new ApiError(res.status, `Session export failed with HTTP ${res.status}`);
+    return { text: await res.text(), truncated: res.headers.get("X-Hermes365-Truncated") === "true" };
   }
 
   /** Filtered per-run token-usage ledger rows (owner; newest first). */
@@ -776,10 +994,15 @@ export class Hermes365ApiClient {
     return this.request("/api/v1/cron/doctor");
   }
 
-  async controlJob(jobId: string, action: "pause" | "resume" | "run", profileSlug?: string): Promise<void> {
+  async controlJob(
+    jobId: string,
+    action: "pause" | "resume" | "run",
+    profileSlug?: string,
+    opts?: { prompt?: string },
+  ): Promise<void> {
     await this.request(`/api/v1/jobs/${encodeURIComponent(jobId)}/${action}`, {
       method: "POST",
-      body: JSON.stringify({ profileSlug }),
+      body: JSON.stringify({ profileSlug, prompt: opts?.prompt }),
     });
   }
 
@@ -823,17 +1046,45 @@ export class Hermes365ApiClient {
     }
   }
 
-  async listSessions(profileSlug: string): Promise<Array<Record<string, unknown>>> {
-    const data = await this.request<{ sessions: Array<Record<string, unknown>> }>(
-      `/api/v1/agents/${encodeURIComponent(profileSlug)}/sessions`,
-    );
-    return data.sessions ?? [];
+  async listSessions(
+    profileSlug: string,
+    opts?: { limit?: number; offset?: number; title?: string; includeHidden?: boolean },
+  ): Promise<Array<Record<string, unknown>>> {
+    return (await this.listSessionsPage(profileSlug, opts)).sessions;
   }
 
-  async createSession(profileSlug: string, title?: string): Promise<Record<string, unknown>> {
+  async listSessionsPage(
+    profileSlug: string,
+    opts?: { limit?: number; offset?: number; title?: string; includeHidden?: boolean },
+  ): Promise<{ sessions: Array<Record<string, unknown>>; limit: number; offset: number; hasMore: boolean }> {
+    const qs = new URLSearchParams();
+    if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
+    if (opts?.offset !== undefined) qs.set("offset", String(opts.offset));
+    if (opts?.title) qs.set("title", opts.title);
+    if (opts?.includeHidden) qs.set("includeHidden", "true");
+    const s = qs.toString();
+    const data = await this.request<{
+      sessions: Array<Record<string, unknown>>;
+      limit?: number;
+      offset?: number;
+      hasMore?: boolean;
+    }>(`/api/v1/agents/${encodeURIComponent(profileSlug)}/sessions${s ? `?${s}` : ""}`);
+    return {
+      sessions: data.sessions ?? [],
+      limit: data.limit ?? data.sessions?.length ?? 0,
+      offset: data.offset ?? 0,
+      hasMore: data.hasMore ?? false,
+    };
+  }
+
+  async createSession(
+    profileSlug: string,
+    payload?: string | { title?: string; model?: string; provider?: string; requireModelLock?: boolean },
+  ): Promise<Record<string, unknown>> {
+    const body = typeof payload === "string" ? { title: payload } : (payload ?? {});
     return this.request(`/api/v1/agents/${encodeURIComponent(profileSlug)}/sessions`, {
       method: "POST",
-      body: JSON.stringify({ title }),
+      body: JSON.stringify(body),
     });
   }
 
@@ -858,9 +1109,16 @@ export class Hermes365ApiClient {
   async getSessionMessages(
     profileSlug: string,
     sessionId: string,
+    opts?: { limit?: number; offset?: number; order?: "oldest" | "latest"; includeCompacted?: boolean },
   ): Promise<Array<{ role: string; content: string; timestamp?: string }>> {
+    const qs = new URLSearchParams();
+    if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
+    if (opts?.offset !== undefined) qs.set("offset", String(opts.offset));
+    if (opts?.order) qs.set("order", opts.order);
+    if (opts?.includeCompacted !== undefined) qs.set("includeCompacted", String(opts.includeCompacted));
+    const s = qs.toString();
     const data = await this.request<{ messages?: Array<{ role: string; content: string; timestamp?: string }> }>(
-      `/api/v1/agents/${encodeURIComponent(profileSlug)}/sessions/${encodeURIComponent(sessionId)}/messages`,
+      `/api/v1/agents/${encodeURIComponent(profileSlug)}/sessions/${encodeURIComponent(sessionId)}/messages${s ? `?${s}` : ""}`,
     );
     return data.messages ?? [];
   }
@@ -871,24 +1129,44 @@ export class Hermes365ApiClient {
     });
   }
 
-  async updateSession(profileSlug: string, sessionId: string, patch: { title?: string }): Promise<void> {
+  async updateSession(
+    profileSlug: string,
+    sessionId: string,
+    patch: {
+      title?: string;
+      pinned?: boolean;
+      archived?: boolean;
+      hidden?: boolean;
+      unread?: boolean;
+      endReason?: string;
+    },
+  ): Promise<void> {
     await this.request(`/api/v1/agents/${encodeURIComponent(profileSlug)}/sessions/${encodeURIComponent(sessionId)}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
     });
   }
 
-  async lockSessionModel(profileSlug: string, sessionId: string, model: string): Promise<void> {
+  async lockSessionModel(
+    profileSlug: string,
+    sessionId: string,
+    model: string,
+    opts?: { provider?: string },
+  ): Promise<void> {
     await this.request(
       `/api/v1/agents/${encodeURIComponent(profileSlug)}/sessions/${encodeURIComponent(sessionId)}/model`,
-      { method: "POST", body: JSON.stringify({ model }) },
+      { method: "POST", body: JSON.stringify({ model, provider: opts?.provider }) },
     );
   }
 
-  async forkSession(profileSlug: string, sessionId: string): Promise<Record<string, unknown>> {
+  async forkSession(
+    profileSlug: string,
+    sessionId: string,
+    payload?: { id?: string; title?: string },
+  ): Promise<Record<string, unknown>> {
     return this.request(
       `/api/v1/agents/${encodeURIComponent(profileSlug)}/sessions/${encodeURIComponent(sessionId)}/fork`,
-      { method: "POST" },
+      { method: "POST", body: JSON.stringify(payload ?? {}) },
     );
   }
 
@@ -1291,10 +1569,20 @@ export class Hermes365ApiClient {
     return this.request("/api/v1/teams/test-proactive", { method: "POST" });
   }
 
-  async clarifyRun(runId: string, profileSlug: string, answer: string): Promise<void> {
+  async clarifyRun(
+    runId: string,
+    profileSlug: string,
+    answer: string,
+    opts?: { requestId?: string; executionGeneration?: number },
+  ): Promise<void> {
     await this.request(`/api/v1/runs/${encodeURIComponent(runId)}/clarify`, {
       method: "POST",
-      body: JSON.stringify({ profileSlug, answer }),
+      body: JSON.stringify({
+        profileSlug,
+        answer,
+        requestId: opts?.requestId,
+        executionGeneration: opts?.executionGeneration,
+      }),
     });
   }
 
@@ -1565,15 +1853,84 @@ export class Hermes365ApiClient {
     );
   }
 
-  async launchKanbanSwarm(projectId: string, goal: string): Promise<void> {
+  async launchKanbanSwarm(
+    projectId: string,
+    payload: {
+      goal: string;
+      verifier: string;
+      synthesizer: string;
+      workers?: Array<{ profile: string; title: string; skills?: string[] }>;
+    },
+  ): Promise<void> {
     await this.request(`/api/v1/projects/${encodeURIComponent(projectId)}/kanban/swarm`, {
       method: "POST",
-      body: JSON.stringify({ goal }),
+      body: JSON.stringify(payload),
     });
   }
 
-  async createJob(payload: { profileSlug?: string; name: string; schedule: string; prompt: string }): Promise<void> {
+  async createJob(payload: {
+    profileSlug?: string;
+    name: string;
+    schedule: string;
+    prompt: string;
+    deliver?: string;
+    skills?: string[];
+    repeat?: number;
+    paused?: boolean;
+    pausedReason?: string;
+  }): Promise<void> {
     await this.request("/api/v1/jobs", { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  /** Hermes-side project creation + mirror sync (owner). */
+  async createHermesProject(payload: {
+    name: string;
+    slug?: string;
+    folders?: string[];
+    primary?: string;
+    description?: string;
+    board?: string;
+    use?: boolean;
+  }): Promise<{ ok: boolean; output: string }> {
+    return this.request("/api/v1/projects/hermes", { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  /** Hermes-side project operations incl. bind-board (owner). */
+  async hermesProjectOps(
+    projectId: string,
+    payload: {
+      action: "add-folder" | "remove-folder" | "rename" | "set-primary" | "archive" | "restore" | "use" | "bind-board";
+      path?: string;
+      label?: string;
+      primary?: boolean;
+      name?: string;
+      boardSlug?: string | null;
+    },
+  ): Promise<{ ok: boolean; output: string }> {
+    return this.request(`/api/v1/projects/${encodeURIComponent(projectId)}/hermes-ops`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async pruneWorktrees(
+    projectId: string,
+    payload: { dryRun?: boolean; olderThanDays?: number; treesOnly?: boolean; branchesOnly?: boolean },
+  ): Promise<{ ok: boolean; dryRun: boolean; plan: unknown; output: string }> {
+    return this.request(`/api/v1/projects/${encodeURIComponent(projectId)}/worktrees/prune`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async restoreWorktree(
+    projectId: string,
+    payload: { name: string; path?: string },
+  ): Promise<{ ok: boolean; output: string }> {
+    return this.request(`/api/v1/projects/${encodeURIComponent(projectId)}/worktrees/restore`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   }
 
   async getJob(jobId: string, profile?: string): Promise<Record<string, unknown>> {
@@ -1589,7 +1946,15 @@ export class Hermes365ApiClient {
   async updateJob(
     jobId: string,
     profile: string | undefined,
-    patch: { name?: string; schedule?: string; prompt?: string },
+    patch: {
+      name?: string;
+      schedule?: string;
+      prompt?: string;
+      deliver?: string;
+      skills?: string[];
+      repeat?: number;
+      enabled?: boolean;
+    },
   ): Promise<void> {
     await this.request(`/api/v1/jobs/${encodeURIComponent(jobId)}`, {
       method: "PATCH",

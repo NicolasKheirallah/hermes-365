@@ -1,12 +1,27 @@
 name: hermes365
-version: 0.1.0
-description: "Thin optional Hermes 365 bridge plugin exposing structured metadata and approval hooks without modifying Hermes core."
+version: 0.3.0
+description: "Thin Hermes 365 bridge plugin: forwards kanban lifecycle and approval observations to the local Hermes 365 service without modifying Hermes core or holding M365 credentials."
 author: Hermes 365 Contributors
 kind: standalone
 manifest_version: 2
 api_version: 1
-requires_hermes: ">=0.23.1"
+requires_hermes: ">=0.23.1,<0.24.0"
 license: MIT
-tags: [teams, microsoft365, collaboration, approvals]
+tags: [teams, microsoft365, collaboration, approvals, kanban]
 provides_tools: []
-provides_hooks: []
+provides_hooks:
+  - kanban_task_claimed
+  - kanban_task_completed
+  - kanban_task_blocked
+  - on_kanban_worker_spawned
+  - on_kanban_worker_exited
+  - on_kanban_worker_stale_claim
+  - on_kanban_task_updated
+  - on_kanban_dispatch_tick
+  - pre_approval_request
+  - on_human_input_request
+config_schema:
+  callback_url:
+    type: str
+    default: "http://127.0.0.1:3979/local/hermes-events"
+    description: "Loopback Hermes 365 diagnostics callback endpoint."

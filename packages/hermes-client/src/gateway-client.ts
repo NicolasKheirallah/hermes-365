@@ -1,5 +1,95 @@
 import { execFile } from "node:child_process";
-import type { CreateRunInput, HermesCapabilities, RunEvent, RunStatus, RunUsage } from "@hermes365/contracts";
+import type {
+  ApprovalChoice,
+  CreateRunInput,
+  HermesCapabilities,
+  ModelOptions,
+  PendingRunControl,
+  RunEvent,
+  RunStatus,
+  RunUsage,
+} from "@hermes365/contracts";
+
+/** Maps contract model options to the gateway wire shape (api_server_request_options.py). */
+function toModelOptionsWire(opts: ModelOptions | undefined): Record<string, unknown> | undefined {
+  if (!opts) return undefined;
+  const wire: Record<string, unknown> = {};
+  if (opts.reasoningEnabled !== undefined || opts.reasoningEffort !== undefined) {
+    wire.reasoning = {
+      enabled: opts.reasoningEnabled ?? opts.reasoningEffort !== "none",
+      ...(opts.reasoningEffort ? { effort: opts.reasoningEffort } : {}),
+    };
+  }
+  if (opts.reasoningEffort) wire.reasoning_effort = opts.reasoningEffort;
+  // Gateway takes the service_tier branch when present and ignores `fast`;
+  // sending both would be silently contradictory, so serviceTier wins.
+  if (opts.serviceTier) wire.service_tier = opts.serviceTier;
+  else if (opts.fast !== undefined) wire.fast = opts.fast;
+  return Object.keys(wire).length > 0 ? wire : undefined;
+}
+
+function parseVersionParts(version: string | null): number[] {
+  if (!version) return [];
+  const m = /(\d+)\.(\d+)\.(\d+)/.exec(version);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [];
+}
+
+function versionAtLeast(version: string | null, major: number, minor: number, patch: number): boolean {
+  const parts = parseVersionParts(version);
+  if (parts.length === 0) return false;
+  const [a = 0, b = 0, c = 0] = parts;
+  if (a !== major) return a > major;
+  if (b !== minor) return b > minor;
+  return c >= patch;
+}
+
+function extractFrameSeq(frame: string): number | undefined {
+  let idSeq: number | undefined;
+  const dataLines: string[] = [];
+  for (const line of frame.split(/\r?\n/)) {
+    if (line.startsWith("id:")) {
+      const n = Number(line.slice(3).trim());
+      if (Number.isInteger(n) && n >= 0) idSeq = n;
+    } else if (line.startsWith("data:")) {
+      dataLines.push(line.slice(5).trim());
+    }
+  }
+  if (idSeq !== undefined) return idSeq;
+  try {
+    const payload = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+    const seq = payload.seq;
+    return typeof seq === "number" && Number.isInteger(seq) && seq >= 0 ? seq : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parsePendingControls(raw: Record<string, unknown>): PendingRunControl[] {
+  const out: PendingRunControl[] = [];
+  const push = (item: Record<string, unknown>, kindHint?: string) => {
+    const promptId = String(item.prompt_id ?? item.request_id ?? "");
+    if (!promptId) return;
+    const gen = item.execution_generation;
+    out.push({
+      kind: String(item.kind ?? kindHint ?? "unknown"),
+      promptId,
+      ...(typeof gen === "number" && Number.isInteger(gen) && gen >= 0 ? { executionGeneration: gen } : {}),
+      ...(typeof item.question === "string" ? { question: item.question } : {}),
+      ...(typeof item.command === "string" ? { command: item.command } : {}),
+      ...(typeof item.description === "string" ? { description: item.description } : {}),
+      choices: Array.isArray(item.choices) ? item.choices.map(String) : [],
+    });
+  };
+  if (Array.isArray(raw.pending_controls)) {
+    for (const item of raw.pending_controls as Array<Record<string, unknown>>) push(item);
+  }
+  // Legacy runs projection carries the pending approval event inline.
+  const approval = raw.approval;
+  if (approval && typeof approval === "object") {
+    push(approval as Record<string, unknown>, "approval");
+  }
+  return out;
+}
 
 /** Extracts token usage from heterogeneous Hermes payloads (nested or flat, snake/camel). */
 export function extractUsage(payload: Record<string, unknown>): RunUsage | undefined {
@@ -135,7 +225,12 @@ export class HermesGatewayClient {
     return `${this.baseUrl}/p/${pathSegment(profileSlug, "profile slug")}${routePath}`;
   }
 
-  private async requestJson<T>(url: string, init: RequestInit = {}, maxRetries = 2): Promise<T> {
+  private async requestJson<T>(
+    url: string,
+    init: RequestInit = {},
+    maxRetries = 2,
+    authOverride?: { scheme: string; token: string },
+  ): Promise<T> {
     // Only retry idempotent requests: safe methods, or POSTs carrying an
     // Idempotency-Key the gateway can dedupe. Retrying a bare POST whose
     // response was lost could duplicate side effects (approvals, jobs).
@@ -148,7 +243,10 @@ export class HermesGatewayClient {
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       try {
         const headers = new Headers(init.headers);
-        headers.set("Authorization", `Bearer ${this.apiServerKey}`);
+        headers.set(
+          "Authorization",
+          authOverride ? `${authOverride.scheme} ${authOverride.token}` : `Bearer ${this.apiServerKey}`,
+        );
         if (init.body && !headers.has("Content-Type")) {
           headers.set("Content-Type", "application/json");
         }
@@ -279,16 +377,32 @@ export class HermesGatewayClient {
       // Empirical multiplexing probe: only claim it when /p/<slug>/ answers.
       const profileMultiplexing = Boolean(caps.profile_multiplexing ?? profileReachable ?? false);
 
+      // The v0.23.1 /v1/capabilities payload never advertises jobs or
+      // room-members (jobs_admin is hard-coded false and the endpoint table
+      // omits both, api_server.py _STATIC_FEATURE_FLAGS/_CAPABILITY_ENDPOINTS)
+      // even though _http_route_table registers them unconditionally. For a
+      // version-matched gateway the route table is the truth; feature flags
+      // remain authoritative for other/older gateways.
+      const routeTableKnown = versionAtLeast(version, 0, 23, 1);
+      const runsIdempotencyRaw = features.runs_idempotency;
+      const runsIdempotency =
+        runsIdempotencyRaw === true ||
+        (typeof runsIdempotencyRaw === "object" &&
+          runsIdempotencyRaw !== null &&
+          (runsIdempotencyRaw as Record<string, unknown>).supported === true);
+
       return {
         hermesVersion: version,
         gatewayReachable: true,
         // Unknown means unavailable: never fabricate capability from absence.
         runsApi: Boolean(caps.runs ?? features.run_submission ?? hasEndpoint("runs")),
         profileMultiplexing,
-        roomGrants: Boolean(caps.room_grants ?? features.room_grants ?? hasEndpoint("room_members") ?? false),
+        roomGrants: Boolean(caps.room_grants || features.room_grants || hasEndpoint("room_members") || routeTableKnown),
         kanbanCli: cliAvailable,
         projectsCli: cliAvailable,
-        jobsApi: Boolean(caps.jobs ?? features.jobs_admin ?? hasEndpoint("jobs") ?? false),
+        // `||` (not `??`): the 0.23.1 payload hard-codes jobs_admin=false,
+        // which must not mask the verified route table.
+        jobsApi: Boolean(caps.jobs || features.jobs_admin || hasEndpoint("jobs") || routeTableKnown),
         teammatesPlugin: Boolean(
           caps.teammates_plugin ?? features.teammates_plugin ?? hasEndpoint("teammates") ?? false,
         ),
@@ -298,6 +412,10 @@ export class HermesGatewayClient {
             hasEndpoint("run_unknown_resolution") ??
             false,
         ),
+        runsIdempotency,
+        reasoningStreaming: features.reasoning_streaming === true,
+        sessionChat: Boolean(features.session_chat ?? hasEndpoint("session_chat")),
+        corsEnabled: features.cors === true,
         probedAt,
       };
     } catch {
@@ -312,6 +430,10 @@ export class HermesGatewayClient {
         jobsApi: false,
         teammatesPlugin: false,
         runUnknownResolution: false,
+        runsIdempotency: false,
+        reasoningStreaming: false,
+        sessionChat: false,
+        corsEnabled: false,
         probedAt,
       };
     }
@@ -322,18 +444,32 @@ export class HermesGatewayClient {
     if (input.sessionKey) headers["X-Hermes-Session-Key"] = input.sessionKey;
     if (input.idempotencyKey) headers["Idempotency-Key"] = input.idempotencyKey;
 
+    // The gateway reads `input` only (api_server_runs.py _handle_runs): a
+    // `prompt` field, body `session_key`, and `metadata` are silently
+    // ignored upstream, so do not pretend they tag the gateway run —
+    // project/correlation attribution stays in Hermes 365's own store.
+    const modelOptionsWire = toModelOptionsWire(input.modelOptions);
     const raw = await this.requestJson<Record<string, unknown>>(this.profilePath(input.profileSlug, "/v1/runs"), {
       method: "POST",
       headers,
       body: JSON.stringify({
-        prompt: input.prompt,
         input: input.prompt,
-        ...(input.sessionKey ? { session_id: input.sessionKey, session_key: input.sessionKey } : {}),
-        metadata: {
-          project_id: input.projectId ?? null,
-          correlation_id: input.correlationId ?? null,
-          source: "hermes365",
-        },
+        ...(input.sessionKey ? { session_id: input.sessionKey } : {}),
+        ...(input.model ? { model: input.model } : {}),
+        ...(input.provider ? { provider: input.provider } : {}),
+        ...(modelOptionsWire ? { model_options: modelOptionsWire } : {}),
+        ...(input.instructions ? { instructions: input.instructions } : {}),
+        ...(input.author
+          ? {
+              author: {
+                ...(input.author.id ? { id: input.author.id } : {}),
+                ...(input.author.name ? { name: input.author.name } : {}),
+                ...(input.author.isBot !== undefined ? { is_bot: input.author.isBot } : {}),
+              },
+            }
+          : {}),
+        ...(input.conversationHistory?.length ? { conversation_history: input.conversationHistory } : {}),
+        ...(input.previousResponseId ? { previous_response_id: input.previousResponseId } : {}),
       }),
     });
 
@@ -352,6 +488,7 @@ export class HermesGatewayClient {
       startedAt: typeof raw.started_at === "string" ? raw.started_at : new Date().toISOString(),
       completedAt: typeof raw.completed_at === "string" ? raw.completed_at : null,
       usage: extractUsage(raw),
+      pendingControls: parsePendingControls(raw),
     };
   }
 
@@ -380,6 +517,7 @@ export class HermesGatewayClient {
       startedAt: typeof raw.started_at === "string" ? raw.started_at : null,
       completedAt: typeof raw.completed_at === "string" ? raw.completed_at : null,
       usage: extractUsage(raw),
+      pendingControls: parsePendingControls(raw),
     };
   }
 
@@ -387,16 +525,24 @@ export class HermesGatewayClient {
     profileSlug: string,
     runId: string,
     signal?: AbortSignal,
+    opts?: { lastSeq?: number },
   ): AsyncGenerator<RunEvent, void, void> {
     const url = this.profilePath(profileSlug, `/v1/runs/${pathSegment(runId, "run id")}/events`);
     let res: Response;
     try {
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${this.apiServerKey}`,
+        Accept: "text/event-stream",
+      };
+      // Gateway resume: Last-Event-ID replays from the 1000-event backlog
+      // (api_server_runs.py _handle_run_events). Without it a reconnect
+      // replays from the start only while the backlog survives.
+      if (opts?.lastSeq !== undefined && Number.isInteger(opts.lastSeq) && opts.lastSeq >= 0) {
+        headers["Last-Event-ID"] = String(opts.lastSeq);
+      }
       res = await this.fetchImpl(url, {
         method: "GET",
-        headers: {
-          Authorization: `Bearer ${this.apiServerKey}`,
-          Accept: "text/event-stream",
-        },
+        headers,
         signal,
       });
     } catch (err) {
@@ -422,7 +568,9 @@ export class HermesGatewayClient {
         buffer = frames.pop() ?? "";
 
         for (const frame of frames) {
-          const parsed = parseSseFrame(frame, runId);
+          const rawParsed = parseSseFrame(frame, runId);
+          const parsed =
+            rawParsed && rawParsed.seq === undefined ? { ...rawParsed, seq: extractFrameSeq(frame) } : rawParsed;
           if (parsed) {
             if (parsed.type === "completed" && parsed.usage) {
               try {
@@ -436,7 +584,9 @@ export class HermesGatewayClient {
         }
       }
       if (buffer.trim()) {
-        const parsed = parseSseFrame(buffer, runId);
+        const rawParsed = parseSseFrame(buffer, runId);
+        const parsed =
+          rawParsed && rawParsed.seq === undefined ? { ...rawParsed, seq: extractFrameSeq(buffer) } : rawParsed;
         if (parsed) {
           if (parsed.type === "completed" && parsed.usage) {
             try {
@@ -456,29 +606,109 @@ export class HermesGatewayClient {
     }
   }
 
+  /**
+   * Resolves the gateway prompt identity for an approval/clarify answer.
+   * Canonical-authority gateways require exactly
+   * {request_id, execution_generation, choice|answer}
+   * (api_server_authority_runs.respond_run); legacy gateways read
+   * {choice, request_id?} and ignore extras. Explicit caller values win,
+   * then the run's pending_controls projection, then the caller's
+   * approvalId as a best-effort request_id candidate (rows created from
+   * approval.request carry the gateway request_id as their id).
+   */
+  private async resolveRunControlContext(
+    profileSlug: string,
+    runId: string,
+    kind: "approval" | "clarify",
+    explicit: { requestId?: string; executionGeneration?: number; weakRequestId?: string },
+  ): Promise<{ requestId?: string; executionGeneration?: number }> {
+    let requestId = explicit.requestId;
+    let generation = explicit.executionGeneration;
+    if (requestId !== undefined && generation !== undefined) return { requestId, executionGeneration: generation };
+    try {
+      const status = await this.getRun(profileSlug, runId);
+      generation ??= status.executionGeneration;
+      const candidates = status.pendingControls.filter((c) => c.kind === kind);
+      const exact =
+        explicit.weakRequestId !== undefined
+          ? candidates.find((c) => c.promptId === explicit.weakRequestId)
+          : undefined;
+      // Exact weak-id match wins; a sole pending prompt is unambiguous even
+      // when the weak candidate (a Hermes 365 row id) does not match it.
+      const pending = exact ?? (candidates.length === 1 ? candidates[0] : undefined);
+      if (pending) {
+        // The live projection is authoritative over weak candidates (a
+        // Hermes 365 row id is only sometimes the gateway request_id).
+        if (explicit.requestId === undefined) requestId = pending.promptId;
+        generation ??= pending.executionGeneration;
+      } else if (explicit.requestId === undefined && candidates.length > 1) {
+        // Answering the wrong pending prompt is worse than failing loud:
+        // with no exact identity match, refuse to guess.
+        throw new HermesApiError(
+          `Ambiguous ${kind} resolution for run ${runId}: ${candidates.length} pending prompts and no exact request_id match`,
+          409,
+        );
+      }
+    } catch (err) {
+      if (err instanceof HermesApiError && err.statusCode === 409) throw err;
+      // Resolution is best-effort: legacy-shaped payloads remain possible
+      // when the run is already terminal or the status read fails.
+    }
+    requestId ??= explicit.weakRequestId;
+    return { requestId, ...(generation !== undefined ? { executionGeneration: generation } : {}) };
+  }
+
   async submitApproval(
     profileSlug: string,
     runId: string,
-    decision: { approvalId: string; approved: boolean; reason?: string },
+    decision: {
+      approvalId?: string;
+      approved?: boolean;
+      choice?: ApprovalChoice;
+      requestId?: string;
+      executionGeneration?: number;
+      reason?: string;
+    },
   ): Promise<void> {
+    const choice: ApprovalChoice = decision.choice ?? (decision.approved === false ? "deny" : "once");
+    if (!["once", "session", "always", "deny"].includes(choice)) {
+      throw new HermesApiError(`Invalid approval choice "${choice}"`, 400);
+    }
+    if (decision.approved !== undefined && decision.choice !== undefined && decision.approved !== (choice !== "deny")) {
+      throw new HermesApiError("approved flag disagrees with choice", 400);
+    }
+    const ctx = await this.resolveRunControlContext(profileSlug, runId, "approval", {
+      requestId: decision.requestId,
+      weakRequestId: decision.approvalId,
+      executionGeneration: decision.executionGeneration,
+    });
+    const body =
+      ctx.executionGeneration !== undefined && ctx.requestId
+        ? { request_id: ctx.requestId, execution_generation: ctx.executionGeneration, choice }
+        : { choice, ...(ctx.requestId ? { request_id: ctx.requestId } : {}) };
     await this.requestJson(this.profilePath(profileSlug, `/v1/runs/${pathSegment(runId, "run id")}/approval`), {
       method: "POST",
-      headers: {
-        "Idempotency-Key": `h365-approval-${decision.approvalId}-${decision.approved ? "approved" : "denied"}`,
-      },
-      body: JSON.stringify({
-        approval_id: decision.approvalId,
-        approved: decision.approved,
-        decision: decision.approved ? "approve" : "deny",
-        reason: decision.reason ?? "",
-      }),
+      body: JSON.stringify(body),
     });
   }
 
-  async submitClarification(profileSlug: string, runId: string, answer: string): Promise<void> {
+  async submitClarification(
+    profileSlug: string,
+    runId: string,
+    answer: string,
+    opts?: { requestId?: string; executionGeneration?: number },
+  ): Promise<void> {
+    const ctx = await this.resolveRunControlContext(profileSlug, runId, "clarify", {
+      requestId: opts?.requestId,
+      executionGeneration: opts?.executionGeneration,
+    });
+    const body =
+      ctx.executionGeneration !== undefined && ctx.requestId
+        ? { request_id: ctx.requestId, execution_generation: ctx.executionGeneration, answer }
+        : { answer };
     await this.requestJson(this.profilePath(profileSlug, `/v1/runs/${pathSegment(runId, "run id")}/clarify`), {
       method: "POST",
-      body: JSON.stringify({ answer }),
+      body: JSON.stringify(body),
     });
   }
 
@@ -496,37 +726,102 @@ export class HermesGatewayClient {
     });
   }
 
-  async listJobs(profileSlug: string): Promise<Array<Record<string, unknown>>> {
+  async listJobs(profileSlug: string, opts?: { includeDisabled?: boolean }): Promise<Array<Record<string, unknown>>> {
+    const qs = opts?.includeDisabled ? "?include_disabled=true" : "";
     const raw = await this.requestJson<Record<string, unknown> | Array<Record<string, unknown>>>(
-      this.profilePath(profileSlug, "/api/jobs"),
+      this.profilePath(profileSlug, `/api/jobs${qs}`),
     );
     if (Array.isArray(raw)) return raw;
     return Array.isArray(raw.jobs) ? (raw.jobs as Array<Record<string, unknown>>) : [];
   }
 
-  async controlJob(profileSlug: string, jobId: string, action: "pause" | "resume" | "run"): Promise<void> {
+  async controlJob(
+    profileSlug: string,
+    jobId: string,
+    action: "pause" | "resume" | "run",
+    opts?: { prompt?: string },
+  ): Promise<void> {
     await this.requestJson(this.profilePath(profileSlug, `/api/jobs/${pathSegment(jobId, "job id")}/${action}`), {
       method: "POST",
-      body: JSON.stringify({}),
+      // POST /api/jobs/{id}/run accepts an optional transient {prompt}.
+      body: JSON.stringify(action === "run" && opts?.prompt ? { prompt: opts.prompt } : {}),
     });
   }
 
-  async listSessions(profileSlug: string): Promise<Array<Record<string, unknown>>> {
+  async listSessions(
+    profileSlug: string,
+    opts?: {
+      limit?: number;
+      offset?: number;
+      source?: string;
+      title?: string;
+      includeChildren?: boolean;
+      includeHidden?: boolean;
+    },
+  ): Promise<Array<Record<string, unknown>>> {
+    return (await this.listSessionsPage(profileSlug, opts)).sessions;
+  }
+
+  async listSessionsPage(
+    profileSlug: string,
+    opts?: {
+      limit?: number;
+      offset?: number;
+      source?: string;
+      title?: string;
+      includeChildren?: boolean;
+      includeHidden?: boolean;
+    },
+  ): Promise<{ sessions: Array<Record<string, unknown>>; limit: number; offset: number; hasMore: boolean }> {
+    const params = new URLSearchParams();
+    if (opts?.limit !== undefined) params.set("limit", String(Math.trunc(opts.limit)));
+    if (opts?.offset !== undefined) params.set("offset", String(Math.trunc(opts.offset)));
+    if (opts?.source) params.set("source", opts.source);
+    if (opts?.title) params.set("title", opts.title);
+    if (opts?.includeChildren) params.set("include_children", "true");
+    if (opts?.includeHidden) params.set("include_hidden", "true");
+    const qs = params.toString();
     const raw = await this.requestJson<Record<string, unknown> | Array<Record<string, unknown>>>(
-      this.profilePath(profileSlug, "/api/sessions"),
+      this.profilePath(profileSlug, `/api/sessions${qs ? `?${qs}` : ""}`),
     );
-    if (Array.isArray(raw)) return raw;
-    if (Array.isArray(raw.data)) return raw.data as Array<Record<string, unknown>>;
-    return Array.isArray(raw.sessions) ? (raw.sessions as Array<Record<string, unknown>>) : [];
+    if (Array.isArray(raw)) return { sessions: raw, limit: raw.length, offset: opts?.offset ?? 0, hasMore: false };
+    const sessions = (Array.isArray(raw.data) ? raw.data : Array.isArray(raw.sessions) ? raw.sessions : []) as Array<
+      Record<string, unknown>
+    >;
+    return {
+      sessions,
+      limit: typeof raw.limit === "number" ? raw.limit : sessions.length,
+      offset: typeof raw.offset === "number" ? raw.offset : (opts?.offset ?? 0),
+      hasMore: raw.has_more === true,
+    };
   }
 
   async createSession(
     profileSlug: string,
-    payload: { title?: string; model?: string } = {},
+    payload: {
+      title?: string;
+      model?: string;
+      id?: string;
+      systemPrompt?: string;
+      source?: string;
+      provider?: string;
+      modelOptions?: ModelOptions;
+      requireModelLock?: boolean;
+    } = {},
   ): Promise<Record<string, unknown>> {
+    const modelOptionsWire = toModelOptionsWire(payload.modelOptions);
     return this.requestJson<Record<string, unknown>>(this.profilePath(profileSlug, "/api/sessions"), {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...(payload.id ? { id: payload.id } : {}),
+        ...(payload.title ? { title: payload.title } : {}),
+        ...(payload.model ? { model: payload.model } : {}),
+        ...(payload.provider ? { provider: payload.provider } : {}),
+        ...(payload.systemPrompt ? { system_prompt: payload.systemPrompt } : {}),
+        ...(payload.source ? { source: payload.source } : {}),
+        ...(modelOptionsWire ? { model_options: modelOptionsWire } : {}),
+        ...(payload.requireModelLock ? { require_model_lock: true } : {}),
+      }),
     });
   }
 
@@ -539,11 +834,28 @@ export class HermesGatewayClient {
   async updateSession(
     profileSlug: string,
     sessionId: string,
-    patch: { title?: string },
+    patch: {
+      title?: string;
+      endReason?: string;
+      pinned?: boolean;
+      archived?: boolean;
+      hidden?: boolean;
+      unread?: boolean;
+    },
   ): Promise<Record<string, unknown>> {
     return this.requestJson<Record<string, unknown>>(
       this.profilePath(profileSlug, `/api/sessions/${pathSegment(sessionId, "session id")}`),
-      { method: "PATCH", body: JSON.stringify(patch) },
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.endReason !== undefined ? { end_reason: patch.endReason } : {}),
+          ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+          ...(patch.archived !== undefined ? { archived: patch.archived } : {}),
+          ...(patch.hidden !== undefined ? { hidden: patch.hidden } : {}),
+          ...(patch.unread !== undefined ? { unread: patch.unread } : {}),
+        }),
+      },
     );
   }
 
@@ -555,11 +867,29 @@ export class HermesGatewayClient {
 
   async createJob(
     profileSlug: string,
-    payload: { name: string; schedule: string; prompt: string },
+    payload: {
+      name: string;
+      schedule: string;
+      prompt: string;
+      deliver?: string;
+      skills?: string[];
+      repeat?: number;
+      paused?: boolean;
+      pausedReason?: string;
+    },
   ): Promise<Record<string, unknown>> {
     return this.requestJson<Record<string, unknown>>(this.profilePath(profileSlug, "/api/jobs"), {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        name: payload.name,
+        schedule: payload.schedule,
+        prompt: payload.prompt,
+        ...(payload.deliver ? { deliver: payload.deliver } : {}),
+        ...(payload.skills?.length ? { skills: payload.skills } : {}),
+        ...(payload.repeat !== undefined ? { repeat: payload.repeat } : {}),
+        ...(payload.paused !== undefined ? { paused: payload.paused } : {}),
+        ...(payload.pausedReason ? { paused_reason: payload.pausedReason } : {}),
+      }),
     });
   }
 
@@ -624,22 +954,102 @@ export class HermesGatewayClient {
   }
 
   /**
-   * Reserved adapter surface: Hermes room-grants invitations
-   * (POST /v1/room-members/invitations). No current caller while
-   * capabilities.roomGrants is false on the live gateway, so discussions run
-   * as bounded sequential /v1/runs instead. Kept deliberately so room-grant
-   * support can be wired without new adapter code when the endpoint exists.
+   * Hermes hosted-room member invitations (POST /v1/room-members/invitations,
+   * Bearer API key). Body must carry the full room authority identity
+   * (api_server_room_grants.py:146-170). Still no production caller —
+   * discussions run as bounded sequential /v1/runs — but the surface is now
+   * wire-correct so hosted-room adoption does not need new adapter code.
    */
-  async inviteRoomMember(profileSlug: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async inviteRoomMember(
+    profileSlug: string,
+    payload: {
+      roomId: string;
+      homeInstallId: string;
+      authorityGatewayId: string;
+      authorityEpoch: number;
+      memberId: string;
+      grantId?: string;
+      ttlSeconds?: number;
+      statusTtlSeconds?: number;
+    },
+  ): Promise<Record<string, unknown>> {
     return this.requestJson<Record<string, unknown>>(this.profilePath(profileSlug, "/v1/room-members/invitations"), {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        room_id: payload.roomId,
+        home_install_id: payload.homeInstallId,
+        authority_gateway_id: payload.authorityGatewayId,
+        authority_epoch: payload.authorityEpoch,
+        member_id: payload.memberId,
+        ...(payload.grantId ? { grant_id: payload.grantId } : {}),
+        ...(payload.ttlSeconds !== undefined ? { ttl_seconds: payload.ttlSeconds } : {}),
+        ...(payload.statusTtlSeconds !== undefined ? { status_ttl_seconds: payload.statusTtlSeconds } : {}),
+      }),
     });
   }
 
-  async getSessionMessages(profileSlug: string, sessionId: string): Promise<Array<Record<string, unknown>>> {
+  private roomGrantAuth(grantToken: string): { scheme: string; token: string } {
+    if (!grantToken) throw new HermesApiError("HermesRoom grant token is required for this route", 400);
+    return { scheme: "HermesRoom", token: grantToken };
+  }
+
+  /** POST /v1/room-members/grants/refresh — HermesRoom `dispatch` grant required. */
+  async refreshRoomGrant(
+    profileSlug: string,
+    grantToken: string,
+    opts?: { ttlSeconds?: number },
+  ): Promise<Record<string, unknown>> {
+    return this.requestJson<Record<string, unknown>>(
+      this.profilePath(profileSlug, "/v1/room-members/grants/refresh"),
+      { method: "POST", body: JSON.stringify(opts?.ttlSeconds !== undefined ? { ttl_seconds: opts.ttlSeconds } : {}) },
+      2,
+      this.roomGrantAuth(grantToken),
+    );
+  }
+
+  /** POST /v1/room-members/grants/revoke — HermesRoom `status` grant; body must be empty. */
+  async revokeRoomGrant(profileSlug: string, grantToken: string): Promise<Record<string, unknown>> {
+    return this.requestJson<Record<string, unknown>>(
+      this.profilePath(profileSlug, "/v1/room-members/grants/revoke"),
+      { method: "POST", body: JSON.stringify({}) },
+      2,
+      this.roomGrantAuth(grantToken),
+    );
+  }
+
+  /** POST /v1/room-members/runs/close — HermesRoom `stop` grant; closes idempotency key room:{task}:{gen}. */
+  async closeRoomRun(
+    profileSlug: string,
+    grantToken: string,
+    payload: { taskId: string; executionGeneration: number },
+  ): Promise<Record<string, unknown>> {
+    return this.requestJson<Record<string, unknown>>(
+      this.profilePath(profileSlug, "/v1/room-members/runs/close"),
+      {
+        method: "POST",
+        body: JSON.stringify({ task_id: payload.taskId, execution_generation: payload.executionGeneration }),
+      },
+      2,
+      this.roomGrantAuth(grantToken),
+    );
+  }
+
+  async getSessionMessages(
+    profileSlug: string,
+    sessionId: string,
+    opts?: { limit?: number; offset?: number; order?: "oldest" | "latest"; includeCompacted?: boolean },
+  ): Promise<Array<Record<string, unknown>>> {
+    const params = new URLSearchParams();
+    if (opts?.limit !== undefined) params.set("limit", String(Math.trunc(opts.limit)));
+    if (opts?.offset !== undefined) params.set("offset", String(Math.trunc(opts.offset)));
+    if (opts?.order) params.set("order", opts.order);
+    if (opts?.includeCompacted !== undefined) params.set("include_compacted", String(opts.includeCompacted));
+    const qs = params.toString();
     const raw = await this.requestJson<Record<string, unknown> | Array<Record<string, unknown>>>(
-      this.profilePath(profileSlug, `/api/sessions/${pathSegment(sessionId, "session id")}/messages`),
+      this.profilePath(
+        profileSlug,
+        `/api/sessions/${pathSegment(sessionId, "session id")}/messages${qs ? `?${qs}` : ""}`,
+      ),
     );
     const list = Array.isArray(raw)
       ? raw
@@ -654,29 +1064,61 @@ export class HermesGatewayClient {
     }));
   }
 
-  async forkSession(profileSlug: string, sessionId: string): Promise<Record<string, unknown>> {
+  async forkSession(
+    profileSlug: string,
+    sessionId: string,
+    payload: { id?: string; title?: string } = {},
+  ): Promise<Record<string, unknown>> {
     return this.requestJson<Record<string, unknown>>(
       this.profilePath(profileSlug, `/api/sessions/${pathSegment(sessionId, "session id")}/fork`),
-      { method: "POST", body: JSON.stringify({}) },
-    );
-  }
-
-  async lockSessionModel(profileSlug: string, sessionId: string, model: string): Promise<void> {
-    await this.requestJson(
-      this.profilePath(profileSlug, `/api/sessions/${pathSegment(sessionId, "session id")}/model`),
       {
         method: "POST",
-        body: JSON.stringify({ model }),
+        body: JSON.stringify({
+          ...(payload.id ? { id: payload.id } : {}),
+          ...(payload.title ? { title: payload.title } : {}),
+        }),
       },
     );
   }
 
-  /** Reserved adapter surface: room-members capabilities probe (see inviteRoomMember). No current caller while roomGrants is false. */
-  async getRoomCapabilities(profileSlug: string): Promise<Record<string, unknown>> {
-    return this.requestJson<Record<string, unknown>>(this.profilePath(profileSlug, "/v1/room-members/capabilities"));
+  async lockSessionModel(
+    profileSlug: string,
+    sessionId: string,
+    model: string,
+    opts?: { provider?: string; modelOptions?: ModelOptions },
+  ): Promise<void> {
+    const modelOptionsWire = toModelOptionsWire(opts?.modelOptions);
+    await this.requestJson(
+      this.profilePath(profileSlug, `/api/sessions/${pathSegment(sessionId, "session id")}/model`),
+      {
+        method: "POST",
+        body: JSON.stringify({
+          model,
+          ...(opts?.provider ? { provider: opts.provider } : {}),
+          ...(modelOptionsWire ? { model_options: modelOptionsWire } : {}),
+        }),
+      },
+    );
   }
 
-  async getModelOptions(profileSlug?: string): Promise<{
+  /**
+   * GET /v1/room-members/capabilities — requires a HermesRoom `status`
+   * grant token (NOT the API-server Bearer key; the gateway rejects the
+   * Bearer scheme here). Reserved until hosted rooms are adopted.
+   */
+  async getRoomCapabilities(profileSlug: string, grantToken: string): Promise<Record<string, unknown>> {
+    return this.requestJson<Record<string, unknown>>(
+      this.profilePath(profileSlug, "/v1/room-members/capabilities"),
+      {},
+      2,
+      this.roomGrantAuth(grantToken),
+    );
+  }
+
+  async getModelOptions(
+    profileSlug?: string,
+    opts?: { refresh?: boolean; includeUnconfigured?: boolean },
+  ): Promise<{
     providers: Array<{
       slug: string;
       name: string;
@@ -685,11 +1127,20 @@ export class HermesGatewayClient {
       models: string[];
     }>;
   }> {
-    const url = profileSlug ? this.profilePath(profileSlug, "/api/model/options") : `${this.baseUrl}/api/model/options`;
+    const params = new URLSearchParams();
+    if (opts?.refresh) params.set("refresh", "true");
+    if (opts?.includeUnconfigured !== undefined) params.set("include_unconfigured", String(opts.includeUnconfigured));
+    const qs = params.toString();
+    const base = profileSlug
+      ? this.profilePath(profileSlug, "/api/model/options")
+      : `${this.baseUrl}/api/model/options`;
+    const url = qs ? `${base}?${qs}` : base;
     const raw = await this.requestJson<Record<string, unknown>>(url);
     const providers = Array.isArray(raw.providers)
       ? (raw.providers as Array<Record<string, unknown>>)
-          .filter((p) => Boolean(p.authenticated || p.is_current || p.is_user_defined))
+          .filter(
+            (p) => opts?.includeUnconfigured === true || Boolean(p.authenticated || p.is_current || p.is_user_defined),
+          )
           .map((p) => ({
             slug: String(p.slug ?? ""),
             name: String(p.name ?? p.slug ?? ""),
@@ -841,14 +1292,26 @@ function parseSseFrame(frame: string, runId: string): RunEvent | null {
               : undefined,
         timestamp,
       };
+    // Live gateway wire name is approval.request (api_server._approval_request_event
+    // / session_pending_controls.register): fields are request_id (legacy) or
+    // prompt_id (authority), choices[], redacted command/description, and
+    // execution_generation under authority. Legacy names kept for mocks/older gateways.
+    case "approval.request":
     case "approval_required":
-    case "approval.required":
+    case "approval.required": {
+      const requestId = String(
+        payload.request_id ?? payload.prompt_id ?? payload.approval_id ?? payload.approvalId ?? "",
+      );
+      const generation = payload.execution_generation;
+      const description = typeof payload.description === "string" ? payload.description : undefined;
+      const command = typeof payload.command === "string" ? payload.command : undefined;
       return {
         type: "approval_required",
         runId,
-        approvalId: String(payload.approval_id ?? payload.approvalId ?? ""),
+        approvalId: requestId,
         actionType: String(payload.action_type ?? payload.actionType ?? "tool_execution"),
-        summary: String(payload.summary ?? "Approval required"),
+        summary:
+          (typeof payload.summary === "string" && payload.summary) || description || command || "Approval required",
         resourceTarget: String(payload.resource_target ?? payload.resourceTarget ?? "local"),
         riskLevel:
           payload.risk_level === "critical" ||
@@ -856,18 +1319,56 @@ function parseSseFrame(frame: string, runId: string): RunEvent | null {
           payload.risk_level === "medium" ||
           payload.risk_level === "low"
             ? payload.risk_level
-            : "high",
+            : payload.smart_denied === true
+              ? "critical"
+              : "high",
         timestamp,
+        ...(requestId ? { requestId } : {}),
+        ...(typeof generation === "number" && Number.isInteger(generation) && generation >= 0
+          ? { executionGeneration: generation }
+          : {}),
+        ...(Array.isArray(payload.choices) ? { choices: payload.choices.map(String) } : {}),
+        ...(command ? { command } : {}),
+        ...(description ? { description } : {}),
       };
+    }
+    // Live gateway wire name is clarify.request (session_pending_controls.register_clarify).
+    case "clarify.request":
     case "clarify_required":
     case "clarify.required":
-    case "clarification.required":
+    case "clarification.required": {
+      const requestId = String(payload.prompt_id ?? payload.request_id ?? "");
+      const generation = payload.execution_generation;
       return {
         type: "clarify_required",
         runId,
         question: String(payload.question ?? payload.prompt ?? ""),
         timestamp,
+        ...(requestId ? { requestId } : {}),
+        ...(typeof generation === "number" && Number.isInteger(generation) && generation >= 0
+          ? { executionGeneration: generation }
+          : {}),
+        ...(Array.isArray(payload.choices) ? { choices: payload.choices.map(String) } : {}),
+        ...(typeof payload.multi_select === "boolean" ? { multiSelect: payload.multi_select } : {}),
       };
+    }
+    case "reasoning.available": {
+      const text = String(payload.text ?? payload.delta ?? "");
+      return text ? { type: "reasoning", runId, text, timestamp } : null;
+    }
+    case "replay.truncated": {
+      const oldest = payload.oldest_retained_seq;
+      const requested = payload.requested_seq;
+      return {
+        type: "replay_truncated",
+        runId,
+        timestamp,
+        ...(typeof oldest === "number" && Number.isInteger(oldest) && oldest >= 0 ? { oldestRetainedSeq: oldest } : {}),
+        ...(typeof requested === "number" && Number.isInteger(requested) && requested >= 0
+          ? { requestedSeq: requested }
+          : {}),
+      };
+    }
     case "completed":
     case "done":
     case "run.completed":

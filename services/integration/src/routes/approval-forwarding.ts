@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { HermesGatewayClient } from "@hermes365/hermes-client";
+import { HermesApiError, type HermesGatewayClient } from "@hermes365/hermes-client";
 import type { Hermes365Store } from "@hermes365/persistence";
 import { buildApprovalDecisionReceiptCard, type ProactiveSender } from "@hermes365/teams-adapter";
 
@@ -59,14 +59,45 @@ export function createApprovalForwarding(deps: ApprovalForwardingDeps): Approval
     if (forwardingInFlight.has(updated.id)) return false;
     forwardingInFlight.add(updated.id);
     try {
+      // Forward with the gateway identity captured at request time; the
+      // client resolves any missing generation/request_id from the run's
+      // pending_controls projection before shaping the payload.
+      const full = deps.store.getApprovalRequest(updated.id);
       await deps.hermesClient.submitApproval(updated.profileSlug, updated.runId, {
         approvalId: updated.id,
         approved: decision === "approved",
+        choice: full?.decisionChoice ?? undefined,
+        requestId: full?.gatewayRequestId ?? undefined,
+        executionGeneration: full?.executionGeneration ?? undefined,
         reason,
       });
       deps.store.markApprovalForwarded(updated.id);
       return true;
     } catch (err) {
+      // Legacy-mode ambiguity: a retry after a lost ack returns
+      // 409 approval_not_pending even though the command may have run.
+      // The prompt is gone upstream either way, so dead-letter now with
+      // a precise audit reason instead of burning the backoff budget.
+      if (err instanceof HermesApiError && err.statusCode === 409) {
+        const dead = deps.store.deadLetterApproval(updated.id);
+        deps.store.appendAuditEvent({
+          correlationId: randomUUID(),
+          actorOid: "system",
+          tenantId: deps.allowedTenantId,
+          projectId: updated.projectId ?? undefined,
+          action: "approval.forward_dead_letter",
+          target: updated.id,
+          approvalId: updated.id,
+          outcome: "error",
+          metadata: { reason: "approval_not_pending", attempts: dead?.forwardAttempts ?? null },
+        });
+        deps.log("error", "approval.forward_dead_letter", {
+          approvalId: updated.id,
+          runId: updated.runId,
+          reason: "approval_not_pending",
+        });
+        return false;
+      }
       const after = deps.store.recordApprovalForwardAttempt(updated.id);
       if (after?.forwardingStatus === "dead") {
         deps.store.appendAuditEvent({

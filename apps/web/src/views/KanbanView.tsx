@@ -344,6 +344,9 @@ export function KanbanView({
   const [editResult, setEditResult] = useState("");
   const [editSummary, setEditSummary] = useState("");
   const [swarmGoal, setSwarmGoal] = useState("");
+  const [swarmVerifier, setSwarmVerifier] = useState("");
+  const [swarmSynthesizer, setSwarmSynthesizer] = useState("");
+  const [swarmWorkersText, setSwarmWorkersText] = useState("");
   const [taskCreating, setTaskCreating] = useState(false);
   const [transitioningTaskId, setTransitioningTaskId] = useState<string | null>(null);
   const [swarmLaunching, setSwarmLaunching] = useState(false);
@@ -659,15 +662,51 @@ export function KanbanView({
       .finally(() => setTaskCreating(false));
   };
   const handleLaunchSwarm = () => {
-    if (!selectedProject || swarmLaunching || !swarmGoal.trim() || loadError) return;
+    if (!selectedProject || swarmLaunching || !swarmGoal.trim() || !swarmVerifier || !swarmSynthesizer || loadError) {
+      if (!swarmVerifier || !swarmSynthesizer) {
+        setTaskActionMsg("Choose a verifier and a synthesizer profile before launching a swarm.");
+      }
+      return;
+    }
+    // Optional workers: one per line as profile:Title[:skill1,skill2].
+    // Split on the first two colons only so a malformed extra segment is
+    // caught by validation below instead of silently mangling the title.
+    const workers: Array<{ profile: string; title: string; skills?: string[] }> = [];
+    for (const rawLine of swarmWorkersText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const first = line.indexOf(":");
+      const second = first >= 0 ? line.indexOf(":", first + 1) : -1;
+      const profile = (first >= 0 ? line.slice(0, first) : line).trim();
+      const title = (second >= 0 ? line.slice(first + 1, second) : first >= 0 ? line.slice(first + 1) : "").trim();
+      const skillsPart = second >= 0 ? line.slice(second + 1).trim() : "";
+      if (!profile || !title || title.includes(",")) {
+        setTaskActionMsg(
+          `Worker line "${line}" must look like profile:Title[:skill1,skill2] (title without ":" or ",").`,
+        );
+        return;
+      }
+      const skills = skillsPart
+        ? skillsPart
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : undefined;
+      workers.push({ profile, title, skills });
+    }
     setSwarmLaunching(true);
-    const goal = swarmGoal.trim();
     void api
-      .launchKanbanSwarm(selectedProject.id, goal)
+      .launchKanbanSwarm(selectedProject.id, {
+        goal: swarmGoal.trim(),
+        verifier: swarmVerifier,
+        synthesizer: swarmSynthesizer,
+        workers: workers.length > 0 ? workers : undefined,
+      })
       .then(() => api.getProjectKanban(selectedProject.id))
       .then((res) => {
         applyForProject(selectedProject.id, () => setTasks(res.tasks));
         setSwarmGoal("");
+        setSwarmWorkersText("");
         setTaskActionMsg("Swarm launched.");
       })
       .catch((e) => setTaskActionMsg(e instanceof Error ? e.message : "Could not launch swarm"))
@@ -1762,11 +1801,49 @@ export function KanbanView({
                     }
                   }}
                 />
+                <Dropdown
+                  style={{ minWidth: "180px", minHeight: "44px" }}
+                  placeholder="Verifier profile (required)"
+                  aria-label="Swarm verifier profile"
+                  value={agentOptions.find((o) => o.slug === swarmVerifier)?.displayName ?? swarmVerifier}
+                  selectedOptions={swarmVerifier ? [swarmVerifier] : []}
+                  disabled={!!loadError}
+                  onOptionSelect={(_ev, d) => setSwarmVerifier(d.optionValue ?? "")}
+                >
+                  {agentOptions.map((o) => (
+                    <Option key={o.slug} value={o.slug} text={o.displayName}>
+                      {o.displayName}
+                    </Option>
+                  ))}
+                </Dropdown>
+                <Dropdown
+                  style={{ minWidth: "180px", minHeight: "44px" }}
+                  placeholder="Synthesizer profile (required)"
+                  aria-label="Swarm synthesizer profile"
+                  value={agentOptions.find((o) => o.slug === swarmSynthesizer)?.displayName ?? swarmSynthesizer}
+                  selectedOptions={swarmSynthesizer ? [swarmSynthesizer] : []}
+                  disabled={!!loadError}
+                  onOptionSelect={(_ev, d) => setSwarmSynthesizer(d.optionValue ?? "")}
+                >
+                  {agentOptions.map((o) => (
+                    <Option key={o.slug} value={o.slug} text={o.displayName}>
+                      {o.displayName}
+                    </Option>
+                  ))}
+                </Dropdown>
+                <Textarea
+                  style={{ flex: "1 1 260px", minWidth: 0 }}
+                  disabled={!!loadError}
+                  placeholder="Optional workers, one per line: profile:Title[:skill1,skill2]"
+                  aria-label="Kanban Swarm workers, one per line as profile colon Title"
+                  value={swarmWorkersText}
+                  onChange={(_ev, d) => setSwarmWorkersText(d.value)}
+                />
                 <Button
                   appearance="secondary"
                   size="small"
                   className={styles.target44}
-                  disabled={swarmLaunching || !swarmGoal.trim() || !!loadError}
+                  disabled={swarmLaunching || !swarmGoal.trim() || !swarmVerifier || !swarmSynthesizer || !!loadError}
                   onClick={handleLaunchSwarm}
                 >
                   Launch Swarm

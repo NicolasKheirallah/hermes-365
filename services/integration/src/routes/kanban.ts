@@ -67,6 +67,13 @@ export function registerKanbanRoutes(app: Express, ctx: ApiContext): void {
         const result = await cliBridge.launchKanbanSwarm({
           boardSlug,
           goal: parsed.data.goal,
+          verifier: parsed.data.verifier,
+          synthesizer: parsed.data.synthesizer,
+          workers: parsed.data.workers,
+          tenant: parsed.data.tenant,
+          priority: parsed.data.priority,
+          createdBy: parsed.data.createdBy,
+          idempotencyKey: parsed.data.idempotencyKey,
         });
         auditMutation(req, "kanban.swarm", project.id, project.id);
         broadcastEvent({ type: "kanban.swarm_launched", payload: { projectId: project.id } });

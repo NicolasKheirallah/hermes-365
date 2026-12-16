@@ -46,6 +46,12 @@ export const HermesCapabilitiesSchema = z.object({
   // Canonical session authority advertises POST /v1/runs/{id}/resolve-unknown
   // (features.run_unknown_resolution) for acknowledging "unknown" runs.
   runUnknownResolution: z.boolean().default(false),
+  // Additional gateway feature flags surfaced for Diagnostics (all default
+  // false so older probe payloads and test fixtures stay valid).
+  runsIdempotency: z.boolean().default(false),
+  reasoningStreaming: z.boolean().default(false),
+  sessionChat: z.boolean().default(false),
+  corsEnabled: z.boolean().default(false),
   probedAt: z.string().datetime(),
 });
 export type HermesCapabilities = z.infer<typeof HermesCapabilitiesSchema>;

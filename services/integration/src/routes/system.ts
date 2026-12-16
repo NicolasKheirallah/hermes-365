@@ -13,8 +13,14 @@ import {
 } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import {
+  ApprovalsTestBodySchema,
   CreateJobBodySchema,
+  CreateProfileBodySchema,
+  CronCancelBodySchema,
+  CronIncidentAckBodySchema,
+  CronNotepadBodySchema,
   RestoreBackupBodySchema,
+  SetProfileDescriptionBodySchema,
   UpdateJobBodySchema,
   UpsertPrincipalBodySchema,
 } from "@hermes365/contracts";
@@ -86,7 +92,9 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
         ? req.query.profile
         : deps.config.defaultChiefOfStaffSlug;
     try {
-      const jobs = await deps.hermesClient.listJobs(profile);
+      const jobs = await deps.hermesClient.listJobs(profile, {
+        includeDisabled: req.query.includeDisabled === "true",
+      });
       res.json({ profile, jobs });
     } catch (err) {
       handleError(err, res, req.correlationId);
@@ -125,8 +133,12 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
         res.status(429).json({ error: "Maximum concurrent runs limit reached" });
         return;
       }
+      const runPrompt =
+        action === "run" && typeof req.body?.prompt === "string" && req.body.prompt.trim()
+          ? req.body.prompt.slice(0, 5000)
+          : undefined;
       try {
-        await deps.hermesClient.controlJob(profile, String(req.params.jobId), action);
+        await deps.hermesClient.controlJob(profile, String(req.params.jobId), action, { prompt: runPrompt });
         auditMutation(req, `job.${action}`, String(req.params.jobId));
         res.json({ ok: true });
       } catch (err) {
@@ -148,6 +160,11 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
         name: parsed.data.name,
         schedule: parsed.data.schedule,
         prompt: parsed.data.prompt,
+        deliver: parsed.data.deliver,
+        skills: parsed.data.skills,
+        repeat: parsed.data.repeat,
+        paused: parsed.data.paused,
+        pausedReason: parsed.data.pausedReason,
       });
       auditMutation(req, "job.create", parsed.data.name);
       res.status(201).json(created);
@@ -237,6 +254,499 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
       handleError(err, res, _req.correlationId);
     }
   });
+
+  app.get("/api/v1/cron/list", requireEntraAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      res.json(await cliBridge.cronList({ all: req.query.all === "true" }));
+    } catch (err) {
+      handleError(err, res, req.correlationId);
+    }
+  });
+
+  // Stop a job's live run without touching its schedule (CLI-only surface;
+  // the HTTP jobs API has no cancel verb).
+  app.post(
+    "/api/v1/cron/jobs/:jobId/cancel",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const parsed = CronCancelBodySchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid cancel payload" });
+        return;
+      }
+      try {
+        const result = await cliBridge.cronCancel(String(req.params.jobId), { reason: parsed.data.reason });
+        auditMutation(req, "cron.cancel", String(req.params.jobId));
+        res.json({ ok: true, output: result.stdout });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/cron/incidents/:incidentId/ack",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const parsed = CronIncidentAckBodySchema.safeParse({ incidentId: String(req.params.incidentId) });
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid incident id" });
+        return;
+      }
+      try {
+        const result = await cliBridge.cronAcknowledgeIncident(parsed.data.incidentId ?? String(req.params.incidentId));
+        auditMutation(req, "cron.incident_ack", String(req.params.incidentId));
+        res.json({ ok: true, output: result.stdout });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.get("/api/v1/cron/jobs/:jobId/notepad", requireEntraAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const action = req.query.action === "get" ? "get" : "list";
+    const key = typeof req.query.key === "string" && req.query.key ? req.query.key.slice(0, 200) : undefined;
+    try {
+      res.json(await cliBridge.cronNotepad({ jobId: String(req.params.jobId), action, key }));
+    } catch (err) {
+      handleError(err, res, req.correlationId);
+    }
+  });
+
+  app.post(
+    "/api/v1/cron/jobs/:jobId/notepad",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const parsed = CronNotepadBodySchema.safeParse(req.body ?? {});
+      if (!parsed.success || (parsed.data.action !== "set" && parsed.data.action !== "delete")) {
+        res.status(400).json({ error: "Invalid notepad payload; POST supports set/delete only" });
+        return;
+      }
+      try {
+        const result = await cliBridge.cronNotepad({
+          jobId: String(req.params.jobId),
+          action: parsed.data.action,
+          key: parsed.data.key,
+          value: parsed.data.value,
+        });
+        auditMutation(req, `cron.notepad.${parsed.data.action}`, String(req.params.jobId));
+        res.json({ ok: true, output: result.stdout });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  // ── Hermes diagnostics (owner): quota, usage analytics, logs, doctor,
+  // status, monitoring, gateway readiness, plugins, approvals assistance,
+  // skill registry, and profile administration. All read-only except the
+  // explicitly owner-gated profile mutations; nothing executes project or
+  // approval payloads (`approvals test` is a dry-run verdict only).
+  app.get(
+    "/api/v1/system/hermes/usage",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const provider =
+        typeof req.query.provider === "string" && /^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/.test(req.query.provider)
+          ? req.query.provider
+          : undefined;
+      try {
+        const result = await cliBridge.usageQuota({ provider });
+        let parsed: unknown = null;
+        try {
+          parsed = JSON.parse(result.stdout);
+        } catch {
+          parsed = null;
+        }
+        res.json({ usage: parsed, raw: result.stdout, exitCode: result.exitCode });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/insights",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const daysRaw = Number(req.query.days ?? 30);
+      const source =
+        typeof req.query.source === "string" && /^[a-zA-Z0-9._-]+$/.test(req.query.source)
+          ? req.query.source
+          : undefined;
+      try {
+        res.json(await cliBridge.insights({ days: Number.isFinite(daysRaw) ? daysRaw : 30, source }));
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/logs",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        res.json(
+          await cliBridge.hermesLogs({
+            log: typeof req.query.log === "string" ? req.query.log : undefined,
+            lines: Number(req.query.lines ?? 50),
+            level: typeof req.query.level === "string" ? req.query.level : undefined,
+            session: typeof req.query.session === "string" ? req.query.session : undefined,
+            since: typeof req.query.since === "string" ? req.query.since : undefined,
+            component: typeof req.query.component === "string" ? req.query.component : undefined,
+          }),
+        );
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/doctor",
+    requireEntraAuth,
+    requireOwner,
+    async (_req: AuthenticatedRequest, res: Response) => {
+      try {
+        res.json(await cliBridge.doctorReport());
+      } catch (err) {
+        handleError(err, res, _req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/status",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        res.json(await cliBridge.statusReport({ deep: req.query.deep === "true" }));
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/monitoring",
+    requireEntraAuth,
+    requireOwner,
+    async (_req: AuthenticatedRequest, res: Response) => {
+      try {
+        res.json(await cliBridge.monitoringStatus());
+      } catch (err) {
+        handleError(err, res, _req.correlationId);
+      }
+    },
+  );
+
+  // POST (not GET): `gateway ensure` may START an absent gateway or replace
+  // an incompatible own-home one — a mutation, audited as such.
+  app.post(
+    "/api/v1/system/hermes/gateway-ensure",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const result = await cliBridge.gatewayEnsure();
+        auditMutation(req, "system.gateway_ensure", "hermes-gateway");
+        res.json({ ...result, ready: result.exitCode === 0 });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/gateway-status",
+    requireEntraAuth,
+    requireOwner,
+    async (_req: AuthenticatedRequest, res: Response) => {
+      try {
+        res.json(await cliBridge.gatewayStatus());
+      } catch (err) {
+        handleError(err, res, _req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/gateway-list",
+    requireEntraAuth,
+    requireOwner,
+    async (_req: AuthenticatedRequest, res: Response) => {
+      try {
+        res.json(await cliBridge.gatewayList());
+      } catch (err) {
+        handleError(err, res, _req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/plugins",
+    requireEntraAuth,
+    requireOwner,
+    async (_req: AuthenticatedRequest, res: Response) => {
+      try {
+        res.json(await cliBridge.pluginsList());
+      } catch (err) {
+        handleError(err, res, _req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/plugins/:name",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      if (!/^[a-zA-Z0-9._-]+$/.test(String(req.params.name))) {
+        res.status(400).json({ error: "Invalid plugin name" });
+        return;
+      }
+      try {
+        res.json(await cliBridge.pluginShow(String(req.params.name)));
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/plugins-capabilities",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const name =
+        typeof req.query.name === "string" && /^[a-zA-Z0-9._-]+$/.test(req.query.name) ? req.query.name : undefined;
+      try {
+        res.json(await cliBridge.pluginCapabilities(name));
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/approvals/suggestions",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const result = await cliBridge.approvalsSuggest({
+          days: req.query.days === undefined ? undefined : Number(req.query.days),
+          minCount: req.query.minCount === undefined ? undefined : Number(req.query.minCount),
+          limit: req.query.limit === undefined ? undefined : Number(req.query.limit),
+        });
+        let parsed: unknown = null;
+        try {
+          parsed = JSON.parse(result.stdout);
+        } catch {
+          parsed = null;
+        }
+        res.json({ suggestions: parsed, raw: result.stdout, exitCode: result.exitCode });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/system/hermes/approvals/test",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const parsed = ApprovalsTestBodySchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid approvals test payload" });
+        return;
+      }
+      try {
+        const result = await cliBridge.approvalsTest(parsed.data);
+        let verdict: unknown = null;
+        try {
+          verdict = JSON.parse(result.stdout);
+        } catch {
+          verdict = null;
+        }
+        // Exit codes are the verdict: 0 allow, 2 ask-approval, 3 deny.
+        res.json({
+          verdict:
+            result.exitCode === 0 ? "allow" : result.exitCode === 2 ? "ask" : result.exitCode === 3 ? "deny" : "error",
+          exitCode: result.exitCode,
+          detail: verdict,
+          raw: result.stdout,
+        });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/skills/search",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const q = typeof req.query.q === "string" ? req.query.q : "";
+      if (!q.trim()) {
+        res.status(400).json({ error: "Query parameter q is required" });
+        return;
+      }
+      try {
+        res.json(
+          await cliBridge.skillsSearchCatalog({
+            query: q,
+            limit: req.query.limit === undefined ? undefined : Number(req.query.limit),
+            source: typeof req.query.source === "string" ? req.query.source : undefined,
+          }),
+        );
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/skills/inspect",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const identifier = typeof req.query.identifier === "string" ? req.query.identifier : "";
+      if (!identifier) {
+        res.status(400).json({ error: "Query parameter identifier is required" });
+        return;
+      }
+      try {
+        res.json(await cliBridge.skillsInspect(identifier));
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/skills/check",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      if (
+        req.query.name !== undefined &&
+        (typeof req.query.name !== "string" || !/^[a-zA-Z0-9._-]+$/.test(req.query.name))
+      ) {
+        res.status(400).json({ error: "Invalid skill name" });
+        return;
+      }
+      const name = typeof req.query.name === "string" ? req.query.name : undefined;
+      try {
+        res.json(await cliBridge.skillsCheck(name));
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/skills/list",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const profile =
+        typeof req.query.profile === "string" && /^[a-zA-Z0-9._-]+$/.test(req.query.profile)
+          ? req.query.profile
+          : undefined;
+      try {
+        res.json(
+          await cliBridge.skillsListCli({
+            profileSlug: profile,
+            source: typeof req.query.source === "string" ? req.query.source : undefined,
+            enabledOnly: req.query.enabledOnly === "true",
+          }),
+        );
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/profiles",
+    requireEntraAuth,
+    requireOwner,
+    async (_req: AuthenticatedRequest, res: Response) => {
+      try {
+        res.json(await cliBridge.profileListCli());
+      } catch (err) {
+        handleError(err, res, _req.correlationId);
+      }
+    },
+  );
+
+  app.get(
+    "/api/v1/system/hermes/profiles/:slug",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      if (!/^[a-zA-Z0-9._-]+$/.test(String(req.params.slug))) {
+        res.status(400).json({ error: "Invalid profile slug" });
+        return;
+      }
+      try {
+        res.json(await cliBridge.profileShowCli(String(req.params.slug)));
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/system/hermes/profiles",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const parsed = CreateProfileBodySchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid profile payload", details: parsed.error.flatten() });
+        return;
+      }
+      try {
+        const result = await cliBridge.profileCreateCli(parsed.data);
+        auditMutation(req, "profile.create", parsed.data.profileName);
+        res.status(201).json({ ok: true, output: result.stdout });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/system/hermes/profiles/:slug/describe",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const parsed = SetProfileDescriptionBodySchema.safeParse(req.body ?? {});
+      if (!parsed.success || !/^[a-zA-Z0-9._-]+$/.test(String(req.params.slug))) {
+        res.status(400).json({ error: "Invalid describe payload or slug" });
+        return;
+      }
+      try {
+        const result = await cliBridge.profileDescribe(String(req.params.slug), parsed.data.text);
+        auditMutation(req, "profile.describe", String(req.params.slug));
+        res.json({ ok: true, output: result.stdout });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
 
   // Operations: On-demand SQLite hot backup & RBAC Principals
   app.post(

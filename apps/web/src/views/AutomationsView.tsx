@@ -2,6 +2,7 @@ import {
   Badge,
   Button,
   Caption1,
+  Checkbox,
   Input,
   makeStyles,
   Skeleton,
@@ -167,6 +168,13 @@ export function AutomationsView({ api }: AutomationsViewProps) {
   const [jobName, setJobName] = useState("");
   const [jobSchedule, setJobSchedule] = useState("0 9 * * 1-5");
   const [jobPrompt, setJobPrompt] = useState("");
+  const [jobDeliver, setJobDeliver] = useState("");
+  const [jobSkillsText, setJobSkillsText] = useState("");
+  const [jobRepeat, setJobRepeat] = useState("");
+  const [jobPaused, setJobPaused] = useState(false);
+  const [includeDisabled, setIncludeDisabled] = useState(false);
+  const [editDeliver, setEditDeliver] = useState("");
+  const [editSkillsText, setEditSkillsText] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editSchedule, setEditSchedule] = useState("");
@@ -227,7 +235,7 @@ export function AutomationsView({ api }: AutomationsViewProps) {
   };
   const load = useCallback(() => {
     void api
-      .listJobs()
+      .listJobs(undefined, { includeDisabled })
       .then((res) => {
         setProfile(res.profile);
         setJobs(res.jobs);
@@ -235,7 +243,7 @@ export function AutomationsView({ api }: AutomationsViewProps) {
       })
       .catch((e) => setLoadError(e instanceof Error ? e.message : "Could not load scheduled jobs."))
       .finally(() => setLoading(false));
-  }, [api]);
+  }, [api, includeDisabled]);
 
   useEffect(() => {
     load();
@@ -280,6 +288,10 @@ export function AutomationsView({ api }: AutomationsViewProps) {
     setEditName(baseName);
     setEditSchedule(baseSchedule);
     setEditPrompt(basePrompt);
+    setEditDeliver(typeof job.deliver === "string" ? job.deliver : "");
+    setEditSkillsText(
+      Array.isArray(job.skills) ? job.skills.map(String).join(", ") : typeof job.skill === "string" ? job.skill : "",
+    );
     // Enrich from the single-job read (list payloads may omit the prompt);
     // failures keep the list-data prefill above. Functional updates only
     // replace fields the user hasn't typed into since the edit started.
@@ -295,6 +307,15 @@ export function AutomationsView({ api }: AutomationsViewProps) {
         if (typeof nextPrompt === "string" && nextPrompt) {
           setEditPrompt((cur) => (cur === basePrompt ? nextPrompt : cur));
         }
+        if (typeof detail.deliver === "string" && detail.deliver) {
+          setEditDeliver((cur) => (cur ? cur : (detail.deliver as string)));
+        }
+        const detailSkills = Array.isArray(detail.skills)
+          ? (detail.skills as unknown[]).map(String).join(", ")
+          : typeof detail.skill === "string"
+            ? detail.skill
+            : "";
+        if (detailSkills) setEditSkillsText((cur) => (cur ? cur : detailSkills));
       })
       .catch((e) =>
         setLoadError(
@@ -309,10 +330,16 @@ export function AutomationsView({ api }: AutomationsViewProps) {
     if (mutating) return;
     setMutating(true);
     try {
+      const editSkills = editSkillsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
       await api.updateJob(jobId, profile, {
         name: editName.trim(),
         schedule: editSchedule.trim(),
         prompt: editPrompt.trim(),
+        deliver: editDeliver.trim() || undefined,
+        skills: editSkills.length > 0 ? editSkills : undefined,
       });
       setEditingId(null);
       setLoadError(null);
@@ -414,6 +441,15 @@ export function AutomationsView({ api }: AutomationsViewProps) {
             disabled={mutating || !jobName.trim() || !jobSchedule.trim() || !jobPrompt.trim()}
             onClick={() => {
               if (mutating) return;
+              const skills = jobSkillsText
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean);
+              const repeat = Number(jobRepeat);
+              if (jobRepeat.trim() && (!Number.isFinite(repeat) || repeat < 1)) {
+                setLoadError("Repeat must be a whole number of at least 1 (or left blank).");
+                return;
+              }
               setMutating(true);
               void api
                 .createJob({
@@ -421,10 +457,18 @@ export function AutomationsView({ api }: AutomationsViewProps) {
                   name: jobName.trim(),
                   schedule: jobSchedule.trim(),
                   prompt: jobPrompt.trim(),
+                  deliver: jobDeliver.trim() || undefined,
+                  skills: skills.length > 0 ? skills : undefined,
+                  repeat: jobRepeat.trim() && Number.isFinite(repeat) && repeat >= 1 ? Math.trunc(repeat) : undefined,
+                  paused: jobPaused || undefined,
                 })
                 .then(() => {
                   setJobName("");
                   setJobPrompt("");
+                  setJobDeliver("");
+                  setJobSkillsText("");
+                  setJobRepeat("");
+                  setJobPaused(false);
                   load();
                 })
                 .catch((e) => setLoadError(e instanceof Error ? e.message : "Could not create the job."))
@@ -433,6 +477,38 @@ export function AutomationsView({ api }: AutomationsViewProps) {
           >
             Create Job
           </Button>
+        </div>
+        <div className={styles.formRow}>
+          <Input
+            className={styles.textInput}
+            style={{ flex: "1 1 180px", minWidth: 0 }}
+            aria-label="Deliver target (optional)"
+            placeholder="Deliver target (e.g. local, origin)"
+            value={jobDeliver}
+            onChange={(_ev, d) => setJobDeliver(d.value)}
+          />
+          <Input
+            className={styles.textInput}
+            style={{ flex: "1 1 180px", minWidth: 0 }}
+            aria-label="Skills to preload, comma-separated (optional)"
+            placeholder="Skills, comma-separated (optional)"
+            value={jobSkillsText}
+            onChange={(_ev, d) => setJobSkillsText(d.value)}
+          />
+          <Input
+            className={styles.textInput}
+            style={{ flex: "0 1 120px", minWidth: 0 }}
+            aria-label="Repeat count (optional)"
+            placeholder="Repeat (optional)"
+            value={jobRepeat}
+            onChange={(_ev, d) => setJobRepeat(d.value)}
+          />
+          <Checkbox label="Create paused" checked={jobPaused} onChange={(_ev, d) => setJobPaused(d.checked === true)} />
+          <Checkbox
+            label="Show disabled jobs"
+            checked={includeDisabled}
+            onChange={(_ev, d) => setIncludeDisabled(d.checked === true)}
+          />
         </div>
       </div>
 
@@ -627,6 +703,22 @@ export function AutomationsView({ api }: AutomationsViewProps) {
                           placeholder="Prompt for autonomous execution..."
                           value={editPrompt}
                           onChange={(_ev, d) => setEditPrompt(d.value)}
+                        />
+                        <Input
+                          className={styles.textInput}
+                          style={{ flex: "1 1 160px", minWidth: 0 }}
+                          aria-label="Edit deliver target"
+                          placeholder="Deliver target (optional)"
+                          value={editDeliver}
+                          onChange={(_ev, d) => setEditDeliver(d.value)}
+                        />
+                        <Input
+                          className={styles.textInput}
+                          style={{ flex: "1 1 160px", minWidth: 0 }}
+                          aria-label="Edit skills, comma-separated"
+                          placeholder="Skills, comma-separated (optional)"
+                          value={editSkillsText}
+                          onChange={(_ev, d) => setEditSkillsText(d.value)}
                         />
                         <Button
                           appearance="primary"

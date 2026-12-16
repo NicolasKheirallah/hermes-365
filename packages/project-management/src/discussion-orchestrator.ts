@@ -25,6 +25,12 @@ export interface DiscussionApprovalRequiredInfo {
   summary: string;
   resourceTarget: string;
   riskLevel: ApprovalRiskLevel;
+  /** Gateway approval.request identity for authority-mode answering. */
+  requestId?: string;
+  executionGeneration?: number;
+  choices?: string[];
+  command?: string;
+  description?: string;
 }
 
 export interface DiscussionResult {
@@ -152,6 +158,11 @@ export class DiscussionOrchestrator {
                   summary: String(evt.summary ?? "Approval required"),
                   resourceTarget: String(evt.resourceTarget ?? "local"),
                   riskLevel: evt.riskLevel,
+                  requestId: evt.requestId,
+                  executionGeneration: evt.executionGeneration,
+                  choices: evt.choices,
+                  command: evt.command,
+                  description: evt.description,
                 });
               } catch (err) {
                 // Surfacing must never abort the discussion; the run stays

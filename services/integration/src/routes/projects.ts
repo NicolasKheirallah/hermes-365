@@ -4,10 +4,14 @@ import { resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   CreateWorktreeBodySchema,
+  HermesProjectCreateBodySchema,
+  HermesProjectOpsBodySchema,
   OutlookDraftBodySchema,
   PlannerPushBodySchema,
   UpdateProjectBodySchema,
   UpsertProjectBodySchema,
+  WorktreePruneBodySchema,
+  WorktreeRestoreBodySchema,
   WorktreeVerdictBodySchema,
 } from "@hermes365/contracts";
 import { MicrosoftGraphClient } from "@hermes365/microsoft-graph";
@@ -89,6 +93,129 @@ export function registerProjectsRoutes(app: Express, ctx: ApiContext): void {
       handleError(err, res, req.correlationId);
     }
   });
+
+  // Hermes-side project creation (hermes project create), then mirror-sync
+  // so the new Hermes project appears as a Hermes 365 project.
+  app.post(
+    "/api/v1/projects/hermes",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const parsed = HermesProjectCreateBodySchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid Hermes project payload", details: parsed.error.flatten() });
+        return;
+      }
+      try {
+        const result = await cliBridge.createHermesProject(parsed.data);
+        auditMutation(req, "project.hermes_create", parsed.data.slug ?? parsed.data.name);
+        let projects: unknown = null;
+        try {
+          projects = await projectService.importFromHermes();
+        } catch {
+          projects = null;
+        }
+        broadcastEvent({ type: "project.updated", payload: { projectId: parsed.data.slug ?? null } });
+        res.status(201).json({ ok: true, output: result.stdout, projects });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  // Hermes-side operations on the project bound to this Hermes 365 project:
+  // folders, rename, primary, activate, archive/restore, and board binding.
+  // bind-board pushes the binding into Hermes state (project_id) instead of
+  // relying on the operator running the CLI by hand.
+  app.post(
+    "/api/v1/projects/:id/hermes-ops",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const project = projectService.listProjects().find((p) => p.id === req.params.id);
+      if (!project) {
+        res.status(404).json({ error: "Project not found" });
+        return;
+      }
+      const parsed = HermesProjectOpsBodySchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid Hermes project operation", details: parsed.error.flatten() });
+        return;
+      }
+      const slug = project.hermesProjectSlug ?? project.slug;
+      const { action } = parsed.data;
+      const need = (v: string | undefined, field: string): boolean => {
+        if (v) return true;
+        res.status(400).json({ error: `Field ${field} is required for ${action}` });
+        return false;
+      };
+      try {
+        let output = "";
+        switch (action) {
+          case "add-folder":
+            if (!need(parsed.data.path, "path")) return;
+            output = (
+              await cliBridge.addProjectFolder(slug, parsed.data.path as string, {
+                label: parsed.data.label,
+                primary: parsed.data.primary,
+              })
+            ).stdout;
+            break;
+          case "remove-folder":
+            if (!need(parsed.data.path, "path")) return;
+            output = (await cliBridge.removeProjectFolder(slug, parsed.data.path as string)).stdout;
+            break;
+          case "rename":
+            if (!need(parsed.data.name, "name")) return;
+            output = (await cliBridge.renameHermesProject(slug, parsed.data.name as string)).stdout;
+            break;
+          case "set-primary":
+            if (!need(parsed.data.path, "path")) return;
+            output = (await cliBridge.setProjectPrimary(slug, parsed.data.path as string)).stdout;
+            break;
+          case "archive":
+            output = (await cliBridge.archiveHermesProject(slug)).stdout;
+            break;
+          case "restore":
+            output = (await cliBridge.restoreHermesProject(slug)).stdout;
+            break;
+          case "use":
+            output = (await cliBridge.useHermesProject(slug)).stdout;
+            break;
+          case "bind-board": {
+            if (parsed.data.boardSlug === undefined) {
+              res.status(400).json({ error: "Field boardSlug is required for bind-board (null unbinds)" });
+              return;
+            }
+            output = (await cliBridge.bindProjectBoard(slug, parsed.data.boardSlug)).stdout;
+            deps.store.upsertProject({ ...project, hermesKanbanBoard: parsed.data.boardSlug });
+            break;
+          }
+        }
+        auditMutation(req, `project.hermes_${action.replace("-", "_")}`, project.id, project.id);
+        try {
+          await projectService.importFromHermes();
+        } catch {
+          // Hermes-side state already changed; next sync converges the mirror.
+        }
+        // Re-apply bind-board after resync: a single-flight import that
+        // started before the CLI bind can otherwise overwrite the fresh
+        // local binding with its stale snapshot (see ADR-0002 follow-up).
+        if (action === "bind-board") {
+          const desired = parsed.data.boardSlug ?? null;
+          const current = projectService.listProjects().find((p) => p.id === project.id);
+          if (current && current.hermesKanbanBoard !== desired) {
+            deps.store.upsertProject({ ...current, hermesKanbanBoard: desired });
+          }
+        }
+        broadcastEvent({ type: "project.updated", payload: { projectId: project.id } });
+        const fresh = projectService.listProjects().find((p) => p.id === project.id) ?? project;
+        res.json({ ok: true, output, project: fresh });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
 
   app.get("/api/v1/projects/:id/sharepoint", requireEntraAuth, async (req: AuthenticatedRequest, res: Response) => {
     const project = projectService.listProjects().find((p) => p.id === req.params.id);
@@ -218,8 +345,34 @@ export function registerProjectsRoutes(app: Express, ctx: ApiContext): void {
       res.status(404).json({ error: "Project not found" });
       return;
     }
+    if (!project.gitRepoPath) {
+      // Without --repo the CLI audits the service cwd repo (Hermes 365
+      // itself); refuse instead of showing the wrong project's trees.
+      res.status(400).json({ error: "Bind a Git repository path in project Settings first" });
+      return;
+    }
     try {
-      const result = await cliBridge.listWorktrees();
+      // Repo-scoped JSON audit (the old bare `worktree list` audited the
+      // service cwd repo — Hermes 365 itself — not this project).
+      const result = await cliBridge.listWorktrees({ repo: project.gitRepoPath ?? undefined, json: true });
+      let trees: unknown = null;
+      try {
+        trees = JSON.parse(result.stdout);
+      } catch {
+        trees = null;
+      }
+      if (trees && typeof trees === "object") {
+        const rawTrees = Array.isArray((trees as { trees?: unknown }).trees)
+          ? ((trees as { trees: unknown[] }).trees as Array<Record<string, unknown>>)
+          : [];
+        const worktrees = rawTrees.map((t) => ({
+          branch: String(t.branch ?? t.name ?? ""),
+          path: String(t.path ?? t.worktree ?? t.name ?? ""),
+          raw: JSON.stringify(t),
+        }));
+        res.json({ worktrees, trees, output: result.stdout });
+        return;
+      }
       const worktrees = result.stdout
         .split(/\r?\n/)
         .map((l) => l.trim())
@@ -304,6 +457,86 @@ export function registerProjectsRoutes(app: Express, ctx: ApiContext): void {
         auditMutation(req, "worktree.add", canonicalDest, project.id);
         broadcastEvent({ type: "worktree.updated", payload: { projectId: project.id, destPath: canonicalDest } });
         res.status(201).json({ ok: true, destPath: canonicalDest, output: result.stdout });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  // Reclaim merged trees/branches (hermes worktree prune). Dry-run unless
+  // the owner explicitly submits dryRun:false; dirty trees are archived by
+  // Hermes upstream, never deleted outright.
+  app.post(
+    "/api/v1/projects/:id/worktrees/prune",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const project = projectService.listProjects().find((p) => p.id === req.params.id);
+      if (!project) {
+        res.status(404).json({ error: "Project not found" });
+        return;
+      }
+      if (!project.gitRepoPath) {
+        res.status(400).json({ error: "Bind a Git repository path in project Settings first" });
+        return;
+      }
+      const parsed = WorktreePruneBodySchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid prune payload", details: parsed.error.flatten() });
+        return;
+      }
+      try {
+        const result = await cliBridge.pruneWorktrees({
+          repo: project.gitRepoPath ?? undefined,
+          json: true,
+          dryRun: parsed.data.dryRun,
+          olderThanDays: parsed.data.olderThanDays,
+          treesOnly: parsed.data.treesOnly,
+          branchesOnly: parsed.data.branchesOnly,
+        });
+        auditMutation(req, parsed.data.dryRun ? "worktree.prune_dry_run" : "worktree.prune", project.id, project.id);
+        broadcastEvent({ type: "worktree.updated", payload: { projectId: project.id } });
+        let plan: unknown = null;
+        try {
+          plan = JSON.parse(result.stdout);
+        } catch {
+          plan = null;
+        }
+        res.json({ ok: true, dryRun: parsed.data.dryRun, plan, output: result.stdout });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/projects/:id/worktrees/restore",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const project = projectService.listProjects().find((p) => p.id === req.params.id);
+      if (!project) {
+        res.status(404).json({ error: "Project not found" });
+        return;
+      }
+      if (!project.gitRepoPath) {
+        res.status(400).json({ error: "Bind a Git repository path in project Settings first" });
+        return;
+      }
+      const parsed = WorktreeRestoreBodySchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid restore payload", details: parsed.error.flatten() });
+        return;
+      }
+      try {
+        const result = await cliBridge.restoreWorktree({
+          name: parsed.data.name,
+          path: parsed.data.path,
+          repo: project.gitRepoPath ?? undefined,
+        });
+        auditMutation(req, "worktree.restore", parsed.data.name, project.id);
+        broadcastEvent({ type: "worktree.updated", payload: { projectId: project.id } });
+        res.json({ ok: true, output: result.stdout });
       } catch (err) {
         handleError(err, res, req.correlationId);
       }

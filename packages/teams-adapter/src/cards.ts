@@ -87,30 +87,28 @@ export function buildAgentResponseCard(params: {
 
 export function buildApprovalCard(params: { approval: ApprovalRequest; deepLinkUrl?: string }): AdaptiveCardPayload {
   const { approval } = params;
-  const actions: Array<Record<string, unknown>> = [
-    {
-      type: "Action.Submit",
-      title: "Approve",
-      style: "positive",
-      data: {
-        action: "h365_approval",
-        approvalId: approval.id,
-        nonce: approval.nonce,
-        decision: "approved",
-      },
+  const submit = (title: string, decision: string, choice: string, style?: string) => ({
+    type: "Action.Submit",
+    title,
+    ...(style ? { style } : {}),
+    data: {
+      action: "h365_approval",
+      approvalId: approval.id,
+      nonce: approval.nonce,
+      decision,
+      choice,
     },
-    {
-      type: "Action.Submit",
-      title: "Deny",
-      style: "destructive",
-      data: {
-        action: "h365_approval",
-        approvalId: approval.id,
-        nonce: approval.nonce,
-        decision: "denied",
-      },
-    },
-  ];
+  });
+  // Gateway scope buttons only when the prompt offered them (approval.request
+  // choices[]); legacy rows without gateway choices keep the simple pair.
+  const actions: Array<Record<string, unknown>> = [submit("Approve once", "approved", "once", "positive")];
+  if (approval.gatewayChoices.includes("session")) {
+    actions.push(submit("Approve for session", "approved", "session"));
+  }
+  if (approval.gatewayChoices.includes("always")) {
+    actions.push(submit("Always approve", "approved", "always"));
+  }
+  actions.push(submit("Deny", "denied", "deny", "destructive"));
 
   if (params.deepLinkUrl) {
     actions.push({
@@ -143,6 +141,7 @@ export function buildApprovalCard(params: { approval: ApprovalRequest; deepLinkU
         facts: [
           { title: "Agent", value: approval.profileSlug },
           { title: "Action", value: approval.actionType },
+          ...(approval.command ? [{ title: "Command", value: sanitizeForTeams(approval.command) }] : []),
           { title: "Target", value: sanitizeForTeams(approval.resourceTarget) },
           { title: "Risk", value: approval.riskLevel.toUpperCase() },
           { title: "Expires", value: approval.expiresAt },
@@ -182,6 +181,7 @@ export function buildApprovalDecisionReceiptCard(approval: ApprovalRequest): Ada
           { title: "Agent", value: approval.profileSlug },
           { title: "Target", value: sanitizeForTeams(approval.resourceTarget) },
           { title: "Decision", value: approval.status.toUpperCase() },
+          ...(approval.decisionChoice ? [{ title: "Scope", value: approval.decisionChoice }] : []),
           { title: "Decided At", value: approval.decidedAt ?? new Date().toISOString() },
         ],
       },
@@ -377,6 +377,9 @@ export function buildAgentQuestionCard(params: {
   runId: string;
   profileSlug: string;
   question: string;
+  /** Canonical-authority prompt identity (clarify.request), when emitted. */
+  requestId?: string;
+  executionGeneration?: number;
 }): AdaptiveCardPayload {
   return {
     type: "AdaptiveCard",
@@ -392,7 +395,13 @@ export function buildAgentQuestionCard(params: {
         type: "Action.Submit",
         title: "Reply to Agent",
         style: "positive",
-        data: { action: "h365_clarify", runId: params.runId, profileSlug: params.profileSlug },
+        data: {
+          action: "h365_clarify",
+          runId: params.runId,
+          profileSlug: params.profileSlug,
+          ...(params.requestId ? { requestId: params.requestId } : {}),
+          ...(params.executionGeneration !== undefined ? { executionGeneration: params.executionGeneration } : {}),
+        },
       },
     ],
   };

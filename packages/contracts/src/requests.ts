@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ModelOptionsSchema } from "./runs.js";
 
 // ── Route request body schemas ──────────────────────────────────────────────
 // Single source of truth for /api/v1 request bodies previously defined
@@ -20,19 +21,73 @@ export const UpdateAgentModelBodySchema = z.object({
 });
 export type UpdateAgentModelBody = z.infer<typeof UpdateAgentModelBodySchema>;
 
+const SafeModelIdSchema = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[a-zA-Z0-9._:/-]+$/);
+
 export const CreateSessionBodySchema = z.object({
   title: z.string().max(200).optional(),
   model: z.string().max(128).optional(),
+  /** Explicit session id (gateway POST /api/sessions `id`); generated when absent. */
+  id: z
+    .string()
+    .min(1)
+    .max(256)
+    .regex(/^[A-Za-z0-9._-]+$/)
+    .optional(),
+  systemPrompt: z.string().max(64_000).optional(),
+  source: z
+    .enum(["api_server", "hermes_browser", "cli", "telegram", "discord", "slack", "desktop", "dashboard"])
+    .optional(),
+  provider: z
+    .string()
+    .min(1)
+    .max(100)
+    .regex(/^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/)
+    .optional(),
+  modelOptions: ModelOptionsSchema.optional(),
+  requireModelLock: z.boolean().optional(),
 });
 export type CreateSessionBody = z.infer<typeof CreateSessionBodySchema>;
 
-export const UpdateSessionBodySchema = z.object({
-  title: z.string().max(200).optional(),
-});
+// Gateway PATCH /api/sessions/{id} accepts exactly
+// {title, end_reason, pinned, archived, hidden, unread} (api_server.py).
+export const UpdateSessionBodySchema = z
+  .object({
+    title: z.string().max(200).optional(),
+    endReason: z.string().max(200).optional(),
+    pinned: z.boolean().optional(),
+    archived: z.boolean().optional(),
+    hidden: z.boolean().optional(),
+    unread: z.boolean().optional(),
+  })
+  .refine((v) => Object.values(v).some((x) => x !== undefined), {
+    message: "At least one session field must be provided",
+  });
 export type UpdateSessionBody = z.infer<typeof UpdateSessionBodySchema>;
 
+export const ForkSessionBodySchema = z.object({
+  id: z
+    .string()
+    .min(1)
+    .max(256)
+    .regex(/^[A-Za-z0-9._-]+$/)
+    .optional(),
+  title: z.string().max(200).optional(),
+});
+export type ForkSessionBody = z.infer<typeof ForkSessionBodySchema>;
+
 export const SessionModelBodySchema = z.object({
-  model: z.string().min(1).max(200),
+  model: SafeModelIdSchema,
+  provider: z
+    .string()
+    .min(1)
+    .max(100)
+    .regex(/^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/)
+    .optional(),
+  modelOptions: ModelOptionsSchema.optional(),
 });
 export type SessionModelBody = z.infer<typeof SessionModelBodySchema>;
 
@@ -70,8 +125,60 @@ export const DecisionBodySchema = z.object({
 });
 export type DecisionBody = z.infer<typeof DecisionBodySchema>;
 
+// `hermes kanban swarm` requires --verifier and --synthesizer (argparse
+// required=True in v0.23.1); workers are repeatable PROFILE:TITLE[:SKILL,…]
+// cards. Titles/skills must not contain ":" or "," (the wire separators).
+const swarmWorkerTitle = z
+  .string()
+  .min(1)
+  .max(200)
+  .refine((v) => !/[:,\n]/.test(v), 'worker title must not contain ":" or ","');
 export const KanbanSwarmBodySchema = z.object({
   goal: z.string().min(1).max(4000),
+  verifier: z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[a-zA-Z0-9._-]+$/),
+  synthesizer: z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[a-zA-Z0-9._-]+$/),
+  workers: z
+    .array(
+      z.object({
+        profile: z
+          .string()
+          .min(1)
+          .max(128)
+          .regex(/^[a-zA-Z0-9._-]+$/),
+        title: swarmWorkerTitle,
+        skills: z
+          .array(
+            z
+              .string()
+              .min(1)
+              .max(128)
+              .regex(/^[a-zA-Z0-9._-]+$/),
+          )
+          .max(10)
+          .optional(),
+      }),
+    )
+    // The Hermes swarm handler requires at least one --worker card
+    // (kanban.py exits 2 otherwise), so this is required, not optional.
+    .min(1)
+    .max(20),
+  tenant: z.string().min(1).max(128).optional(),
+  priority: z.number().int().min(-1_000_000).max(1_000_000).optional(),
+  createdBy: z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[a-zA-Z0-9._-]+$/)
+    .optional(),
+  idempotencyKey: z.string().min(1).max(128).optional(),
 });
 export type KanbanSwarmBody = z.infer<typeof KanbanSwarmBodySchema>;
 
@@ -407,6 +514,9 @@ export const ClarifyRunBodySchema = z.object({
     .min(1)
     .regex(/^[a-zA-Z0-9._-]+$/),
   answer: z.string().min(1).max(16_000),
+  /** Canonical-authority prompt identity (clarify.request prompt_id + generation). */
+  requestId: z.string().min(1).max(256).optional(),
+  executionGeneration: z.number().int().min(0).optional(),
 });
 export type ClarifyRunBody = z.infer<typeof ClarifyRunBodySchema>;
 
@@ -422,7 +532,15 @@ export const CreateJobBodySchema = z.object({
     .optional(),
   name: z.string().min(1).max(200),
   schedule: z.string().min(1).max(120),
-  prompt: z.string().min(1).max(16_000),
+  // Gateway caps job prompts at 5000 chars (api_server.py _validate_job_prompt);
+  // reject here instead of failing upstream after acceptance.
+  prompt: z.string().min(1).max(5000),
+  /** Gateway job-create optionals (api_server.py POST /api/jobs). */
+  deliver: z.string().min(1).max(200).optional(),
+  skills: z.array(z.string().min(1).max(128)).max(20).optional(),
+  repeat: z.number().int().min(1).max(100_000).optional(),
+  paused: z.boolean().optional(),
+  pausedReason: z.string().max(500).optional(),
 });
 export type CreateJobBody = z.infer<typeof CreateJobBodySchema>;
 
@@ -436,12 +554,150 @@ export const UpdateJobBodySchema = z
       .optional(),
     name: z.string().min(1).max(200).optional(),
     schedule: z.string().min(1).max(120).optional(),
-    prompt: z.string().min(1).max(16_000).optional(),
+    prompt: z.string().min(1).max(5000).optional(),
+    deliver: z.string().min(1).max(200).optional(),
+    skills: z.array(z.string().min(1).max(128)).max(20).optional(),
+    skill: z.string().min(1).max(128).optional(),
+    repeat: z.number().int().min(1).max(100_000).optional(),
+    enabled: z.boolean().optional(),
   })
-  .refine((v) => v.name !== undefined || v.schedule !== undefined || v.prompt !== undefined, {
-    message: "At least one of name, schedule, or prompt must be provided",
-  });
+  .refine(
+    (v) =>
+      v.name !== undefined ||
+      v.schedule !== undefined ||
+      v.prompt !== undefined ||
+      v.deliver !== undefined ||
+      v.skills !== undefined ||
+      v.skill !== undefined ||
+      v.repeat !== undefined ||
+      v.enabled !== undefined,
+    {
+      message: "At least one editable job field must be provided",
+    },
+  );
 export type UpdateJobBody = z.infer<typeof UpdateJobBodySchema>;
+
+/** Cron notepad write/read body (hermes cron notepad <job> <action> [key] [value]). */
+export const CronNotepadBodySchema = z
+  .object({
+    action: z.enum(["get", "set", "delete", "list"]).default("list"),
+    key: z.string().min(1).max(200).optional(),
+    value: z.string().max(16_000).optional(),
+  })
+  .refine((v) => v.action === "list" || (v.key !== undefined && (v.action !== "set" || v.value !== undefined)), {
+    message: "notepad get/set/delete require key; set also requires value",
+  });
+export type CronNotepadBody = z.infer<typeof CronNotepadBodySchema>;
+
+export const CronCancelBodySchema = z.object({
+  reason: z.string().max(500).optional(),
+});
+export type CronCancelBody = z.infer<typeof CronCancelBodySchema>;
+
+export const CronIncidentAckBodySchema = z.object({
+  incidentId: z.string().min(1).max(128).optional(),
+});
+export type CronIncidentAckBody = z.infer<typeof CronIncidentAckBodySchema>;
+
+/** Owner worktree reclaim (hermes worktree prune); dry-run is the default. */
+export const WorktreePruneBodySchema = z
+  .object({
+    dryRun: z.boolean().default(true),
+    olderThanDays: z.number().min(0).max(3650).optional(),
+    treesOnly: z.boolean().optional(),
+    branchesOnly: z.boolean().optional(),
+  })
+  .refine((v) => !(v.treesOnly && v.branchesOnly), {
+    message: "treesOnly and branchesOnly cannot both be set",
+  });
+export type WorktreePruneBody = z.infer<typeof WorktreePruneBodySchema>;
+
+export const WorktreeRestoreBodySchema = z.object({
+  name: z.string().min(1).max(500),
+  path: z.string().min(1).max(1000).optional(),
+});
+export type WorktreeRestoreBody = z.infer<typeof WorktreeRestoreBodySchema>;
+
+/** Explicit Hermes-side project creation (hermes project create). */
+export const HermesProjectCreateBodySchema = z.object({
+  name: z.string().min(1).max(200),
+  slug: z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[a-zA-Z0-9._-]+$/)
+    .optional(),
+  folders: z.array(z.string().min(1).max(1000)).max(20).optional(),
+  primary: z.string().min(1).max(1000).optional(),
+  description: z.string().max(1000).optional(),
+  icon: z.string().max(64).optional(),
+  color: z.string().max(64).optional(),
+  board: z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[a-zA-Z0-9._-]+$/)
+    .optional(),
+  use: z.boolean().optional(),
+});
+export type HermesProjectCreateBody = z.infer<typeof HermesProjectCreateBodySchema>;
+
+/** Hermes-side project operations (hermes project <verb>) driven from a bound Hermes 365 project. */
+export const HermesProjectOpsBodySchema = z.object({
+  action: z.enum(["add-folder", "remove-folder", "rename", "set-primary", "archive", "restore", "use", "bind-board"]),
+  path: z.string().min(1).max(1000).optional(),
+  label: z.string().max(200).optional(),
+  primary: z.boolean().optional(),
+  name: z.string().min(1).max(200).optional(),
+  boardSlug: z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[a-zA-Z0-9._-]+$/)
+    .nullable()
+    .optional(),
+});
+export type HermesProjectOpsBody = z.infer<typeof HermesProjectOpsBodySchema>;
+
+export const BindBoardBodySchema = z.object({
+  boardSlug: z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[a-zA-Z0-9._-]+$/)
+    .nullable(),
+});
+export type BindBoardBody = z.infer<typeof BindBoardBodySchema>;
+
+/** Approvals dry-run body (hermes approvals test -- <command>). */
+export const ApprovalsTestBodySchema = z.object({
+  command: z.string().min(1).max(4000),
+  envType: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[a-zA-Z0-9._-]+$/)
+    .optional(),
+});
+export type ApprovalsTestBody = z.infer<typeof ApprovalsTestBodySchema>;
+
+/** Profile creation (hermes profile create; clone modes deliberately excluded). */
+export const CreateProfileBodySchema = z.object({
+  profileName: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z][a-z0-9._-]*$/),
+  description: z.string().max(500).optional(),
+  noSkills: z.boolean().optional(),
+  noAlias: z.boolean().optional(),
+});
+export type CreateProfileBody = z.infer<typeof CreateProfileBodySchema>;
+
+export const SetProfileDescriptionBodySchema = z.object({
+  text: z.string().min(1).max(1000),
+});
+export type SetProfileDescriptionBody = z.infer<typeof SetProfileDescriptionBodySchema>;
 
 export const RestoreBackupBodySchema = z.object({
   backupFile: z.string().min(1).max(200),

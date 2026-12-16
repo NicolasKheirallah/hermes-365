@@ -277,7 +277,12 @@ const APPROVAL_DECISION_ACTIONS = new Set(["approval.approved", "approval.denied
 interface DecisionError {
   headline: string;
   detail: string | null;
-  retry: { item: ApprovalRequest; decision: "approved" | "denied"; reason: string } | null;
+  retry: {
+    item: ApprovalRequest;
+    decision: "approved" | "denied";
+    reason: string;
+    choice?: "once" | "session" | "always" | "deny";
+  } | null;
 }
 
 export interface ApprovalsViewProps {
@@ -369,7 +374,14 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
   const filteredApprovals =
     activeRiskFilter === "all" ? approvals : approvals.filter((item) => item.riskLevel === activeRiskFilter);
 
-  const decide = async (item: ApprovalRequest, decision: "approved" | "denied", reason: string) => {
+  const [approveChoice, setApproveChoice] = useState<"once" | "session" | "always">("once");
+
+  const decide = async (
+    item: ApprovalRequest,
+    decision: "approved" | "denied",
+    reason: string,
+    choice?: "once" | "session" | "always" | "deny",
+  ) => {
     setBusyId(item.id);
     setError(null);
     try {
@@ -377,6 +389,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
         decision,
         nonce: item.nonce,
         reason,
+        choice: choice ?? (item.gatewayChoices.length > 0 ? (decision === "denied" ? "deny" : "once") : undefined),
       });
       onChanged();
       focusPageHeading();
@@ -396,7 +409,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
         setError({
           headline: "We couldn't record that decision.",
           detail: err instanceof Error ? err.message : "Approval action failed",
-          retry: { item, decision, reason },
+          retry: { item, decision, reason, choice },
         });
       }
     } finally {
@@ -423,11 +436,22 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
 
   const confirmPending = (item: ApprovalRequest) => {
     if (pendingDecision === "denied") {
-      void decide(item, "denied", denyReason.trim());
+      void decide(item, "denied", denyReason.trim(), "deny");
     } else {
-      void decide(item, "approved", APPROVE_REASON);
+      void decide(item, "approved", APPROVE_REASON, approveChoice);
     }
     cancelPending();
+  };
+
+  const startApprove = (item: ApprovalRequest, choice: "once" | "session" | "always") => {
+    setApproveChoice(choice);
+    if (highRisk(item)) {
+      setPendingId(item.id);
+      setPendingDecision("approved");
+      setDenyReason("");
+    } else {
+      void decide(item, "approved", APPROVE_REASON, choice);
+    }
   };
 
   const highRisk = (item: ApprovalRequest) => item.riskLevel === "high" || item.riskLevel === "critical";
@@ -452,7 +476,10 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                 appearance="secondary"
                 className={styles.actionBtn}
                 disabled={busyId === error.retry.item.id}
-                onClick={() => error.retry && void decide(error.retry.item, error.retry.decision, error.retry.reason)}
+                onClick={() =>
+                  error.retry &&
+                  void decide(error.retry.item, error.retry.decision, error.retry.reason, error.retry.choice)
+                }
               >
                 Try again
               </Button>
@@ -576,6 +603,18 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                         <Caption1 id={`approval-details-${item.id}`} className={`${styles.subtle} ${styles.mono}`}>
                           Requested by {item.requestedBy} · Status {item.status} · Payload{" "}
                           {item.payloadHash.slice(0, 12)}…
+                          {item.command && (
+                            <>
+                              <br />
+                              Command: {item.command}
+                            </>
+                          )}
+                          {item.description && item.description !== item.summary && (
+                            <>
+                              <br />
+                              {item.description}
+                            </>
+                          )}
                         </Caption1>
                       )}
 
@@ -632,6 +671,37 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                           <Text weight="semibold" size={300}>
                             Approve this {item.riskLevel}-risk action?
                           </Text>
+                          {item.gatewayChoices.length > 0 && (
+                            <fieldset
+                              style={{
+                                display: "flex",
+                                gap: "6px",
+                                flexWrap: "wrap",
+                                border: 0,
+                                margin: 0,
+                                padding: 0,
+                              }}
+                              aria-label="Approval scope"
+                            >
+                              {(["once", "session", "always"] as const)
+                                .filter((c) => item.gatewayChoices.includes(c))
+                                .map((c) => (
+                                  <Button
+                                    key={c}
+                                    size="small"
+                                    appearance={approveChoice === c ? "primary" : "secondary"}
+                                    aria-pressed={approveChoice === c}
+                                    onClick={() => setApproveChoice(c)}
+                                  >
+                                    {c === "once"
+                                      ? "Approve once"
+                                      : c === "session"
+                                        ? "For this session"
+                                        : "Always approve"}
+                                  </Button>
+                                ))}
+                            </fieldset>
+                          )}
                           <Caption1 className={styles.subtle}>
                             {item.profileSlug} will run “{item.actionType}” on the target above. The decision is
                             recorded and synced to Teams and Web.
@@ -700,6 +770,32 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                           >
                             Deny
                           </Button>
+                          {item.gatewayChoices.includes("session") && (
+                            <Button
+                              size="small"
+                              appearance="secondary"
+                              className={styles.actionBtn}
+                              icon={<CheckmarkRegular />}
+                              disabled={busyId === item.id}
+                              aria-label={`Approve for session: ${item.summary} on ${item.resourceTarget}`}
+                              onClick={() => startApprove(item, "session")}
+                            >
+                              Session
+                            </Button>
+                          )}
+                          {item.gatewayChoices.includes("always") && (
+                            <Button
+                              size="small"
+                              appearance="secondary"
+                              className={styles.actionBtn}
+                              icon={<CheckmarkRegular />}
+                              disabled={busyId === item.id}
+                              aria-label={`Always approve: ${item.summary} on ${item.resourceTarget}`}
+                              onClick={() => startApprove(item, "always")}
+                            >
+                              Always
+                            </Button>
+                          )}
                           <Button
                             id={`approval-approve-${item.id}`}
                             appearance="primary"
@@ -708,15 +804,7 @@ export function ApprovalsView({ approvals, api, onChanged, loading = false, deep
                             icon={<CheckmarkRegular />}
                             disabled={busyId === item.id}
                             aria-label={`Approve: ${item.summary} on ${item.resourceTarget}`}
-                            onClick={() => {
-                              if (risky) {
-                                setPendingId(item.id);
-                                setPendingDecision("approved");
-                                setDenyReason("");
-                              } else {
-                                void decide(item, "approved", APPROVE_REASON);
-                              }
-                            }}
+                            onClick={() => startApprove(item, "once")}
                           >
                             Approve
                           </Button>

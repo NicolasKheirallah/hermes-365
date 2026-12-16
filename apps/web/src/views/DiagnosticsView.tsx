@@ -237,6 +237,22 @@ export function DiagnosticsView({
   const [peopleSearching, setPeopleSearching] = useState(false);
   const [peopleMsg, setPeopleMsg] = useState<{ kind: "error" | "info"; text: string } | null>(null);
   const [selectedPerson, setSelectedPerson] = useState<{ id: string; displayName: string; mail: string } | null>(null);
+  const [hermesPanels, setHermesPanels] = useState<Record<string, string>>({});
+  const [hermesBusy, setHermesBusy] = useState<string | null>(null);
+  const loadHermesPanel = async (key: string, fn: () => Promise<{ stdout: string }>) => {
+    setHermesBusy(key);
+    try {
+      const res = await fn();
+      setHermesPanels((prev) => ({ ...prev, [key]: res.stdout || "(empty output)" }));
+    } catch (err) {
+      setHermesPanels((prev) => ({
+        ...prev,
+        [key]: `Unavailable: ${err instanceof Error ? err.message : "Hermes diagnostics did not respond."}`,
+      }));
+    } finally {
+      setHermesBusy(null);
+    }
+  };
 
   const succeed = useCallback((headline: string) => {
     setStatus({ kind: "success", headline, detail: null });
@@ -1120,6 +1136,137 @@ export function DiagnosticsView({
             </Caption1>
           </>
         )}
+      </section>
+
+      <section className={styles.section} aria-label="Hermes diagnostics">
+        <Subtitle2 as="h2">Hermes diagnostics</Subtitle2>
+        <Caption1 className={styles.subtle}>
+          Views straight from the local Hermes install (owner only). Panels load on demand; everything is read-only
+          except Gateway readiness, which ensures the gateway is running and may start it if stopped.
+        </Caption1>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <Button
+            size="small"
+            appearance="secondary"
+            className={styles.actionBtn}
+            disabled={hermesBusy !== null}
+            onClick={() =>
+              void loadHermesPanel("ensure", async () => {
+                const r = await api.hermesGatewayEnsure();
+                return { stdout: `ready=${String(r.ready)} (exit ${r.exitCode})\n${r.stdout}` };
+              })
+            }
+          >
+            Gateway readiness (may start it)
+          </Button>
+          <Button
+            size="small"
+            appearance="secondary"
+            className={styles.actionBtn}
+            disabled={hermesBusy !== null}
+            onClick={() => void loadHermesPanel("status", () => api.hermesStatus())}
+          >
+            Hermes status
+          </Button>
+          <Button
+            size="small"
+            appearance="secondary"
+            className={styles.actionBtn}
+            disabled={hermesBusy !== null}
+            onClick={() => void loadHermesPanel("doctor", () => api.hermesDoctor())}
+          >
+            Doctor
+          </Button>
+          <Button
+            size="small"
+            appearance="secondary"
+            className={styles.actionBtn}
+            disabled={hermesBusy !== null}
+            onClick={() =>
+              void loadHermesPanel("usage", async () => {
+                const r = await api.hermesUsage();
+                return { stdout: r.raw || "(no output)" };
+              })
+            }
+          >
+            Provider quota
+          </Button>
+          <Button
+            size="small"
+            appearance="secondary"
+            className={styles.actionBtn}
+            disabled={hermesBusy !== null}
+            onClick={() => void loadHermesPanel("logs", () => api.hermesLogs({ lines: 100 }))}
+          >
+            Agent logs (latest 100)
+          </Button>
+          <Button
+            size="small"
+            appearance="secondary"
+            className={styles.actionBtn}
+            disabled={hermesBusy !== null}
+            onClick={() => void loadHermesPanel("monitoring", () => api.hermesMonitoring())}
+          >
+            Monitoring
+          </Button>
+          <Button
+            size="small"
+            appearance="secondary"
+            className={styles.actionBtn}
+            disabled={hermesBusy !== null}
+            onClick={() => void loadHermesPanel("plugins", () => api.hermesPlugins())}
+          >
+            Plugins
+          </Button>
+          <Button
+            size="small"
+            appearance="secondary"
+            className={styles.actionBtn}
+            disabled={hermesBusy !== null}
+            onClick={() => void loadHermesPanel("gateway-status", () => api.hermesGatewayStatus())}
+          >
+            Gateway status
+          </Button>
+          <Button
+            size="small"
+            appearance="secondary"
+            className={styles.actionBtn}
+            disabled={hermesBusy !== null}
+            onClick={() => void loadHermesPanel("insights", () => api.hermesInsights({ days: 30 }))}
+          >
+            Usage insights (30d)
+          </Button>
+        </div>
+        {hermesBusy && (
+          <Caption1 role="status" className={styles.subtle}>
+            Loading Hermes diagnostics…
+          </Caption1>
+        )}
+        {Object.entries(hermesPanels).map(([key, body]) => (
+          <div key={key}>
+            <Text weight="semibold" size={300}>
+              {key}
+            </Text>
+            <section
+              aria-label={`${key} output`}
+              style={{
+                margin: "6px 0 0",
+                padding: "10px 12px",
+                border: `1px solid ${tokens.colorNeutralStroke2}`,
+                borderRadius: tokens.borderRadiusMedium,
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                fontSize: "12px",
+                lineHeight: 1.5,
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
+                maxHeight: "360px",
+                overflow: "auto",
+              }}
+            >
+              {body}
+            </section>
+          </div>
+        ))}
       </section>
 
       <section className={styles.dangerSection} aria-label="Backups and restore">

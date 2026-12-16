@@ -117,6 +117,11 @@ export function registerDiscussionsRoutes(app: Express, ctx: ApiContext): void {
               nonce: generateApprovalNonce(),
               requestedBy: info.profileSlug,
               ttlSeconds: deps.config.approvalTtlSeconds,
+              gatewayRequestId: info.requestId ?? (info.approvalId || null),
+              gatewayChoices: info.choices ?? [],
+              executionGeneration: info.executionGeneration ?? null,
+              command: info.command ?? null,
+              description: info.description ?? null,
             };
             let approval: ReturnType<typeof deps.store.createApprovalRequest>;
             try {

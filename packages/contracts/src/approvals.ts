@@ -31,12 +31,37 @@ export const ApprovalRequestSchema = z.object({
   forwardedAt: z.string().datetime().nullable().default(null),
   forwardAttempts: z.coerce.number().int().min(0).default(0),
   nextForwardAt: z.string().datetime().nullable().default(null),
+  // Gateway-side identity (v0.23.1 approval.request): request_id is required
+  // to answer the prompt under canonical authority; choices/generation are
+  // echoed by the gateway and govern which decision scopes are legal.
+  gatewayRequestId: z.string().nullable().default(null),
+  gatewayChoices: z.array(z.string()).default([]),
+  executionGeneration: z.number().int().min(0).nullable().default(null),
+  /** Redacted flagged command/description from approval.request (gateway-redacted for egress). */
+  command: z.string().nullable().default(null),
+  description: z.string().nullable().default(null),
+  /** Scope the decider chose (gateway choice vocabulary), when forwarded. */
+  decisionChoice: z.enum(["once", "session", "always", "deny"]).nullable().default(null),
 });
 export type ApprovalRequest = z.infer<typeof ApprovalRequestSchema>;
 
-export const ApprovalDecisionInputSchema = z.object({
-  decision: z.enum(["approved", "denied"]),
-  nonce: z.string().min(16),
-  reason: z.string().max(1000).optional(),
-});
+/** Gateway approval choice vocabulary (api_server_runs.py allowed set). */
+export const ApprovalChoiceSchema = z.enum(["once", "session", "always", "deny"]);
+export type ApprovalChoice = z.infer<typeof ApprovalChoiceSchema>;
+
+export const ApprovalDecisionInputSchema = z
+  .object({
+    decision: z.enum(["approved", "denied"]),
+    nonce: z.string().min(16),
+    reason: z.string().max(1000).optional(),
+    /**
+     * Optional gateway scope. Absent preserves the legacy approve=once /
+     * deny=deny mapping; when present it must agree with `decision`.
+     */
+    choice: ApprovalChoiceSchema.optional(),
+  })
+  .refine((v) => v.choice === undefined || (v.decision === "denied") === (v.choice === "deny"), {
+    message: "choice must agree with decision (deny ⇔ denied; once/session/always ⇔ approved)",
+    path: ["choice"],
+  });
 export type ApprovalDecisionInput = z.infer<typeof ApprovalDecisionInputSchema>;

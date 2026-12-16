@@ -355,9 +355,31 @@ describe("Regression fixes (audit SEC/BE/OPS batches)", () => {
     const caps = await client.probeCapabilities();
     expect(caps.gatewayReachable).toBe(true);
     expect(caps.runsApi).toBe(false);
-    expect(caps.roomGrants).toBe(false);
+    // ADR-0002: for a version-matched (≥0.23.1) gateway the verified route
+    // table registers jobs + room-members unconditionally, even though the
+    // capabilities payload never advertises them (jobs_admin hard-coded
+    // false). runsApi has no such hard-coded-false flag, so it stays
+    // fabrication-guarded below.
+    expect(caps.roomGrants).toBe(true);
     expect(caps.kanbanCli).toBe(false);
-    expect(caps.jobsApi).toBe(false);
+    expect(caps.jobsApi).toBe(true);
+
+    // Unknown-version gateway that omits everything: fabricate nothing.
+    const unknownClient = new HermesGatewayClient({
+      baseUrl: "http://127.0.0.1:9",
+      apiServerKey: apiKey,
+      fetchImpl: (async () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => ({}),
+          text: async () => "",
+        }) as Response) as typeof fetch,
+      cliProbe: async () => false,
+    });
+    const unknownCaps = await unknownClient.probeCapabilities();
+    expect(unknownCaps.jobsApi).toBe(false);
+    expect(unknownCaps.roomGrants).toBe(false);
 
     // Real Hermes nested shape: { features, endpoints }.
     const nestedFetch = (async (url: string) => {
@@ -380,7 +402,8 @@ describe("Regression fixes (audit SEC/BE/OPS batches)", () => {
     });
     const nestedCaps = await nestedClient.probeCapabilities();
     expect(nestedCaps.runsApi).toBe(true);
-    expect(nestedCaps.jobsApi).toBe(false);
+    // jobs_admin:false is the hard-coded 0.23.1 flag; the route table wins.
+    expect(nestedCaps.jobsApi).toBe(true);
     expect(nestedCaps.kanbanCli).toBe(true);
   });
 });
@@ -439,6 +462,7 @@ describe("OpenAPI parity (DOC-3)", () => {
       "get /local/approvals",
       "get /local/diagnostics",
       "post /local/approvals/{id}/decision",
+      "post /local/hermes-events",
     ]);
   });
 

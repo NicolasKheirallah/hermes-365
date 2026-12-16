@@ -124,7 +124,7 @@ Prefer doing everything by hand? The [Installation guide](docs/INSTALLATION.md) 
 
 - Replacing or forking the Hermes Agent runtime; paid cloud hosting, Azure Foundry, Copilot Studio, M365 Copilot, or Microsoft Agent 365 licenses; separate Microsoft 365 accounts per agent; mutating Hermes internal SQLite databases directly from Node.js.
 - The UI is English-only in v1 (single-owner local-first deployment). No i18n framework is bundled.
-- Some exported adapter helpers are library surface for future/external producers, not wired into Hermes 365's own flows yet: five Adaptive Card builders in `packages/teams-adapter` (task-assignment, execution-progress, architecture-proposal, milestone-completion, blocker-escalation; the PR-review builder is wired into the worktree verdict flow) and two room-grant gateway methods in `packages/hermes-client`. Tests exercise them where applicable; they are not dead code.
+- Some exported adapter helpers are library surface for future/external producers, not wired into Hermes 365's own flows yet: five Adaptive Card builders in `packages/teams-adapter` (task-assignment, execution-progress, architecture-proposal, milestone-completion, blocker-escalation; the PR-review builder is wired into the worktree verdict flow) and the hosted-room grant lifecycle methods in `packages/hermes-client` (wire-correct incl. `HermesRoom` auth, but hosted rooms are deferred per ADR-0002). Tests exercise them where applicable; they are not dead code.
 
 ## Screenshots
 

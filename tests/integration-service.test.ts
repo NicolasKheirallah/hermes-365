@@ -48,20 +48,31 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
         res.end(JSON.stringify({ run_id: "run-mock-1", status: "running", session_id: "sess-1" }));
         return;
       }
-      if (req.method === "GET" && req.url === "/p/chief-of-staff/api/sessions") {
-        // 150 sessions: exercises search pagination (page size 100).
+      if (req.method === "GET" && (req.url ?? "").split("?")[0] === "/p/chief-of-staff/api/sessions") {
+        // 150 sessions: exercises search pagination (route pages the gateway
+        // at limit=200 and scans in 100-session windows).
+        const parsed = new URL(req.url ?? "", "http://127.0.0.1");
+        const limit = Number(parsed.searchParams.get("limit") ?? 50);
+        const offset = Number(parsed.searchParams.get("offset") ?? 0);
+        const all = Array.from({ length: 150 }, (_, i) => ({ id: `s${i + 1}`, title: `Session ${i + 1}` }));
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
-            sessions: Array.from({ length: 150 }, (_, i) => ({ id: `s${i + 1}`, title: `Session ${i + 1}` })),
+            object: "list",
+            data: all.slice(offset, offset + limit),
+            limit,
+            offset,
+            has_more: offset + limit < all.length,
           }),
         );
         return;
       }
       const sessMsgs =
-        req.method === "GET" ? (req.url ?? "").match(/^\/p\/chief-of-staff\/api\/sessions\/([^/]+)\/messages$/) : null;
+        req.method === "GET"
+          ? ((req.url ?? "").split("?")[0] ?? "").match(/^\/p\/chief-of-staff\/api\/sessions\/([^/]+)\/messages$/)
+          : null;
       if (sessMsgs) {
-        const sid = sessMsgs[1];
+        const sid = sessMsgs[1] ?? "";
         const text =
           sid === "s5" ? "first page has a needle here" : sid === "s120" ? "second page needle here" : "benign chatter";
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -108,13 +119,12 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
         // Web-originated run: approval_required must become a decidable local row.
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(
-          `event: approval_required\ndata: ${JSON.stringify({
-            type: "approval_required",
-            approval_id: "appr-web-1",
-            action_type: "git_push",
-            summary: "Push branch feature/web",
-            resource_target: "origin/feature/web",
-            risk_level: "high",
+          `event: approval.request\ndata: ${JSON.stringify({
+            event: "approval.request",
+            request_id: "appr-web-1",
+            command: "git push origin feature/web",
+            description: "Push branch feature/web",
+            choices: ["once", "deny"],
           })}\n\n`,
         );
         res.write(
@@ -305,7 +315,7 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
     });
     expect(decideRes.status).toBe(200);
     expect(submittedApprovals).toHaveLength(1);
-    expect(submittedApprovals[0]?.approved).toBe(true);
+    expect(submittedApprovals[0]).toMatchObject({ choice: "once", request_id: "appr-mock-1" });
 
     // Duplicate Teams activity ID is ignored
     const dupRes = await fetch(`${integrationUrl}/api/messages`, {
@@ -350,7 +360,10 @@ describe("Phase 1 Integration Service + Mocked Hermes Gateway E2E", () => {
     });
     expect(decideRes.status).toBe(200);
     expect(submittedApprovals.length).toBe(before + 1);
-    expect(submittedApprovals[submittedApprovals.length - 1]?.approved).toBe(true);
+    expect(submittedApprovals[submittedApprovals.length - 1]).toMatchObject({
+      choice: "once",
+      request_id: "appr-web-1",
+    });
   });
 
   it("caps pinned run-event streams at 3 per user with 429 beyond, and frees slots on close", async () => {

@@ -26,6 +26,7 @@ import {
   HistoryRegular,
   LockClosedRegular,
   PanelRightRegular,
+  PinRegular,
   SendRegular,
   SettingsRegular,
   StopRegular,
@@ -718,7 +719,9 @@ export function ConversationView({
   useEffect(() => {
     setVisibleTurnCount(50);
   }, [agent.slug]);
-  const [sessions, setSessions] = useState<Array<{ id: string; title: string; updatedAt?: string }>>([]);
+  const [sessions, setSessions] = useState<
+    Array<{ id: string; title: string; pinned: boolean; archived: boolean; updatedAt?: string }>
+  >([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [sessionsLoadFailed, setSessionsLoadFailed] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
@@ -830,6 +833,12 @@ export function ConversationView({
   const [steerText, setSteerText] = useState("");
   const [clarifyQuestion, setClarifyQuestion] = useState<string | null>(null);
   const [clarifyAnswer, setClarifyAnswer] = useState("");
+  const [clarifyMeta, setClarifyMeta] = useState<{
+    requestId?: string;
+    executionGeneration?: number;
+    choices?: string[];
+    multiSelect?: boolean;
+  } | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const onActionFail = useCallback(
@@ -877,6 +886,8 @@ export function ConversationView({
             .map((s) => ({
               id: String(s.id ?? s.session_id ?? s.sessionKey ?? ""),
               title: String(s.title ?? s.name ?? s.id ?? "Untitled session"),
+              pinned: s.pinned === true,
+              archived: s.archived === true,
               updatedAt:
                 typeof s.updated_at === "string"
                   ? s.updated_at
@@ -908,6 +919,9 @@ export function ConversationView({
     setStreaming(false);
     setConfirmingDeleteSessionId(null);
     setEditingSessionId(null);
+    setClarifyQuestion(null);
+    setClarifyMeta(null);
+    setClarifyAnswer("");
     setSessionCreateNotice(null);
     loadSessions();
     stickToBottomRef.current = true;
@@ -1199,13 +1213,27 @@ export function ConversationView({
           setTurns((prev) => prev.map((t) => (t.id === agentTurnId ? { ...t, text: t.text + evt.text } : t)));
         } else if (evt.type === "approval_required") {
           onApprovalsUpdated();
+        } else if (evt.type === "replay_truncated") {
+          setSessionCreateNotice(
+            "Some earlier run events were truncated by the gateway replay buffer; the final outcome below is authoritative.",
+          );
         } else if (evt.type === "clarify_required") {
           setClarifyQuestion(evt.question);
+          setClarifyMeta({
+            requestId: evt.requestId,
+            executionGeneration: evt.executionGeneration,
+            choices: evt.choices,
+            multiSelect: evt.multiSelect,
+          });
         } else if (evt.type === "completed") {
+          setClarifyQuestion(null);
+          setClarifyMeta(null);
           setTurns((prev) =>
             prev.map((t) => (t.id === agentTurnId ? { ...t, text: evt.outputText || t.text, streaming: false } : t)),
           );
         } else if (evt.type === "failed") {
+          setClarifyQuestion(null);
+          setClarifyMeta(null);
           setTurns((prev) =>
             prev.map((t) => (t.id === agentTurnId ? { ...t, error: evt.error, streaming: false } : t)),
           );
@@ -1334,6 +1362,44 @@ export function ConversationView({
               value={sessionFilter}
               onChange={(e) => setSessionFilter(e.target.value)}
             />
+          </div>
+          <div style={{ display: "flex", gap: "6px", padding: "0 12px 8px" }}>
+            <Button
+              size="small"
+              appearance="subtle"
+              className={styles.target44}
+              onClick={() =>
+                void api
+                  .sessionsStats(agent.slug)
+                  .then((r) => setSessionCreateNotice(r.stdout.slice(0, 400)))
+                  .catch(onActionFail("Could not load session statistics"))
+              }
+            >
+              Store stats
+            </Button>
+            <Button
+              size="small"
+              appearance="subtle"
+              className={styles.target44}
+              onClick={() =>
+                void api
+                  .exportSessionsText(agent.slug)
+                  .then(({ text, truncated }) => {
+                    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `sessions-${agent.slug}.jsonl`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    if (truncated)
+                      setSessionCreateNotice("Export truncated at the size cap — narrow it by exporting one session.");
+                  })
+                  .catch(onActionFail("Could not export sessions"))
+              }
+            >
+              Export sessions
+            </Button>
           </div>
           <div className={styles.sessionsList}>
             {sessions
@@ -1476,6 +1542,20 @@ export function ConversationView({
                               .lockSessionModel(agent.slug, s.id, agent.model)
                               .then(loadSessions)
                               .catch(onActionFail("Could not lock the session model"))
+                          }
+                        />
+                        <Button
+                          size="small"
+                          appearance={s.pinned ? "primary" : "transparent"}
+                          className={styles.sessionAction}
+                          icon={<PinRegular />}
+                          aria-label={`${s.pinned ? "Unpin" : "Pin"} ${s.title}`}
+                          title={s.pinned ? "Unpin session" : "Pin session"}
+                          onClick={() =>
+                            void api
+                              .updateSession(agent.slug, s.id, { pinned: !s.pinned })
+                              .then(loadSessions)
+                              .catch(onActionFail("Could not update the session pin"))
                           }
                         />
                       </>
@@ -1869,6 +1949,53 @@ export function ConversationView({
                 <Text size={300} weight="semibold" role="status">
                   {clarifyQuestion}
                 </Text>
+                {clarifyMeta?.choices && clarifyMeta.choices.length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
+                    {clarifyMeta.choices.map((choice) => (
+                      <Button
+                        key={choice}
+                        size="small"
+                        className={styles.target44}
+                        appearance={
+                          (
+                            clarifyMeta.multiSelect
+                              ? clarifyAnswer
+                                  .split(",")
+                                  .map((c) => c.trim())
+                                  .includes(choice)
+                              : clarifyAnswer.trim() === choice
+                          )
+                            ? "primary"
+                            : "secondary"
+                        }
+                        aria-pressed={
+                          clarifyMeta.multiSelect
+                            ? clarifyAnswer
+                                .split(",")
+                                .map((c) => c.trim())
+                                .includes(choice)
+                            : clarifyAnswer.trim() === choice
+                        }
+                        onClick={() => {
+                          if (clarifyMeta.multiSelect) {
+                            const picked = clarifyAnswer
+                              .split(",")
+                              .map((c) => c.trim())
+                              .filter(Boolean);
+                            const next = picked.includes(choice)
+                              ? picked.filter((c) => c !== choice)
+                              : [...picked, choice];
+                            setClarifyAnswer(next.join(", "));
+                          } else {
+                            setClarifyAnswer(choice);
+                          }
+                        }}
+                      >
+                        {choice}
+                      </Button>
+                    ))}
+                  </div>
+                )}
               </div>
               <Textarea
                 style={{ flex: "1 1 220px", minWidth: 0 }}
@@ -1884,12 +2011,22 @@ export function ConversationView({
                 disabled={!clarifyAnswer.trim()}
                 onClick={() => {
                   const ans = clarifyAnswer.trim();
+                  const meta = clarifyMeta;
+                  const question = clarifyQuestion;
                   setClarifyAnswer("");
                   setClarifyQuestion(null);
-                  void api.clarifyRun(activeRunId, agent.slug, ans).catch((e) => {
-                    setClarifyAnswer(ans);
-                    onActionFail("Could not deliver the clarification")(e);
-                  });
+                  setClarifyMeta(null);
+                  void api
+                    .clarifyRun(activeRunId, agent.slug, ans, {
+                      requestId: meta?.requestId,
+                      executionGeneration: meta?.executionGeneration,
+                    })
+                    .catch((e) => {
+                      setClarifyAnswer(ans);
+                      setClarifyQuestion(question);
+                      setClarifyMeta(meta);
+                      onActionFail("Could not deliver the clarification")(e);
+                    });
                 }}
               >
                 Answer

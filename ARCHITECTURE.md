@@ -167,7 +167,7 @@ hermes365/
 │   ├── persistence/         # SQLite (WAL mode) schema, migrations, scheduled hot backups + staged restore (SETUP.md §6), audit log
 │   └── ui/                  # Shared Fluent UI v9 design tokens, components, motion primitives
 ├── plugins/
-│   └── hermes365/           # Intentional no-op scaffold plugin (registration is a no-op today; all bridging is HTTP/CLI in hermes-client)
+│   └── hermes365/           # Thin observer plugin (kanban/approval hooks → loopback diag callback; no tools, no credentials; see ADR-0002)
 ├── infrastructure/
 │   ├── tailscale/           # Primary: Tailscale Funnel setup scripts (macOS/Linux .sh + Windows .ps1)
 │   ├── cloudflare/          # Optional: Cloudflare Named Tunnel templates

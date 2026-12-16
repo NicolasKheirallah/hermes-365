@@ -232,6 +232,182 @@ describe("@hermes365/project-management", () => {
     await expect(bridge.cronRuns({ jobId: "../escape" })).rejects.toThrow(/Unsafe/);
   });
 
+  it("bridges swarm with required verifier/synthesizer and worker cards", async () => {
+    const calls: Array<{ bin: string; args: string[] }> = [];
+    const bridge = new HermesCliBridge({
+      runner: async (bin, args) => {
+        calls.push({ bin, args });
+        return { stdout: '{"ok":true}', stderr: "" };
+      },
+    });
+    await bridge.launchKanbanSwarm({
+      boardSlug: "default",
+      goal: "Ship the thing",
+      verifier: "qa-bot",
+      synthesizer: "chief-of-staff",
+      workers: [
+        { profile: "builder", title: "API layer", skills: ["tdd", "api-design"] },
+        { profile: "docs-writer", title: "Docs" },
+      ],
+      tenant: "acme",
+      priority: 5,
+      createdBy: "chief-of-staff",
+      idempotencyKey: "swarm-1",
+    });
+    expect(calls).toEqual([
+      {
+        bin: "hermes",
+        args: [
+          "kanban",
+          "--board",
+          "default",
+          "swarm",
+          "Ship the thing",
+          "--worker",
+          "builder:API layer:tdd,api-design",
+          "--worker",
+          "docs-writer:Docs",
+          "--verifier",
+          "qa-bot",
+          "--synthesizer",
+          "chief-of-staff",
+          "--tenant",
+          "acme",
+          "--priority",
+          "5",
+          "--created-by",
+          "chief-of-staff",
+          "--idempotency-key",
+          "swarm-1",
+          "--json",
+        ],
+      },
+    ]);
+    await expect(
+      bridge.launchKanbanSwarm({
+        boardSlug: "default",
+        goal: "g",
+        verifier: "../escape",
+        synthesizer: "chief-of-staff",
+      }),
+    ).rejects.toThrow(/Unsafe/);
+  });
+
+  it("bridges Hermes project writes (create/folders/rename/bind-board/archive)", async () => {
+    const calls: Array<{ bin: string; args: string[] }> = [];
+    const bridge = new HermesCliBridge({
+      runner: async (bin, args) => {
+        calls.push({ bin, args });
+        return { stdout: "ok", stderr: "" };
+      },
+    });
+    await bridge.createHermesProject({
+      name: "Atlas",
+      slug: "atlas",
+      folders: ["/repos/atlas"],
+      primary: "/repos/atlas",
+      description: "Atlas work",
+      board: "atlas-board",
+      use: true,
+    });
+    await bridge.addProjectFolder("atlas", "/repos/atlas-docs", { label: "docs", primary: true });
+    await bridge.removeProjectFolder("atlas", "/repos/atlas-docs");
+    await bridge.renameHermesProject("atlas", "Atlas 2");
+    await bridge.setProjectPrimary("atlas", "/repos/atlas");
+    await bridge.useHermesProject("atlas");
+    await bridge.archiveHermesProject("atlas");
+    await bridge.restoreHermesProject("atlas");
+    await bridge.bindProjectBoard("atlas", "atlas-board");
+    await bridge.bindProjectBoard("atlas", null);
+    await bridge.listProjects({ all: true });
+    expect(calls.map((c) => c.args)).toEqual([
+      [
+        "project",
+        "create",
+        "Atlas",
+        "/repos/atlas",
+        "--slug",
+        "atlas",
+        "--primary",
+        "/repos/atlas",
+        "--description",
+        "Atlas work",
+        "--board",
+        "atlas-board",
+        "--use",
+      ],
+      ["project", "add-folder", "atlas", "/repos/atlas-docs", "--label", "docs", "--primary"],
+      ["project", "remove-folder", "atlas", "/repos/atlas-docs"],
+      ["project", "rename", "atlas", "Atlas 2"],
+      ["project", "set-primary", "atlas", "/repos/atlas"],
+      ["project", "use", "atlas"],
+      ["project", "archive", "atlas"],
+      ["project", "restore", "atlas"],
+      ["project", "bind-board", "atlas", "atlas-board"],
+      ["project", "bind-board", "atlas"],
+      ["project", "list", "--all"],
+    ]);
+    await expect(bridge.bindProjectBoard("../escape", "board")).rejects.toThrow(/Unsafe/);
+  });
+
+  it("bridges worktree list --repo/--json, prune (dry-run default), and restore", async () => {
+    const calls: Array<{ bin: string; args: string[] }> = [];
+    const bridge = new HermesCliBridge({
+      runner: async (bin, args) => {
+        calls.push({ bin, args });
+        return { stdout: "{}", stderr: "" };
+      },
+    });
+    await bridge.listWorktrees({ repo: "/repos/atlas", json: true, olderThanDays: 30 });
+    await bridge.pruneWorktrees({ repo: "/repos/atlas", json: true });
+    await bridge.pruneWorktrees({ repo: "/repos/atlas", dryRun: false, treesOnly: true });
+    await bridge.restoreWorktree({ name: "t_1", path: "/repos/atlas/.worktrees/t_1", repo: "/repos/atlas" });
+    expect(calls.map((c) => c.args)).toEqual([
+      ["worktree", "list", "--repo", "/repos/atlas", "--json", "--older-than", "30"],
+      ["worktree", "prune", "--repo", "/repos/atlas", "--json", "--dry-run"],
+      ["worktree", "prune", "--repo", "/repos/atlas", "--trees-only"],
+      ["worktree", "restore", "t_1", "--path", "/repos/atlas/.worktrees/t_1", "--repo", "/repos/atlas"],
+    ]);
+  });
+
+  it("bridges cron cancel/notepad/incident-ack and tolerant diagnostics verdicts", async () => {
+    const calls: Array<{ bin: string; args: string[] }> = [];
+    let failWithVerdict = false;
+    const bridge = new HermesCliBridge({
+      runner: async (bin, args) => {
+        calls.push({ bin, args });
+        if (failWithVerdict) {
+          const err = new Error("exit 2") as Error & { stdout?: string; code?: number };
+          err.stdout = '{"verdict":"ask"}';
+          err.code = 2;
+          throw err;
+        }
+        return { stdout: "out", stderr: "" };
+      },
+    });
+    await bridge.cronList({ all: true });
+    await bridge.cronCancel("job-1", { reason: "manual stop" });
+    await bridge.cronAcknowledgeIncident("inc-1");
+    await bridge.cronNotepad({ jobId: "job-1", action: "set", key: "k", value: "v" });
+    await bridge.cronNotepad({ jobId: "job-1", action: "list" });
+    await bridge.usageQuota({ provider: "nous" });
+    await bridge.gatewayEnsure();
+    failWithVerdict = true;
+    const verdict = await bridge.approvalsTest({ command: "rm -rf build" });
+    expect(verdict.exitCode).toBe(2);
+    expect(verdict.stdout).toContain("ask");
+    expect(calls.map((c) => c.args)).toEqual([
+      ["cron", "list", "--all"],
+      ["cron", "cancel", "job-1", "--reason=manual stop"],
+      ["cron", "incidents", "ack", "inc-1"],
+      ["cron", "notepad", "job-1", "set", "k", "v"],
+      ["cron", "notepad", "job-1", "list"],
+      ["usage", "--json", "--provider", "nous"],
+      ["gateway", "ensure", "--json"],
+      ["approvals", "test", "--json", "--", "rm", "-rf", "build"],
+    ]);
+  });
+
   it("parses boards --json project bindings and project show ids", () => {
     const boards = parseHermesKanbanBoardsJson(
       JSON.stringify([

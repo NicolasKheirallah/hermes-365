@@ -2,6 +2,7 @@ import {
   Badge,
   Button,
   Caption1,
+  Checkbox,
   Dialog,
   DialogActions,
   DialogBody,
@@ -358,6 +359,11 @@ export function ProjectsView({
   const [verdictMsg, setVerdictMsg] = useState<Record<string, string>>({});
   const [worktreeExpanded, setWorktreeExpanded] = useState<Record<string, boolean>>({});
   const [worktreeMsg, setWorktreeMsg] = useState<string | null>(null);
+  const [worktreeMsgKind, setWorktreeMsgKind] = useState<"info" | "error">("error");
+  const showWorktreeMsg = (text: string, kind: "info" | "error") => {
+    setWorktreeMsgKind(kind);
+    setWorktreeMsg(text);
+  };
   const [savedDiscussions, setSavedDiscussions] = useState<
     Array<{
       id: string;
@@ -380,7 +386,11 @@ export function ProjectsView({
   const [wizardRepo, setWizardRepo] = useState("");
   const [wizardSharePoint, setWizardSharePoint] = useState("");
   const [wizardChief, setWizardChief] = useState("chief-of-staff");
+  const [wizardHermes, setWizardHermes] = useState(false);
   const [wizardMsg, setWizardMsg] = useState<string | null>(null);
+  const [restoreArchiveName, setRestoreArchiveName] = useState("");
+  const [worktreePruneBusy, setWorktreePruneBusy] = useState(false);
+  const [worktreePrunePreviewed, setWorktreePrunePreviewed] = useState(false);
 
   const [editGitRepo, setEditGitRepo] = useState("");
   const [editBoard, setEditBoard] = useState("");
@@ -424,6 +434,15 @@ export function ProjectsView({
     if (selectedProjectIdRef.current === pid) apply();
   };
 
+  // A cleanup preview belongs to the project it was taken for; never carry
+  // "Apply cleanup" (dryRun:false) across a project switch.
+  const selectedProjectIdForPruneReset = selectedProject?.id;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally keyed by project id only — the effect resets preview state on switch and reads nothing else
+  useEffect(() => {
+    setWorktreePrunePreviewed(false);
+    setRestoreArchiveName("");
+  }, [selectedProjectIdForPruneReset]);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally keyed by project id only, since the selectedProject object identity changes on every data refresh and must not retrigger loads or reset in-progress settings edits
   useEffect(() => {
     if (!selectedProject) return;
@@ -453,7 +472,7 @@ export function ProjectsView({
       .catch((e) => {
         if (cancelled) return;
         setWorktrees([]);
-        setWorktreeMsg(e instanceof Error ? e.message : "Could not load worktrees.");
+        showWorktreeMsg(e instanceof Error ? e.message : "Could not load worktrees.", "error");
       });
     void api
       .listProjectDiscussions(selectedProject.id)
@@ -750,6 +769,11 @@ export function ProjectsView({
                   onChange={(_ev, d) => setWizardChief(d.value)}
                 />
               </div>
+              <Checkbox
+                label="Also create the matching Hermes project (hermes project create)"
+                checked={wizardHermes}
+                onChange={(_ev, d) => setWizardHermes(d.checked === true)}
+              />
               {wizardMsg && (
                 <Text size={300} role="status" style={{ color: tokens.colorPaletteRedForeground1 }}>
                   {wizardMsg}
@@ -772,22 +796,45 @@ export function ProjectsView({
                       .replace(/[^a-z0-9-]+/g, "-")
                       .replace(/^-+|-+$/g, "")
                       .slice(0, 128) || "project";
-                  void api
-                    .upsertProject({
-                      slug,
-                      name: wizardName.trim(),
-                      description: wizardDescription.trim(),
-                      gitRepoPath: wizardRepo.trim() || null,
-                      sharepointSiteId: wizardSharePoint.trim() || null,
-                      plannerPlanId: null,
-                      chiefAgentSlug: wizardChief.trim() || "chief-of-staff",
-                    })
+                  const hermesCreate = wizardHermes
+                    ? api.createHermesProject({
+                        name: wizardName.trim(),
+                        slug,
+                        folders: wizardRepo.trim() ? [wizardRepo.trim()] : undefined,
+                        primary: wizardRepo.trim() || undefined,
+                        description: wizardDescription.trim() || undefined,
+                      })
+                    : Promise.resolve(null);
+                  void hermesCreate
+                    .then(() =>
+                      wizardHermes
+                        ? api
+                            .importHermesProjects()
+                            .then((list) => list.find((p) => p.slug === slug || p.hermesProjectSlug === slug) ?? null)
+                            .catch(() => null)
+                        : Promise.resolve(null),
+                    )
+                    .then(
+                      (imported) =>
+                        imported ??
+                        api.upsertProject({
+                          slug,
+                          name: wizardName.trim(),
+                          description: wizardDescription.trim(),
+                          hermesProjectSlug: wizardHermes ? slug : null,
+                          gitRepoPath: wizardRepo.trim() || null,
+                          sharepointSiteId: wizardSharePoint.trim() || null,
+                          plannerPlanId: null,
+                          chiefAgentSlug: wizardChief.trim() || "chief-of-staff",
+                        }),
+                    )
                     .then((created) => {
                       setWizardOpen(false);
                       setWizardName("");
                       setWizardDescription("");
                       setWizardRepo("");
                       setWizardSharePoint("");
+                      setWizardHermes(false);
                       onRefreshProjects();
                       setSelectedId(created.id);
                     })
@@ -1166,16 +1213,97 @@ export function ProjectsView({
                     void api
                       .createWorktree(selectedProject.id, { branch: newWorktreeBranch.trim(), createBranch: true })
                       .then((res) => {
-                        setWorktreeMsg(`Worktree created at ${res.destPath}`);
+                        showWorktreeMsg(`Worktree created at ${res.destPath}`, "info");
                         setNewWorktreeBranch("");
                         return api.listProjectWorktrees(selectedProject.id);
                       })
                       .then((res) => applyForProject(selectedProject.id, () => setWorktrees(res)))
-                      .catch((e) => setWorktreeMsg(e instanceof Error ? e.message : "Could not create the worktree."))
+                      .catch((e) =>
+                        showWorktreeMsg(e instanceof Error ? e.message : "Could not create the worktree.", "error"),
+                      )
                       .finally(() => setWorktreeCreating(false));
                   }}
                 >
                   Create Worktree
+                </Button>
+              </div>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <Button
+                  size="small"
+                  appearance="secondary"
+                  className={styles.target44}
+                  disabled={worktreePruneBusy}
+                  onClick={() => {
+                    setWorktreePruneBusy(true);
+                    void api
+                      .pruneWorktrees(selectedProject.id, { dryRun: true })
+                      .then((res) => {
+                        setWorktreePrunePreviewed(true);
+                        showWorktreeMsg(
+                          `Cleanup preview (nothing removed): ${String(res.output ?? JSON.stringify(res.plan ?? "")).slice(0, 600)}`,
+                          "info",
+                        );
+                      })
+                      .catch((e) =>
+                        showWorktreeMsg(e instanceof Error ? e.message : "Could not preview cleanup.", "error"),
+                      )
+                      .finally(() => setWorktreePruneBusy(false));
+                  }}
+                >
+                  Preview cleanup
+                </Button>
+                {worktreePrunePreviewed && (
+                  <Button
+                    size="small"
+                    appearance="primary"
+                    className={styles.target44}
+                    disabled={worktreePruneBusy}
+                    onClick={() => {
+                      setWorktreePruneBusy(true);
+                      void api
+                        .pruneWorktrees(selectedProject.id, { dryRun: false })
+                        .then(() => {
+                          setWorktreePrunePreviewed(false);
+                          showWorktreeMsg("Merged worktrees and branches reclaimed.", "info");
+                          return api.listProjectWorktrees(selectedProject.id);
+                        })
+                        .then((res) => applyForProject(selectedProject.id, () => setWorktrees(res)))
+                        .catch((e) =>
+                          showWorktreeMsg(e instanceof Error ? e.message : "Could not clean up worktrees.", "error"),
+                        )
+                        .finally(() => setWorktreePruneBusy(false));
+                    }}
+                  >
+                    Apply cleanup
+                  </Button>
+                )}
+                <Input
+                  style={{ flex: "1 1 200px", minWidth: 0, minHeight: "44px" }}
+                  aria-label="Archived worktree name to restore"
+                  placeholder="Archived tree name (from hermes worktree list)"
+                  value={restoreArchiveName}
+                  onChange={(_ev, d) => setRestoreArchiveName(d.value)}
+                />
+                <Button
+                  size="small"
+                  appearance="secondary"
+                  className={styles.target44}
+                  disabled={!restoreArchiveName.trim()}
+                  onClick={() => {
+                    void api
+                      .restoreWorktree(selectedProject.id, { name: restoreArchiveName.trim() })
+                      .then(() => {
+                        showWorktreeMsg(`Archived worktree “${restoreArchiveName.trim()}” restored.`, "info");
+                        setRestoreArchiveName("");
+                        return api.listProjectWorktrees(selectedProject.id);
+                      })
+                      .then((res) => applyForProject(selectedProject.id, () => setWorktrees(res)))
+                      .catch((e) =>
+                        showWorktreeMsg(e instanceof Error ? e.message : "Could not restore the worktree.", "error"),
+                      );
+                  }}
+                >
+                  Restore archived
                 </Button>
               </div>
               {!selectedProject.gitRepoPath && (
@@ -1187,7 +1315,7 @@ export function ProjectsView({
                 </div>
               )}
               {worktreeMsg &&
-                (worktreeMsg.startsWith("Worktree created at") ? (
+                (worktreeMsgKind === "info" ? (
                   <div className={styles.noticeBanner} role="status">
                     <Text size={300}>{worktreeMsg}</Text>
                   </div>
@@ -1238,7 +1366,7 @@ export function ProjectsView({
                                 })),
                               )
                               .catch((e) =>
-                                setWorktreeMsg(e instanceof Error ? e.message : "Could not load the diff."),
+                                showWorktreeMsg(e instanceof Error ? e.message : "Could not load the diff.", "error"),
                               );
                           }}
                         >
@@ -1268,7 +1396,7 @@ export function ProjectsView({
                 or merged.
               </Caption1>
               {worktreeMsg &&
-                (worktreeMsg.startsWith("Worktree created at") ? (
+                (worktreeMsgKind === "info" ? (
                   <div className={styles.noticeBanner} role="status">
                     <Text size={300}>{worktreeMsg}</Text>
                   </div>
@@ -1462,6 +1590,28 @@ export function ProjectsView({
                   The board this project’s Kanban tab shows. Leave unbound to show no board instead of another
                   project’s.
                 </Caption1>
+                <Button
+                  size="small"
+                  appearance="secondary"
+                  className={styles.target44}
+                  style={{ marginTop: "8px" }}
+                  onClick={() =>
+                    void api
+                      .hermesProjectOps(selectedProject.id, {
+                        action: "bind-board",
+                        boardSlug: editBoard || null,
+                      })
+                      .then(() => {
+                        setSettingsMsg("Board bound in Hermes.");
+                        onRefreshProjects();
+                      })
+                      .catch((e) =>
+                        setSettingsMsg(e instanceof Error ? e.message : "Could not bind the board in Hermes."),
+                      )
+                  }
+                >
+                  Bind board in Hermes
+                </Button>
               </div>
               <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
                 <Caption1 className={styles.fieldLabel} style={{ marginBottom: 0 }}>

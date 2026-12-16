@@ -41,7 +41,7 @@ async function buildContractHarness() {
       return json(200, { messages: [{ role: "user", content: "hello needle world" }] });
     if (url.includes("/api/sessions/s1/messages"))
       return json(200, { messages: [{ role: "user", content: "nothing here" }] });
-    if (url.endsWith("/api/sessions")) {
+    if ((url.split("?")[0] ?? "").endsWith("/api/sessions")) {
       return json(200, {
         sessions: [
           { id: "s1", title: "Alpha" },

@@ -141,6 +141,57 @@ export function buildOpenApiDocument(serverUrl = "http://127.0.0.1:3978"): Recor
       "/api/v1/cron/runs": { get: { summary: "Cron execution history (CLI stdout)" } },
       "/api/v1/cron/incidents": { get: { summary: "Cron failure incidents (CLI stdout)" } },
       "/api/v1/cron/doctor": { get: { summary: "Cron health check (CLI stdout)" } },
+      "/api/v1/cron/list": { get: { summary: "List scheduled jobs via CLI (includes disabled with ?all=true)" } },
+      "/api/v1/cron/jobs/{jobId}/cancel": { post: { summary: "Stop a job's live run (owner)" } },
+      "/api/v1/cron/incidents/{incidentId}/ack": { post: { summary: "Acknowledge a cron failure incident (owner)" } },
+      "/api/v1/cron/jobs/{jobId}/notepad": {
+        get: { summary: "Read a job's durable notepad" },
+        post: { summary: "Write/delete a job notepad entry (owner)" },
+      },
+      "/api/v1/system/hermes/usage": {
+        get: { summary: "Provider quota/rate-limit windows (owner, hermes usage --json)" },
+      },
+      "/api/v1/system/hermes/insights": { get: { summary: "Session usage/cost insights (owner)" } },
+      "/api/v1/system/hermes/logs": { get: { summary: "Bounded Hermes log tail (owner)" } },
+      "/api/v1/system/hermes/doctor": { get: { summary: "Static Hermes doctor report (owner)" } },
+      "/api/v1/system/hermes/status": { get: { summary: "Full Hermes component status (owner)" } },
+      "/api/v1/system/hermes/monitoring": { get: { summary: "Gateway monitoring posture (owner)" } },
+      "/api/v1/system/hermes/gateway-ensure": {
+        post: { summary: "Ensure gateway runtime (may start it; owner, audited)" },
+      },
+      "/api/v1/system/hermes/gateway-status": { get: { summary: "Gateway service status (owner)" } },
+      "/api/v1/system/hermes/gateway-list": { get: { summary: "Per-profile gateway status list (owner)" } },
+      "/api/v1/system/hermes/plugins": { get: { summary: "Installed Hermes plugins as JSON (owner)" } },
+      "/api/v1/system/hermes/plugins/{name}": { get: { summary: "One plugin's details (owner)" } },
+      "/api/v1/system/hermes/plugins-capabilities": {
+        get: { summary: "Declared vs granted plugin capabilities (owner)" },
+      },
+      "/api/v1/system/hermes/approvals/suggestions": {
+        get: { summary: "Approval allowlist proposals, dry-run only (owner)" },
+      },
+      "/api/v1/system/hermes/approvals/test": { post: { summary: "Dry-run approval verdict for a command (owner)" } },
+      "/api/v1/system/hermes/skills/search": { get: { summary: "Search skill registries as JSON (owner)" } },
+      "/api/v1/system/hermes/skills/inspect": {
+        get: { summary: "Preview a registry skill without installing (owner)" },
+      },
+      "/api/v1/system/hermes/skills/check": { get: { summary: "Check hub skills for updates (owner)" } },
+      "/api/v1/system/hermes/skills/list": {
+        get: { summary: "Installed skills via CLI, optionally per-profile (owner)" },
+      },
+      "/api/v1/system/hermes/profiles": {
+        get: { summary: "Authoritative profile list via CLI (owner)" },
+        post: { summary: "Create a fresh profile without clones (owner)" },
+      },
+      "/api/v1/system/hermes/profiles/{slug}": { get: { summary: "Profile details via CLI (owner)" } },
+      "/api/v1/system/hermes/profiles/{slug}/describe": { post: { summary: "Set a profile description (owner)" } },
+      "/api/v1/agents/{slug}/sessions/stats": { get: { summary: "Session-store statistics for a profile (owner)" } },
+      "/api/v1/agents/{slug}/sessions/export": { get: { summary: "Export profile sessions as JSONL/trace (owner)" } },
+      "/api/v1/projects/hermes": { post: { summary: "Create a Hermes-side project and mirror-sync it (owner)" } },
+      "/api/v1/projects/{id}/hermes-ops": { post: { summary: "Hermes project operations incl. bind-board (owner)" } },
+      "/api/v1/projects/{id}/worktrees/prune": {
+        post: { summary: "Reclaim merged worktrees/branches, dry-run by default (owner)" },
+      },
+      "/api/v1/projects/{id}/worktrees/restore": { post: { summary: "Restore an archived worktree (owner)" } },
       "/api/v1/system/{action}": { post: { summary: "Emergency pause or resume Hermes dispatch" } },
       "/api/v1/system/backup": { post: { summary: "Trigger hot SQLite backup snapshot" } },
       "/api/v1/system/restore": {

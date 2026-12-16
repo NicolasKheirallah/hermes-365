@@ -49,7 +49,11 @@ export async function handleClarifyAction(
     return { status: 403, body: { error: "Collaborator role required to submit clarifications" } };
   }
   try {
-    await deps.hermesClient.submitClarification(profileSlug, runId, answer);
+    await deps.hermesClient.submitClarification(profileSlug, runId, answer, {
+      requestId: typeof params.value.requestId === "string" ? params.value.requestId : undefined,
+      executionGeneration:
+        typeof params.value.executionGeneration === "number" ? params.value.executionGeneration : undefined,
+    });
   } catch (err) {
     const where =
       params.conversationId && params.serviceUrl

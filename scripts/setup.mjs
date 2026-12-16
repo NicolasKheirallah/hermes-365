@@ -30,6 +30,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -713,6 +714,57 @@ async function stageHermes(ctx) {
   );
   for (const name of profileNames) {
     upsertHermesFile(join(profilesDir, name, ".env"), [["API_SERVER_KEY", key]], `profiles/${name}/.env`);
+  }
+
+  // Thin plugin deployment: standalone user plugins only load when listed
+  // in plugins.enabled OF THAT PROFILE (plugins_discovery gate), so install
+  // + enable per Hermes home (default home + every named profile). The
+  // plugin holds no credentials; it callbacks the loopback diag endpoint.
+  // Best-effort by design: a failure here never blocks gateway wiring.
+  const pluginSrc = join(REPO_ROOT, "plugins", "hermes365");
+  const pluginHomes = [
+    { home: hermesHome, slug: undefined },
+    ...profileNames.map((n) => ({ home: join(profilesDir, n), slug: n })),
+  ];
+  if (process.env.HERMES365_SETUP_NO_PLUGIN) {
+    say("Skipping hermes365 plugin deployment (HERMES365_SETUP_NO_PLUGIN set).");
+  } else if (ctx.dryRun) {
+    say(
+      `[dry-run] would copy plugins/hermes365 into ${pluginHomes.length} Hermes home(s) and run: hermes [-p <profile>] plugins enable hermes365`,
+    );
+  } else if (existsSync(join(pluginSrc, "__init__.py"))) {
+    let pluginInstalled = 0;
+    let pluginFailed = 0;
+    for (const { home, slug } of pluginHomes) {
+      try {
+        const dest = join(home, "plugins", "hermes365");
+        mkdirSync(join(home, "plugins"), { recursive: true });
+        cpSync(pluginSrc, dest, {
+          recursive: true,
+          filter: (src) => !src.includes("__pycache__") && !src.endsWith(".pyc"),
+        });
+      } catch (err) {
+        pluginFailed++;
+        warn(`Could not copy the hermes365 plugin into ${home}: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      // Explicit -p (including "default") so a sticky active_profile cannot
+      // redirect the enable to the wrong profile; never grant tool overrides.
+      const args = ["-p", slug ?? "default", "plugins", "enable", "--no-allow-tool-override", "hermes365"];
+      const res = execCapture(ctx, "hermes", args, { timeoutMs: 30_000 });
+      if (res.status === 0) pluginInstalled++;
+      else {
+        pluginFailed++;
+        warn(`"hermes ${args.join(" ")}" exited ${res.status}; enable the hermes365 plugin in this profile manually.`);
+      }
+    }
+    if (pluginInstalled > 0) {
+      ok(`Hermes 365 plugin installed and enabled in ${pluginInstalled} Hermes home(s)${pluginFailed ? ` (${pluginFailed} failed — see warnings)` : ""}.`);
+    } else {
+      warn("Hermes 365 plugin could not be enabled in any profile; Teams kanban updates will fall back to polling.");
+    }
+  } else {
+    warn(`Hermes 365 plugin source not found at ${pluginSrc}; skipping plugin deployment.`);
   }
 
   setEnv(ctx, "HERMES_HOME", hermesHome);

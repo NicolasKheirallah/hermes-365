@@ -43,6 +43,17 @@ export async function handleApprovalAction(
   const approvalId = typeof val.approvalId === "string" ? val.approvalId : "";
   const nonce = typeof val.nonce === "string" ? val.nonce : "";
   const decision = val.decision === "approved" || val.decision === "denied" ? val.decision : null;
+  const rawChoice = typeof val.choice === "string" ? val.choice : undefined;
+  const choice =
+    rawChoice === "once" || rawChoice === "session" || rawChoice === "always" || rawChoice === "deny"
+      ? rawChoice
+      : undefined;
+  if (rawChoice !== undefined && choice === undefined) {
+    return { status: 400, body: { error: "Invalid approval choice" } };
+  }
+  if (choice !== undefined && decision && (decision === "denied") !== (choice === "deny")) {
+    return { status: 400, body: { error: "Approval choice disagrees with decision" } };
+  }
   if (decision && !deps.isOwner(actorOid)) {
     deps.store.appendAuditEvent({
       correlationId,
@@ -78,6 +89,7 @@ export async function handleApprovalAction(
     decidedByOid: actorOid,
     reason: "Decided via Microsoft Teams Adaptive Card",
     expectedPayloadHash,
+    choice,
   });
 
   if (!updated) {
@@ -118,6 +130,9 @@ export async function handleApprovalAction(
       await deps.hermesClient.submitApproval(updated.profileSlug, updated.runId, {
         approvalId: updated.id,
         approved: decision === "approved",
+        choice: updated.decisionChoice ?? undefined,
+        requestId: updated.gatewayRequestId ?? undefined,
+        executionGeneration: updated.executionGeneration ?? undefined,
         reason: updated.decisionReason ?? undefined,
       });
       deps.store.markApprovalForwarded(updated.id);

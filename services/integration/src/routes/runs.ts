@@ -18,6 +18,8 @@ const RUN_EVENT_TEXT_FIELDS = [
   "question",
   "summary",
   "resourceTarget",
+  "command",
+  "description",
 ] as const;
 
 /** Redacts secret-shaped content from every text-bearing run-event field before SSE egress. */
@@ -93,6 +95,13 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
   const runStreamsByOid = new Map<string, Set<Response>>();
   const MAX_RUN_STREAMS_PER_OID = 3;
 
+  // Gateway SSE resume cursors (per run): the last seq forwarded to a
+  // client is replayed via Last-Event-ID on reconnect so a dropped socket
+  // does not restart the run stream from the 1000-event backlog head.
+  // Entries are evicted on terminal events and capped by run churn.
+  const lastSeqByRun = new Map<string, number>();
+  const MAX_TRACKED_RUN_SEQS = 512;
+
   app.get("/api/v1/runs/:runId/events", requireEntraAuth, async (req: AuthenticatedRequest, res: Response) => {
     const profile = typeof req.query.profile === "string" ? req.query.profile : "";
     if (!profile || !/^[a-zA-Z0-9._-]+$/.test(profile)) {
@@ -135,7 +144,16 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
     lifetimeTimer.unref?.();
 
     try {
-      for await (const evt of deps.hermesClient.streamRunEvents(profile, String(req.params.runId), controller.signal)) {
+      for await (const evt of deps.hermesClient.streamRunEvents(profile, String(req.params.runId), controller.signal, {
+        lastSeq: lastSeqByRun.get(String(req.params.runId)),
+      })) {
+        if (evt.seq !== undefined) {
+          if (lastSeqByRun.size >= MAX_TRACKED_RUN_SEQS && !lastSeqByRun.has(String(req.params.runId))) {
+            const oldest = lastSeqByRun.keys().next().value;
+            if (oldest !== undefined) lastSeqByRun.delete(oldest);
+          }
+          lastSeqByRun.set(String(req.params.runId), evt.seq);
+        }
         const sanitized = sanitizeRunEvent(evt);
         if (evt.type === "approval_required") {
           // Mirror the approval into the local store so it is decidable via
@@ -162,6 +180,11 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
             nonce: generateApprovalNonce(),
             requestedBy: profile,
             ttlSeconds: deps.config.approvalTtlSeconds,
+            gatewayRequestId: evt.requestId ?? (evt.approvalId || null),
+            gatewayChoices: evt.choices ?? [],
+            executionGeneration: evt.executionGeneration ?? null,
+            command: evt.command ?? null,
+            description: evt.description ?? null,
           });
           // Surface on the global bus too, so connected tabs can fire the
           // Teams activity ping (de-duped per approval id).
@@ -172,6 +195,7 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
         }
         if (evt.type === "completed" || evt.type === "failed" || evt.type === "cancelled") {
           deps.store.removeActiveRun(String(req.params.runId));
+          lastSeqByRun.delete(String(req.params.runId));
         }
         const canContinue = res.write(`event: ${sanitized.type}\ndata: ${JSON.stringify(sanitized)}\n\n`);
         if (!canContinue) {
@@ -251,6 +275,7 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
         decidedByOid: oidOf(req),
         reason: parsed.data.reason,
         expectedPayloadHash,
+        choice: parsed.data.choice,
       });
 
       if (!updated) {
@@ -484,6 +509,10 @@ export function registerRunsRoutes(app: Express, ctx: ApiContext): void {
           parsed.data.profileSlug,
           String(req.params.runId),
           parsed.data.answer,
+          {
+            requestId: parsed.data.requestId,
+            executionGeneration: parsed.data.executionGeneration,
+          },
         );
         auditMutation(req, "run.clarify", String(req.params.runId));
         res.json({ ok: true });

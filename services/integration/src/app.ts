@@ -609,6 +609,9 @@ ${bodyHtml}
     app.use(
       "/app",
       express.static(webDistDir, {
+        // The dist dir may legitimately live under a dot-path (e.g.
+        // ~/.local/share/... checkouts); `send` otherwise 404s every asset.
+        dotfiles: "allow",
         index: "index.html",
         setHeaders: (res, filePath) => {
           if (filePath.includes("/assets/")) {
@@ -629,7 +632,7 @@ ${bodyHtml}
         return;
       }
       res.setHeader("Cache-Control", "no-cache");
-      res.sendFile(resolve(webDistDir, "index.html"));
+      res.sendFile(resolve(webDistDir, "index.html"), { dotfiles: "allow" });
     });
   }
 

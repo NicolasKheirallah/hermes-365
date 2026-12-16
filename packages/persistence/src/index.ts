@@ -122,6 +122,13 @@ export interface CreateApprovalInput {
   nonce: string;
   requestedBy: string;
   ttlSeconds: number;
+  /** Gateway approval.request identity (request_id / prompt_id), when emitted. */
+  gatewayRequestId?: string | null;
+  gatewayChoices?: string[];
+  executionGeneration?: number | null;
+  /** Redacted flagged command/description (gateway-redacted for egress). */
+  command?: string | null;
+  description?: string | null;
 }
 
 export interface DecideApprovalInput {
@@ -131,6 +138,8 @@ export interface DecideApprovalInput {
   decision: "approved" | "denied";
   decidedByOid: string;
   reason?: string;
+  /** Gateway scope chosen by the decider (once|session|always|deny). */
+  choice?: "once" | "session" | "always" | "deny";
 }
 
 interface Migration {
@@ -418,6 +427,29 @@ const MIGRATIONS: Migration[] = [
     version: 15,
     name: "token_usage_model",
     sql: `ALTER TABLE token_usage_runs ADD COLUMN model TEXT;`,
+  },
+  {
+    // Gateway approval identity (v0.23.1 approval.request): answering a
+    // canonical-authority prompt requires {request_id, execution_generation,
+    // choice}; persist all three plus the decider's chosen scope.
+    version: 16,
+    name: "approval_gateway_identity",
+    sql: `
+      ALTER TABLE approval_requests ADD COLUMN gateway_request_id TEXT;
+      ALTER TABLE approval_requests ADD COLUMN gateway_choices_json TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE approval_requests ADD COLUMN execution_generation INTEGER;
+      ALTER TABLE approval_requests ADD COLUMN decision_choice TEXT;
+    `,
+  },
+  {
+    // Redacted flagged command/description so deciders see what they are
+    // approving (gateway redacts before egress on approval.request).
+    version: 17,
+    name: "approval_command_description",
+    sql: `
+      ALTER TABLE approval_requests ADD COLUMN command TEXT;
+      ALTER TABLE approval_requests ADD COLUMN description TEXT;
+    `,
   },
 ];
 
@@ -769,8 +801,9 @@ export class Hermes365Store {
       .prepare(
         `INSERT INTO approval_requests (
           id, run_id, profile_slug, project_id, action_type, summary, resource_target,
-          risk_level, payload_hash, nonce, status, requested_by, expires_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+          risk_level, payload_hash, nonce, status, requested_by, expires_at, created_at,
+          gateway_request_id, gateway_choices_json, execution_generation, command, description
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO NOTHING`,
       )
       .run(
@@ -787,6 +820,11 @@ export class Hermes365Store {
         input.requestedBy,
         expiresAt,
         createdAt,
+        input.gatewayRequestId ?? null,
+        JSON.stringify(input.gatewayChoices ?? []),
+        input.executionGeneration ?? null,
+        input.command ?? null,
+        input.description ?? null,
       );
     if (inserted.changes === 0) {
       const existing = this.getApprovalRequest(id);
@@ -815,6 +853,12 @@ export class Hermes365Store {
       forwardedAt: null,
       forwardAttempts: 0,
       nextForwardAt: null,
+      gatewayRequestId: input.gatewayRequestId ?? null,
+      gatewayChoices: input.gatewayChoices ?? [],
+      executionGeneration: input.executionGeneration ?? null,
+      command: input.command ?? null,
+      description: input.description ?? null,
+      decisionChoice: null,
     };
   }
 
@@ -850,14 +894,38 @@ export class Hermes365Store {
    * Returns updated ApprovalRequest on success, or null if invalid nonce, expired, or already decided.
    */
   decideApprovalAtomic(input: DecideApprovalInput): ApprovalRequest | null {
+    // The store is the atomic authority: enforce the choice whitelist and
+    // decision↔choice agreement here too (route schemas refine, but direct
+    // store callers must not persist an incoherent decision).
+    if (input.choice !== undefined) {
+      if (!["once", "session", "always", "deny"].includes(input.choice)) return null;
+      if ((input.decision === "denied") !== (input.choice === "deny")) return null;
+    }
     const now = new Date().toISOString();
+    // Scope validation against the choices the gateway offered at request
+    // time (immutable after creation, so a pre-read is race-safe here). An
+    // absent/legacy choice list defers validation to the gateway itself.
+    if (input.choice) {
+      const row = this.db.prepare("SELECT gateway_choices_json FROM approval_requests WHERE id = ?").get(input.id) as
+        | { gateway_choices_json?: unknown }
+        | undefined;
+      if (!row) return null;
+      let offered: string[] = [];
+      try {
+        const parsed: unknown = JSON.parse(String(row.gateway_choices_json ?? "[]"));
+        if (Array.isArray(parsed)) offered = parsed.filter((c): c is string => typeof c === "string");
+      } catch {
+        offered = [];
+      }
+      if (offered.length > 0 && !offered.includes(input.choice)) return null;
+    }
     const sql = input.expectedPayloadHash
       ? `UPDATE approval_requests
-         SET status = ?, decided_by_oid = ?, decision_reason = ?, decided_at = ?,
+         SET status = ?, decided_by_oid = ?, decision_reason = ?, decided_at = ?, decision_choice = ?,
              forwarding_status = 'pending', forwarded_at = NULL, forward_attempts = 0
          WHERE id = ? AND nonce = ? AND payload_hash = ? AND status = 'pending' AND expires_at > ?`
       : `UPDATE approval_requests
-         SET status = ?, decided_by_oid = ?, decision_reason = ?, decided_at = ?,
+         SET status = ?, decided_by_oid = ?, decision_reason = ?, decided_at = ?, decision_choice = ?,
              forwarding_status = 'pending', forwarded_at = NULL, forward_attempts = 0
          WHERE id = ? AND nonce = ? AND status = 'pending' AND expires_at > ?`;
 
@@ -867,16 +935,40 @@ export class Hermes365Store {
           input.decidedByOid,
           input.reason ?? null,
           now,
+          input.choice ?? null,
           input.id,
           input.nonce,
           input.expectedPayloadHash,
           now,
         ]
-      : [input.decision, input.decidedByOid, input.reason ?? null, now, input.id, input.nonce, now];
+      : [
+          input.decision,
+          input.decidedByOid,
+          input.reason ?? null,
+          now,
+          input.choice ?? null,
+          input.id,
+          input.nonce,
+          now,
+        ];
 
     const res = this.db.prepare(sql).run(...params);
     if (Number(res.changes) !== 1) return null;
     return this.getApprovalRequest(input.id);
+  }
+
+  /**
+   * Immediately dead-letters a pending forward (e.g. gateway 409
+   * approval_not_pending on retry: the prompt is gone upstream either
+   * way, so further retries cannot succeed).
+   */
+  deadLetterApproval(id: string): ApprovalRequest | null {
+    this.db
+      .prepare(
+        "UPDATE approval_requests SET forwarding_status = 'dead', next_forward_at = NULL WHERE id = ? AND forwarding_status = 'pending'",
+      )
+      .run(id);
+    return this.getApprovalRequest(id);
   }
 
   /** Marks a decided approval as successfully forwarded to Hermes. */
@@ -1954,6 +2046,28 @@ export class Hermes365Store {
       forwardedAt: row.forwarded_at ? String(row.forwarded_at) : null,
       forwardAttempts: Number(row.forward_attempts ?? 0),
       nextForwardAt: row.next_forward_at ? String(row.next_forward_at) : null,
+      gatewayRequestId: row.gateway_request_id ? String(row.gateway_request_id) : null,
+      gatewayChoices: (() => {
+        try {
+          const parsed: unknown = JSON.parse(String(row.gateway_choices_json ?? "[]"));
+          return Array.isArray(parsed) ? parsed.filter((c): c is string => typeof c === "string") : [];
+        } catch {
+          return [];
+        }
+      })(),
+      executionGeneration:
+        row.execution_generation === null || row.execution_generation === undefined
+          ? null
+          : Number(row.execution_generation),
+      decisionChoice:
+        row.decision_choice === "once" ||
+        row.decision_choice === "session" ||
+        row.decision_choice === "always" ||
+        row.decision_choice === "deny"
+          ? row.decision_choice
+          : null,
+      command: row.command ? String(row.command) : null,
+      description: row.description ? String(row.description) : null,
     };
   }
 

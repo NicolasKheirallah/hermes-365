@@ -147,15 +147,148 @@ export class HermesCliBridge {
     this.cronRuns = this.gatewayAdmin.cronRuns.bind(this.gatewayAdmin);
     this.cronIncidents = this.gatewayAdmin.cronIncidents.bind(this.gatewayAdmin);
     this.cronDoctor = this.gatewayAdmin.cronDoctor.bind(this.gatewayAdmin);
+    this.cronList = this.gatewayAdmin.cronList.bind(this.gatewayAdmin);
+    this.cronCancel = this.gatewayAdmin.cronCancel.bind(this.gatewayAdmin);
+    this.cronAcknowledgeIncident = this.gatewayAdmin.cronAcknowledgeIncident.bind(this.gatewayAdmin);
+    this.cronNotepad = this.gatewayAdmin.cronNotepad.bind(this.gatewayAdmin);
+    this.usageQuota = this.gatewayAdmin.usageQuota.bind(this.gatewayAdmin);
+    this.insights = this.gatewayAdmin.insights.bind(this.gatewayAdmin);
+    this.hermesLogs = this.gatewayAdmin.hermesLogs.bind(this.gatewayAdmin);
+    this.doctorReport = this.gatewayAdmin.doctorReport.bind(this.gatewayAdmin);
+    this.statusReport = this.gatewayAdmin.statusReport.bind(this.gatewayAdmin);
+    this.monitoringStatus = this.gatewayAdmin.monitoringStatus.bind(this.gatewayAdmin);
+    this.gatewayEnsure = this.gatewayAdmin.gatewayEnsure.bind(this.gatewayAdmin);
+    this.gatewayStatus = this.gatewayAdmin.gatewayStatus.bind(this.gatewayAdmin);
+    this.gatewayList = this.gatewayAdmin.gatewayList.bind(this.gatewayAdmin);
+    this.pluginsList = this.gatewayAdmin.pluginsList.bind(this.gatewayAdmin);
+    this.pluginShow = this.gatewayAdmin.pluginShow.bind(this.gatewayAdmin);
+    this.pluginCapabilities = this.gatewayAdmin.pluginCapabilities.bind(this.gatewayAdmin);
+    this.approvalsSuggest = this.gatewayAdmin.approvalsSuggest.bind(this.gatewayAdmin);
+    this.approvalsTest = this.gatewayAdmin.approvalsTest.bind(this.gatewayAdmin);
+    this.skillsSearchCatalog = this.gatewayAdmin.skillsSearchCatalog.bind(this.gatewayAdmin);
+    this.skillsInspect = this.gatewayAdmin.skillsInspect.bind(this.gatewayAdmin);
+    this.skillsCheck = this.gatewayAdmin.skillsCheck.bind(this.gatewayAdmin);
+    this.skillsListCli = this.gatewayAdmin.skillsListCli.bind(this.gatewayAdmin);
+    this.profileListCli = this.gatewayAdmin.profileListCli.bind(this.gatewayAdmin);
+    this.profileShowCli = this.gatewayAdmin.profileShowCli.bind(this.gatewayAdmin);
+    this.profileDescribe = this.gatewayAdmin.profileDescribe.bind(this.gatewayAdmin);
+    this.profileCreateCli = this.gatewayAdmin.profileCreateCli.bind(this.gatewayAdmin);
+    this.sessionsStats = this.gatewayAdmin.sessionsStats.bind(this.gatewayAdmin);
+    this.sessionsExport = this.gatewayAdmin.sessionsExport.bind(this.gatewayAdmin);
     this.worktreeOps = new HermesWorktreeBridge(this.binPath, this.runner);
     this.listWorktrees = this.worktreeOps.listWorktrees.bind(this.worktreeOps);
+    this.pruneWorktrees = this.worktreeOps.pruneWorktrees.bind(this.worktreeOps);
+    this.restoreWorktree = this.worktreeOps.restoreWorktree.bind(this.worktreeOps);
     this.addWorktree = this.worktreeOps.addWorktree.bind(this.worktreeOps);
     this.getWorktreeDiff = this.worktreeOps.getWorktreeDiff.bind(this.worktreeOps);
   }
 
-  async listProjects(): Promise<HermesProjectSummary[]> {
-    const { stdout } = await this.runner(this.binPath, ["project", "list"]);
+  async listProjects(opts?: { all?: boolean }): Promise<HermesProjectSummary[]> {
+    const args = ["project", "list"];
+    if (opts?.all) args.push("--all");
+    const { stdout } = await this.runner(this.binPath, args);
     return parseHermesProjectList(stdout);
+  }
+
+  /** `hermes project create` — Hermes-side project creation (folders default to CWD-relative paths as given). */
+  async createHermesProject(params: {
+    name: string;
+    slug?: string;
+    folders?: string[];
+    primary?: string;
+    description?: string;
+    icon?: string;
+    color?: string;
+    board?: string;
+    use?: boolean;
+  }): Promise<{ stdout: string }> {
+    const name = params.name.trim();
+    if (!name || name.startsWith("-")) throw new Error("Invalid Hermes project name");
+    const args = ["project", "create", name];
+    for (const folder of params.folders ?? []) {
+      if (!folder || folder.startsWith("-")) throw new Error("Invalid Hermes project folder");
+      args.push(folder);
+    }
+    if (params.slug) {
+      assertSafeSlug(params.slug);
+      args.push("--slug", params.slug);
+    }
+    if (params.primary) args.push("--primary", params.primary);
+    if (params.description) args.push("--description", params.description.slice(0, 1000));
+    if (params.icon) args.push("--icon", params.icon.slice(0, 64));
+    if (params.color) args.push("--color", params.color.slice(0, 64));
+    if (params.board) {
+      assertSafeSlug(params.board);
+      args.push("--board", params.board);
+    }
+    if (params.use) args.push("--use");
+    return this.runner(this.binPath, args);
+  }
+
+  async addProjectFolder(
+    slug: string,
+    path: string,
+    opts?: { label?: string; primary?: boolean },
+  ): Promise<{ stdout: string }> {
+    assertSafeSlug(slug);
+    if (!path || path.startsWith("-")) throw new Error("Invalid folder path");
+    const args = ["project", "add-folder", slug, path];
+    if (opts?.label) args.push("--label", opts.label.slice(0, 200));
+    if (opts?.primary) args.push("--primary");
+    return this.runner(this.binPath, args);
+  }
+
+  async removeProjectFolder(slug: string, path: string): Promise<{ stdout: string }> {
+    assertSafeSlug(slug);
+    if (!path || path.startsWith("-")) throw new Error("Invalid folder path");
+    return this.runner(this.binPath, ["project", "remove-folder", slug, path]);
+  }
+
+  async renameHermesProject(slug: string, name: string): Promise<{ stdout: string }> {
+    assertSafeSlug(slug);
+    const trimmed = name.trim();
+    if (!trimmed || trimmed.startsWith("-")) throw new Error("Invalid Hermes project name");
+    return this.runner(this.binPath, ["project", "rename", slug, trimmed]);
+  }
+
+  async setProjectPrimary(slug: string, path: string): Promise<{ stdout: string }> {
+    assertSafeSlug(slug);
+    if (!path || path.startsWith("-")) throw new Error("Invalid folder path");
+    return this.runner(this.binPath, ["project", "set-primary", slug, path]);
+  }
+
+  async useHermesProject(slug?: string): Promise<{ stdout: string }> {
+    const args = ["project", "use"];
+    if (slug) {
+      assertSafeSlug(slug);
+      args.push(slug);
+    }
+    return this.runner(this.binPath, args);
+  }
+
+  async archiveHermesProject(slug: string): Promise<{ stdout: string }> {
+    assertSafeSlug(slug);
+    return this.runner(this.binPath, ["project", "archive", slug]);
+  }
+
+  async restoreHermesProject(slug: string): Promise<{ stdout: string }> {
+    assertSafeSlug(slug);
+    return this.runner(this.binPath, ["project", "restore", slug]);
+  }
+
+  /**
+   * `hermes project bind-board <slug> [board]` — pushes Hermes 365's board
+   * binding into Hermes state (also best-effort sets the board's
+   * default_workdir to the project primary path upstream).
+   */
+  async bindProjectBoard(slug: string, board: string | null): Promise<{ stdout: string }> {
+    assertSafeSlug(slug);
+    const args = ["project", "bind-board", slug];
+    if (board) {
+      assertSafeSlug(board);
+      args.push(board);
+    }
+    return this.runner(this.binPath, args);
   }
 
   async listKanbanBoards(): Promise<HermesKanbanBoardSummary[]> {
@@ -301,9 +434,52 @@ export class HermesCliBridge {
     return { stdout };
   }
 
-  async launchKanbanSwarm(params: { boardSlug: string; goal: string }): Promise<{ stdout: string }> {
+  /**
+   * `hermes kanban swarm` — --verifier/--synthesizer are argparse-required
+   * in v0.23.1 (omitting them fails before any card is created); workers
+   * are repeatable PROFILE:TITLE[:SKILL,SKILL] cards.
+   */
+  async launchKanbanSwarm(params: {
+    boardSlug: string;
+    goal: string;
+    verifier: string;
+    synthesizer: string;
+    workers?: Array<{ profile: string; title: string; skills?: string[] }>;
+    tenant?: string;
+    priority?: number;
+    createdBy?: string;
+    idempotencyKey?: string;
+  }): Promise<{ stdout: string }> {
     assertSafeSlug(params.boardSlug);
-    const { stdout } = await this.runner(this.binPath, ["kanban", "--board", params.boardSlug, "swarm", params.goal]);
+    assertSafeSlug(params.verifier);
+    assertSafeSlug(params.synthesizer);
+    assertNoLeadingDash(params.goal, "swarm goal");
+    if (!params.workers || params.workers.length === 0) {
+      throw new Error("Swarm requires at least one --worker card (Hermes handler rejects empty swarms)");
+    }
+    const args = ["kanban", "--board", params.boardSlug, "swarm", params.goal];
+    for (const worker of params.workers ?? []) {
+      assertSafeSlug(worker.profile);
+      if (/[:,\n]/.test(worker.title)) throw new Error("Invalid swarm worker title");
+      const skillPart = worker.skills?.length ? `:${worker.skills.join(",")}` : "";
+      args.push("--worker", `${worker.profile}:${worker.title}${skillPart}`);
+    }
+    args.push("--verifier", params.verifier, "--synthesizer", params.synthesizer);
+    if (params.tenant) {
+      assertSafeSlug(params.tenant);
+      args.push("--tenant", params.tenant);
+    }
+    if (params.priority !== undefined) args.push("--priority", String(Math.trunc(params.priority)));
+    if (params.createdBy) {
+      assertSafeSlug(params.createdBy);
+      args.push("--created-by", params.createdBy);
+    }
+    if (params.idempotencyKey) {
+      assertNoLeadingDash(params.idempotencyKey, "idempotency key");
+      args.push("--idempotency-key", params.idempotencyKey);
+    }
+    args.push("--json");
+    const { stdout } = await this.runner(this.binPath, args);
     return { stdout };
   }
 
@@ -480,9 +656,39 @@ export class HermesCliBridge {
   cronRuns!: HermesGatewayAdminBridge["cronRuns"];
   cronIncidents!: HermesGatewayAdminBridge["cronIncidents"];
   cronDoctor!: HermesGatewayAdminBridge["cronDoctor"];
+  cronList!: HermesGatewayAdminBridge["cronList"];
+  cronCancel!: HermesGatewayAdminBridge["cronCancel"];
+  cronAcknowledgeIncident!: HermesGatewayAdminBridge["cronAcknowledgeIncident"];
+  cronNotepad!: HermesGatewayAdminBridge["cronNotepad"];
+  usageQuota!: HermesGatewayAdminBridge["usageQuota"];
+  insights!: HermesGatewayAdminBridge["insights"];
+  hermesLogs!: HermesGatewayAdminBridge["hermesLogs"];
+  doctorReport!: HermesGatewayAdminBridge["doctorReport"];
+  statusReport!: HermesGatewayAdminBridge["statusReport"];
+  monitoringStatus!: HermesGatewayAdminBridge["monitoringStatus"];
+  gatewayEnsure!: HermesGatewayAdminBridge["gatewayEnsure"];
+  gatewayStatus!: HermesGatewayAdminBridge["gatewayStatus"];
+  gatewayList!: HermesGatewayAdminBridge["gatewayList"];
+  pluginsList!: HermesGatewayAdminBridge["pluginsList"];
+  pluginShow!: HermesGatewayAdminBridge["pluginShow"];
+  pluginCapabilities!: HermesGatewayAdminBridge["pluginCapabilities"];
+  approvalsSuggest!: HermesGatewayAdminBridge["approvalsSuggest"];
+  approvalsTest!: HermesGatewayAdminBridge["approvalsTest"];
+  skillsSearchCatalog!: HermesGatewayAdminBridge["skillsSearchCatalog"];
+  skillsInspect!: HermesGatewayAdminBridge["skillsInspect"];
+  skillsCheck!: HermesGatewayAdminBridge["skillsCheck"];
+  skillsListCli!: HermesGatewayAdminBridge["skillsListCli"];
+  profileListCli!: HermesGatewayAdminBridge["profileListCli"];
+  profileShowCli!: HermesGatewayAdminBridge["profileShowCli"];
+  profileDescribe!: HermesGatewayAdminBridge["profileDescribe"];
+  profileCreateCli!: HermesGatewayAdminBridge["profileCreateCli"];
+  sessionsStats!: HermesGatewayAdminBridge["sessionsStats"];
+  sessionsExport!: HermesGatewayAdminBridge["sessionsExport"];
 
   // Git worktree operations live in HermesWorktreeBridge (worktree-ops.ts).
   listWorktrees!: HermesWorktreeBridge["listWorktrees"];
+  pruneWorktrees!: HermesWorktreeBridge["pruneWorktrees"];
+  restoreWorktree!: HermesWorktreeBridge["restoreWorktree"];
   addWorktree!: HermesWorktreeBridge["addWorktree"];
   getWorktreeDiff!: HermesWorktreeBridge["getWorktreeDiff"];
 }

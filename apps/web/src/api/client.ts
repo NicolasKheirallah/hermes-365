@@ -32,6 +32,22 @@ export const GRAPH_SCOPES = {
   outlook: ["Mail.ReadWrite"],
   teamsActivity: ["TeamsActivity.Send"],
   users: ["User.Read.All"],
+  mailRead: ["Mail.Read"],
+  calendarWrite: ["Calendars.ReadWrite"],
+  calendarShared: ["Calendars.Read.Shared"],
+  people: ["People.Read"],
+  presence: ["Presence.Read"],
+  presenceAll: ["Presence.Read.All"],
+  onenote: ["Notes.Read"],
+  channelMessages: ["ChannelMessage.Read.All"],
+  chatMessages: ["Chat.Read"],
+  meetings: ["OnlineMeetings.Read"],
+  meetingTranscripts: ["OnlineMeetingTranscript.Read.All"],
+  meetingAiInsights: ["OnlineMeetingAiInsight.Read.All"],
+  copilotRetrieval: ["Files.Read.All"],
+  connectorsRead: ["ExternalConnection.Read.All"],
+  connectorsWrite: ["ExternalItem.ReadWrite.OwnedBy"],
+  workiq: ["api://workiq.svc.cloud.microsoft/WorkIQAgent.Ask"],
 } as const;
 
 /**
@@ -363,11 +379,33 @@ export class Hermes365ApiClient {
     private readonly getGraphToken?: (scopes: string[]) => Promise<string | null>,
   ) {}
 
-  private async request<T>(path: string, init: RequestInit = {}, graphScopes?: readonly string[]): Promise<T> {
+  private async request<T>(
+    path: string,
+    init: RequestInit = {},
+    graphScopes?: readonly string[],
+    options: { requireWorkIQToken?: boolean } = {},
+  ): Promise<T> {
     const token = await this.getToken();
     const headers = new Headers(init.headers);
     if (token) {
       headers.set("Authorization", `Bearer ${token}`);
+    }
+    if (options.requireWorkIQToken) {
+      let workiqToken: string | null = null;
+      let workiqFailure = "";
+      try {
+        workiqToken = this.getGraphToken ? await this.getGraphToken([...GRAPH_SCOPES.workiq]) : null;
+      } catch (e) {
+        workiqFailure = e instanceof Error ? e.message : String(e);
+      }
+      if (!workiqToken) {
+        throw new ApiError(
+          401,
+          `Microsoft Work IQ access is not connected${workiqFailure ? ` (${workiqFailure})` : ""}. Connect Work IQ and approve WorkIQAgent.Ask.`,
+          "WORKIQ_TOKEN_UNAVAILABLE",
+        );
+      }
+      headers.set("x-workiq-token", workiqToken);
     }
     if (graphScopes) {
       let graphToken: string | null = null;
@@ -2067,5 +2105,283 @@ export class Hermes365ApiClient {
       await new Promise((r) => setTimeout(r, backoffMs));
       backoffMs = Math.min(backoffMs * 2, 30_000);
     }
+  }
+
+  // ── Extended M365 Productivity, Copilot, Meetings, Webhooks & Work IQ ─────
+
+  searchM365(input: {
+    query: string;
+    entityTypes?: Array<"driveItem" | "listItem" | "site" | "message" | "chatMessage" | "event">;
+    size?: number;
+  }): Promise<{ total: number; moreResultsAvailable: boolean; hits: Array<Record<string, unknown>> }> {
+    return this.request(
+      "/api/v1/m365/search",
+      { method: "POST", body: JSON.stringify(input) },
+      GRAPH_SCOPES.copilotRetrieval,
+    );
+  }
+
+  listInboxMessages(params: { top?: number; q?: string; unreadOnly?: boolean } = {}): Promise<{
+    items: Array<Record<string, unknown>>;
+    truncated: boolean;
+  }> {
+    const qs = new URLSearchParams();
+    if (params.top) qs.set("top", String(params.top));
+    if (params.q) qs.set("q", params.q);
+    if (params.unreadOnly) qs.set("unreadOnly", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request(`/api/v1/m365/mail/inbox${suffix}`, {}, GRAPH_SCOPES.mailRead);
+  }
+
+  readMailMessage(messageId: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/v1/m365/mail/messages/${encodeURIComponent(messageId)}`, {}, GRAPH_SCOPES.mailRead);
+  }
+
+  createReplyDraft(messageId: string, comment: string, replyAll = false): Promise<Record<string, unknown>> {
+    return this.request(
+      `/api/v1/m365/mail/messages/${encodeURIComponent(messageId)}/reply-draft`,
+      { method: "POST", body: JSON.stringify({ comment, replyAll }) },
+      GRAPH_SCOPES.outlook,
+    );
+  }
+
+  findMeetingTimes(input: {
+    attendees: string[];
+    durationMinutes?: number;
+    startDateTime?: string;
+    endDateTime?: string;
+  }): Promise<{ suggestions: Array<Record<string, unknown>> }> {
+    return this.request(
+      "/api/v1/m365/calendar/find-meeting-times",
+      { method: "POST", body: JSON.stringify(input) },
+      GRAPH_SCOPES.calendarShared,
+    );
+  }
+
+  createCalendarEvent(input: {
+    subject: string;
+    startDateTime: string;
+    endDateTime: string;
+    timeZone?: string;
+    bodyText?: string;
+    attendees?: string[];
+    isOnlineMeeting?: boolean;
+    location?: string;
+    confirmed: boolean;
+  }): Promise<Record<string, unknown>> {
+    return this.request(
+      "/api/v1/m365/calendar/events",
+      { method: "POST", body: JSON.stringify(input) },
+      GRAPH_SCOPES.calendarWrite,
+    );
+  }
+
+  listTodoLists(): Promise<{ lists: Array<{ id: string; displayName: string; wellknownListName: string }> }> {
+    return this.request("/api/v1/m365/todo/lists", {}, GRAPH_SCOPES.planner);
+  }
+
+  listTodoTasks(listId: string): Promise<{ tasks: Array<Record<string, unknown>> }> {
+    return this.request(`/api/v1/m365/todo/lists/${encodeURIComponent(listId)}/tasks`, {}, GRAPH_SCOPES.planner);
+  }
+
+  createTodoTask(
+    listId: string,
+    input: { title: string; bodyText?: string; dueDateTime?: string; importance?: "low" | "normal" | "high" },
+  ): Promise<Record<string, unknown>> {
+    return this.request(
+      `/api/v1/m365/todo/lists/${encodeURIComponent(listId)}/tasks`,
+      { method: "POST", body: JSON.stringify(input) },
+      GRAPH_SCOPES.planner,
+    );
+  }
+
+  listOnlineMeetings(joinWebUrl?: string): Promise<{ meetings: Array<Record<string, unknown>> }> {
+    const qs = joinWebUrl ? `?joinWebUrl=${encodeURIComponent(joinWebUrl)}` : "";
+    return this.request(`/api/v1/m365/meetings${qs}`, {}, GRAPH_SCOPES.meetings);
+  }
+
+  listMeetingTranscripts(meetingId: string): Promise<{ transcripts: Array<Record<string, unknown>> }> {
+    return this.request(
+      `/api/v1/m365/meetings/${encodeURIComponent(meetingId)}/transcripts`,
+      {},
+      GRAPH_SCOPES.meetingTranscripts,
+    );
+  }
+
+  listMeetingAiInsights(meetingId: string): Promise<{ insights: Array<Record<string, unknown>> }> {
+    return this.request(
+      `/api/v1/m365/meetings/${encodeURIComponent(meetingId)}/ai-insights`,
+      {},
+      GRAPH_SCOPES.meetingAiInsights,
+    );
+  }
+
+  extractMeetingActions(
+    meetingId: string,
+    input: { transcriptId?: string; projectId?: string; profileSlug?: string; useAiInsights?: boolean },
+  ): Promise<{ runId: string; profileSlug: string; meetingId: string; source: string }> {
+    const scopes = input.useAiInsights ? GRAPH_SCOPES.meetingAiInsights : GRAPH_SCOPES.meetingTranscripts;
+    return this.request(
+      `/api/v1/m365/meetings/${encodeURIComponent(meetingId)}/extract-actions`,
+      { method: "POST", body: JSON.stringify(input) },
+      scopes,
+    );
+  }
+
+  getMyPresence(): Promise<{ id: string; availability: string; activity: string; statusMessage: string | null }> {
+    return this.request("/api/v1/m365/presence/me", {}, GRAPH_SCOPES.presence);
+  }
+
+  copilotRetrieval(input: {
+    queryString: string;
+    dataSource?: "sharePoint" | "oneDriveBusiness" | "externalItem";
+    maximumNumberOfResults?: number;
+  }): Promise<{ hits: Array<Record<string, unknown>> }> {
+    return this.request(
+      "/api/v1/m365/copilot/retrieval",
+      { method: "POST", body: JSON.stringify(input) },
+      GRAPH_SCOPES.copilotRetrieval,
+    );
+  }
+
+  getAgentIdentityStatus(): Promise<{
+    configured: boolean;
+    mode: "fic" | "client_secret" | "unconfigured";
+    blueprintId: string | null;
+    agentIdentityId: string | null;
+    provenance: "measured";
+  }> {
+    return this.request("/api/v1/m365/agent-identity/status");
+  }
+
+  getWorkIQCapabilities(probeLive = false): Promise<{
+    enabled: boolean;
+    connected: boolean;
+    provenance: "measured" | "unavailable";
+    endpoints: { mcp: string; rest: string; a2a: string };
+    requiredScope: string;
+    tools: Array<{ name: string; description?: string }>;
+    agentCard: Record<string, unknown> | null;
+  }> {
+    return this.request("/api/v1/workiq/capabilities", {}, undefined, { requireWorkIQToken: probeLive });
+  }
+
+  askWorkIQ(question: string, context?: string): Promise<Record<string, unknown>> {
+    return this.request(
+      "/api/v1/workiq/ask",
+      { method: "POST", body: JSON.stringify({ question, ...(context ? { context } : {}) }) },
+      undefined,
+      { requireWorkIQToken: true },
+    );
+  }
+
+  retrieveWorkIQ(query: string, maxResults = 8): Promise<Record<string, unknown>> {
+    return this.request(
+      "/api/v1/workiq/retrieve",
+      { method: "POST", body: JSON.stringify({ query, maxResults }) },
+      undefined,
+      { requireWorkIQToken: true },
+    );
+  }
+
+  createWorkIQConversation(): Promise<{ id: string; status: string }> {
+    return this.request("/api/v1/workiq/conversations", { method: "POST", body: "{}" }, undefined, {
+      requireWorkIQToken: true,
+    });
+  }
+
+  chatWorkIQ(conversationId: string, message: string): Promise<Record<string, unknown>> {
+    return this.request(
+      `/api/v1/workiq/conversations/${encodeURIComponent(conversationId)}/chat`,
+      { method: "POST", body: JSON.stringify({ message }) },
+      undefined,
+      { requireWorkIQToken: true },
+    );
+  }
+
+  delegateWorkIQA2A(prompt: string, agentName?: string): Promise<Record<string, unknown>> {
+    return this.request(
+      "/api/v1/workiq/a2a/delegate",
+      { method: "POST", body: JSON.stringify({ prompt, ...(agentName ? { agentName } : {}) }) },
+      undefined,
+      { requireWorkIQToken: true },
+    );
+  }
+
+  updatePlannerTaskDetails(
+    taskId: string,
+    input: {
+      description?: string;
+      checklist?: Array<{ id: string; title: string; isChecked?: boolean }>;
+      references?: Array<{ url: string; alias: string; type?: string }>;
+    },
+  ): Promise<{ ok: boolean }> {
+    return this.request(
+      `/api/v1/m365/planner/tasks/${encodeURIComponent(taskId)}/details`,
+      { method: "PATCH", body: JSON.stringify(input) },
+      GRAPH_SCOPES.planner,
+    );
+  }
+
+  listGraphSubscriptions(): Promise<{ subscriptions: Array<Record<string, unknown>> }> {
+    return this.request("/api/v1/m365/subscriptions");
+  }
+
+  createGraphSubscription(input: {
+    resource: string;
+    changeType?: string;
+    expirationMinutes?: number;
+    projectId?: string;
+  }): Promise<Record<string, unknown>> {
+    return this.request(
+      "/api/v1/m365/subscriptions",
+      { method: "POST", body: JSON.stringify(input) },
+      GRAPH_SCOPES.mailRead,
+    );
+  }
+
+  renewGraphSubscription(subscriptionId: string, expirationMinutes = 60): Promise<Record<string, unknown>> {
+    return this.request(
+      `/api/v1/m365/subscriptions/${encodeURIComponent(subscriptionId)}/renew`,
+      { method: "POST", body: JSON.stringify({ expirationMinutes }) },
+      GRAPH_SCOPES.mailRead,
+    );
+  }
+
+  deleteGraphSubscription(subscriptionId: string): Promise<void> {
+    return this.request(
+      `/api/v1/m365/subscriptions/${encodeURIComponent(subscriptionId)}`,
+      { method: "DELETE" },
+      GRAPH_SCOPES.mailRead,
+    );
+  }
+
+  deltaSyncGraphSubscription(
+    subscriptionId: string,
+  ): Promise<{ count: number; items: Array<Record<string, unknown>> }> {
+    return this.request(
+      `/api/v1/m365/subscriptions/${encodeURIComponent(subscriptionId)}/delta-sync`,
+      { method: "POST", body: "{}" },
+      GRAPH_SCOPES.mailRead,
+    );
+  }
+
+  listProjectSharePointLists(projectId: string): Promise<{ lists: Array<Record<string, unknown>> }> {
+    return this.request(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/sharepoint/lists`,
+      {},
+      GRAPH_SCOPES.sharePoint,
+    );
+  }
+
+  listProjectSharePointItemVersions(
+    projectId: string,
+    itemId: string,
+  ): Promise<{ versions: Array<Record<string, unknown>> }> {
+    return this.request(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/sharepoint/items/${encodeURIComponent(itemId)}/versions`,
+      {},
+      GRAPH_SCOPES.sharePoint,
+    );
   }
 }

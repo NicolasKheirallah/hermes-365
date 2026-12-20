@@ -411,6 +411,13 @@ export const TeamsActivityNotificationBodySchema = z.object({
   topicValue: z.string().min(1).max(200),
   previewText: z.string().min(1).max(500),
   webUrl: z.string().url(),
+  activityType: z
+    .enum(["taskCreated", "approvalRequired", "runCompleted", "runFailed", "blockerEscalated", "discussionDecision"])
+    .optional(),
+  templateParameters: z
+    .array(z.object({ name: z.string().min(1).max(64), value: z.string().max(300) }))
+    .max(10)
+    .optional(),
 });
 export type TeamsActivityNotificationBody = z.infer<typeof TeamsActivityNotificationBodySchema>;
 
@@ -712,3 +719,209 @@ export const UpsertPrincipalBodySchema = z.object({
   role: z.enum(["owner", "collaborator", "viewer"]).default("viewer"),
 });
 export type UpsertPrincipalBody = z.infer<typeof UpsertPrincipalBodySchema>;
+
+// ── Extended Microsoft Graph, Copilot & Work IQ Schemas ─────────────────────
+
+export const M365SearchBodySchema = z.object({
+  query: z.string().min(1).max(1000),
+  entityTypes: z
+    .array(z.enum(["driveItem", "listItem", "site", "message", "chatMessage", "event"]))
+    .min(1)
+    .max(6)
+    .optional(),
+  from: z.number().int().min(0).max(1000).optional(),
+  size: z.number().int().min(1).max(50).optional(),
+});
+export type M365SearchBody = z.infer<typeof M365SearchBodySchema>;
+
+export const MailReplyDraftBodySchema = z.object({
+  comment: z.string().min(1).max(50_000),
+  replyAll: z.boolean().optional(),
+});
+export type MailReplyDraftBody = z.infer<typeof MailReplyDraftBodySchema>;
+
+export const FindMeetingTimesBodySchema = z.object({
+  attendees: z.array(z.string().email()).min(1).max(20),
+  durationMinutes: z.number().int().min(15).max(480).optional(),
+  startDateTime: z.string().min(1).max(64).optional(),
+  endDateTime: z.string().min(1).max(64).optional(),
+  maxCandidates: z.number().int().min(1).max(20).optional(),
+});
+export type FindMeetingTimesBody = z.infer<typeof FindMeetingTimesBodySchema>;
+
+export const GetScheduleBodySchema = z.object({
+  schedules: z.array(z.string().email()).min(1).max(20),
+  startDateTime: z.string().min(1).max(64),
+  endDateTime: z.string().min(1).max(64),
+  timeZone: z.string().max(64).optional(),
+});
+export type GetScheduleBody = z.infer<typeof GetScheduleBodySchema>;
+
+export const CreateCalendarEventBodySchema = z.object({
+  subject: z.string().min(1).max(300),
+  startDateTime: z.string().min(1).max(64),
+  endDateTime: z.string().min(1).max(64),
+  timeZone: z.string().max(64).optional(),
+  bodyText: z.string().max(50_000).optional(),
+  attendees: z.array(z.string().email()).max(50).optional(),
+  isOnlineMeeting: z.boolean().optional(),
+  location: z.string().max(300).optional(),
+  confirmed: z.boolean(),
+});
+export type CreateCalendarEventBody = z.infer<typeof CreateCalendarEventBodySchema>;
+
+export const UpdatePlannerTaskDetailsBodySchema = z.object({
+  description: z.string().max(50_000).optional(),
+  checklist: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(64),
+        title: z.string().min(1).max(256),
+        isChecked: z.boolean().optional(),
+      }),
+    )
+    .max(50)
+    .optional(),
+  references: z
+    .array(
+      z.object({
+        url: z.string().url(),
+        alias: z.string().min(1).max(200),
+        type: z.string().max(64).optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
+});
+export type UpdatePlannerTaskDetailsBody = z.infer<typeof UpdatePlannerTaskDetailsBodySchema>;
+
+export const CreateTodoTaskBodySchema = z.object({
+  title: z.string().min(1).max(300),
+  bodyText: z.string().max(20_000).optional(),
+  dueDateTime: z.string().max(64).optional(),
+  importance: z.enum(["low", "normal", "high"]).optional(),
+});
+export type CreateTodoTaskBody = z.infer<typeof CreateTodoTaskBodySchema>;
+
+export const PresencesBatchBodySchema = z.object({
+  userIds: z.array(z.string().min(1).max(128)).min(1).max(100),
+});
+export type PresencesBatchBody = z.infer<typeof PresencesBatchBodySchema>;
+
+export const CopilotRetrievalBodySchema = z.object({
+  queryString: z.string().min(1).max(2000),
+  dataSource: z.enum(["sharePoint", "oneDriveBusiness", "externalItem"]).default("sharePoint"),
+  filterExpression: z.string().max(2000).optional(),
+  maximumNumberOfResults: z.number().int().min(1).max(25).optional(),
+  resourceMetadata: z.array(z.string().max(64)).max(20).optional(),
+});
+export type CopilotRetrievalBody = z.infer<typeof CopilotRetrievalBodySchema>;
+
+export const CopilotSearchBodySchema = z.object({
+  query: z.string().min(1).max(2000),
+  pageSize: z.number().int().min(1).max(50).optional(),
+  dataSources: z.array(z.enum(["oneDrive", "sharePoint"])).optional(),
+});
+export type CopilotSearchBody = z.infer<typeof CopilotSearchBodySchema>;
+
+export const CopilotChatBodySchema = z.object({
+  message: z.string().min(1).max(16_000),
+  additionalContext: z
+    .array(z.object({ text: z.string().min(1).max(8000) }))
+    .max(10)
+    .optional(),
+});
+export type CopilotChatBody = z.infer<typeof CopilotChatBodySchema>;
+
+export const ExternalItemUpsertBodySchema = z.object({
+  itemId: z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[a-zA-Z0-9._-]+$/),
+  title: z.string().min(1).max(300),
+  contentText: z.string().min(1).max(100_000),
+  url: z.string().url(),
+  properties: z.record(z.string(), z.unknown()).optional(),
+  confirmed: z.boolean(),
+});
+export type ExternalItemUpsertBody = z.infer<typeof ExternalItemUpsertBodySchema>;
+
+export const CreateGraphSubscriptionBodySchema = z.object({
+  resource: z.string().min(1).max(500),
+  changeType: z.string().min(1).max(100).default("created,updated"),
+  expirationMinutes: z.number().int().min(15).max(4230).default(60),
+  projectId: z.string().max(128).optional(),
+});
+export type CreateGraphSubscriptionBody = z.infer<typeof CreateGraphSubscriptionBodySchema>;
+
+export const RenewGraphSubscriptionBodySchema = z.object({
+  expirationMinutes: z.number().int().min(15).max(4230).default(60),
+});
+export type RenewGraphSubscriptionBody = z.infer<typeof RenewGraphSubscriptionBodySchema>;
+
+export const ExtractMeetingActionsBodySchema = z.object({
+  transcriptId: z.string().min(1).max(256).optional(),
+  projectId: z.string().min(1).max(128).optional(),
+  profileSlug: z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[a-zA-Z0-9._-]+$/)
+    .optional(),
+  useAiInsights: z.boolean().default(false),
+});
+export type ExtractMeetingActionsBody = z.infer<typeof ExtractMeetingActionsBodySchema>;
+
+export const WorkIQAskBodySchema = z.object({
+  question: z.string().min(1).max(8000),
+  context: z.string().max(16_000).optional(),
+});
+export type WorkIQAskBody = z.infer<typeof WorkIQAskBodySchema>;
+
+export const WorkIQRetrieveBodySchema = z.object({
+  query: z.string().min(1).max(2000),
+  maxResults: z.number().int().min(1).max(25).optional(),
+  dataSources: z.array(z.string().max(64)).max(10).optional(),
+  filter: z.string().max(2000).optional(),
+});
+export type WorkIQRetrieveBody = z.infer<typeof WorkIQRetrieveBodySchema>;
+
+export const WorkIQChatBodySchema = z.object({
+  message: z.string().min(1).max(16_000),
+  additionalContext: z
+    .array(z.object({ text: z.string().min(1).max(8000), description: z.string().max(200).optional() }))
+    .max(10)
+    .optional(),
+  locationHint: z
+    .object({ timeZone: z.string().max(64).optional(), countryOrRegion: z.string().max(16).optional() })
+    .optional(),
+});
+export type WorkIQChatBody = z.infer<typeof WorkIQChatBodySchema>;
+
+export const WorkIQMcpToolBodySchema = z.object({
+  tool: z.enum([
+    "fetch",
+    "fetch_blob",
+    "create_entity",
+    "update_entity",
+    "delete_entity",
+    "do_action",
+    "call_function",
+    "ask",
+    "retrieve",
+    "list_agents",
+    "get_schema",
+    "search_paths",
+  ]),
+  arguments: z.record(z.string(), z.unknown()).default({}),
+  confirmed: z.boolean().optional(),
+});
+export type WorkIQMcpToolBody = z.infer<typeof WorkIQMcpToolBodySchema>;
+
+export const WorkIQA2ADelegateBodySchema = z.object({
+  prompt: z.string().min(1).max(16_000),
+  agentName: z.string().min(1).max(200).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+});
+export type WorkIQA2ADelegateBody = z.infer<typeof WorkIQA2ADelegateBodySchema>;

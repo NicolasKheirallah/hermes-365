@@ -19,6 +19,9 @@ import { registerAgentsRoutes } from "./routes/agents.js";
 import { buildDiagApp } from "./routes/diag.js";
 import { registerDiscussionsRoutes } from "./routes/discussions.js";
 import { registerM365Routes } from "./routes/m365.js";
+import { registerM365MeetingRoutes } from "./routes/m365-meetings.js";
+import { registerM365WebhookRoutes } from "./routes/m365-webhooks.js";
+import { registerWorkIQRoutes } from "./routes/workiq.js";
 import { registerKanbanBoardsRoutes } from "./routes/kanban-boards.js";
 import { registerKanbanRoutes } from "./routes/kanban.js";
 import { registerProjectsRoutes } from "./routes/projects.js";
@@ -39,7 +42,11 @@ export function createIntegrationApp(deps: IntegrationAppDeps): {
 } {
   // Exact-match scrubbing of this deployment's own secrets at every Teams
   // delivery boundary (audit SEC-9); idempotent across app constructions.
-  registerExactSecretsForRedaction([deps.config.hermesApiServerKey, deps.config.botAppPassword]);
+  registerExactSecretsForRedaction([
+    deps.config.hermesApiServerKey,
+    deps.config.botAppPassword,
+    deps.config.entraAgentClientSecret ?? "",
+  ]);
   const ctx = createApiContext(deps);
   const {
     events: { broadcastEvent },
@@ -99,7 +106,7 @@ export function createIntegrationApp(deps: IntegrationAppDeps): {
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob: https:",
         "font-src 'self' data:",
-        "connect-src 'self' https://login.microsoftonline.com https://graph.microsoft.com https://res.cdn.office.net",
+        "connect-src 'self' https://login.microsoftonline.com https://graph.microsoft.com https://workiq.svc.cloud.microsoft https://res.cdn.office.net",
         "frame-ancestors https://teams.microsoft.com https://*.teams.microsoft.com https://*.cloud.microsoft https://*.office.com",
       ].join("; "),
     );
@@ -674,6 +681,9 @@ ${bodyHtml}
   registerProjectsRoutes(app, ctx);
   registerDiscussionsRoutes(app, ctx);
   registerM365Routes(app, ctx);
+  registerM365MeetingRoutes(app, ctx);
+  registerM365WebhookRoutes(app, ctx);
+  registerWorkIQRoutes(app, ctx);
   registerSystemRoutes(app, ctx);
 
   const { diagApp, localDiagToken } = buildDiagApp(ctx);

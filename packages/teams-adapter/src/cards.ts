@@ -25,6 +25,8 @@ export interface AdaptiveCardPayload {
   version: "1.5";
   body: Array<Record<string, unknown>>;
   actions?: Array<Record<string, unknown>>;
+  refresh?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
 }
 
 const SCHEMA_URL = "http://adaptivecards.io/schemas/adaptive-card.json";
@@ -85,11 +87,17 @@ export function buildAgentResponseCard(params: {
   };
 }
 
-export function buildApprovalCard(params: { approval: ApprovalRequest; deepLinkUrl?: string }): AdaptiveCardPayload {
+export function buildApprovalCard(params: {
+  approval: ApprovalRequest;
+  deepLinkUrl?: string;
+  useUniversalActions?: boolean;
+  refreshUserIds?: string[];
+}): AdaptiveCardPayload {
   const { approval } = params;
   const submit = (title: string, decision: string, choice: string, style?: string) => ({
-    type: "Action.Submit",
+    type: params.useUniversalActions ? "Action.Execute" : "Action.Submit",
     title,
+    ...(params.useUniversalActions ? { verb: "h365_approval" } : {}),
     ...(style ? { style } : {}),
     data: {
       action: "h365_approval",
@@ -149,6 +157,19 @@ export function buildApprovalCard(params: { approval: ApprovalRequest; deepLinkU
       },
     ],
     actions,
+    ...(params.useUniversalActions || (params.refreshUserIds && params.refreshUserIds.length > 0)
+      ? {
+          refresh: {
+            action: {
+              type: "Action.Execute",
+              title: "Refresh status",
+              verb: "h365_approval_refresh",
+              data: { approvalId: approval.id },
+            },
+            ...(params.refreshUserIds && params.refreshUserIds.length > 0 ? { userIds: params.refreshUserIds } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -481,5 +502,127 @@ export function buildBlockerEscalationCard(params: {
         ],
       },
     ],
+  };
+}
+
+/** Builds a Teams Collaborative Stage View action payload for Adaptive Cards. */
+export function buildStageViewAction(params: {
+  title: string;
+  contentUrl: string;
+  entityId: string;
+  websiteUrl?: string;
+}): Record<string, unknown> {
+  return {
+    type: "Action.Submit",
+    title: params.title,
+    data: {
+      msteams: {
+        type: "invoke",
+        value: {
+          type: "tab/tabInfoAction",
+          tabInfo: {
+            contentUrl: params.contentUrl,
+            websiteUrl: params.websiteUrl ?? params.contentUrl,
+            name: params.title,
+            entityId: params.entityId,
+          },
+        },
+      },
+    },
+  };
+}
+
+/**
+ * Loop-compatible Adaptive Card for Link Unfurling and Search Message Extensions.
+ * Carries `metadata.webUrl` so Teams can render it as a live Loop component.
+ */
+export function buildUnfurledEntityCard(params: {
+  kind: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  webUrl: string;
+}): AdaptiveCardPayload {
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    metadata: {
+      webUrl: params.webUrl,
+    },
+    body: [
+      {
+        type: "TextBlock",
+        text: sanitizeForTeams(params.kind).toUpperCase(),
+        size: "Small",
+        weight: "Bolder",
+        isSubtle: true,
+      },
+      {
+        type: "TextBlock",
+        text: sanitizeForTeams(params.title),
+        weight: "Bolder",
+        size: "Medium",
+        wrap: true,
+        spacing: "Small",
+      },
+      {
+        type: "TextBlock",
+        text: sanitizeForTeams(params.subtitle),
+        isSubtle: true,
+        size: "Small",
+        wrap: true,
+        spacing: "None",
+      },
+      {
+        type: "TextBlock",
+        text: sanitizeForTeams(params.description).slice(0, 1200),
+        wrap: true,
+        spacing: "Medium",
+      },
+    ],
+    actions: [
+      {
+        type: "Action.OpenUrl",
+        title: "Open in Hermes 365",
+        url: params.webUrl,
+      },
+      buildStageViewAction({
+        title: "Open Stage View",
+        contentUrl: params.webUrl,
+        entityId: `stage-${params.kind.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+      }),
+    ],
+  };
+}
+
+/** Adaptive Card with native CodeBlock for diffs, shell commands, or review snippets. */
+export function buildCodeDiffCard(params: {
+  title: string;
+  language?: string;
+  codeSnippet: string;
+  deepLinkUrl?: string;
+}): AdaptiveCardPayload {
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      {
+        type: "TextBlock",
+        text: sanitizeForTeams(params.title),
+        weight: "Bolder",
+        size: "Medium",
+        wrap: true,
+      },
+      {
+        type: "CodeBlock",
+        codeSnippet: sanitizeForTeams(params.codeSnippet).slice(0, 4000),
+        language: params.language ?? "PlainText",
+      },
+    ],
+    actions: params.deepLinkUrl
+      ? [{ type: "Action.OpenUrl", title: "Inspect Diff", url: params.deepLinkUrl }]
+      : undefined,
   };
 }

@@ -20,6 +20,14 @@ import {
 import { handleApprovalAction, type ApprovalActionDeps } from "./approval-action.js";
 import { handleClarifyAction, handlePrReviewAction, type CardActionsDeps } from "./card-actions.js";
 import { prepareMessageDispatch, type MessageIngressDeps } from "./message-ingress.js";
+import {
+  handleApprovalCardRefresh,
+  handleFeedbackInvoke,
+  handleLinkUnfurling,
+  handleSearchMessageExtension,
+  type SearchAndUnfurlDeps,
+} from "./search-and-unfurl.js";
+import type { TeamsStreamChunkParams } from "./streaming.js";
 
 export interface TeamsActivity {
   type: string;
@@ -69,6 +77,7 @@ export interface ProactiveSender {
   }): Promise<void>;
   getActivityText?(params: { conversationId: string; serviceUrl: string; activityId: string }): Promise<string | null>;
   fetchAttachmentContent?(params: { serviceUrl: string; contentUrl: string }): Promise<Buffer | null>;
+  sendStreamChunk?(params: TeamsStreamChunkParams): Promise<{ streamId: string | null }>;
 }
 
 // Routing types + parser live in message-preamble.ts (re-exported for compatibility).
@@ -217,6 +226,16 @@ export class TeamsBotHandler {
     };
   }
 
+  private searchAndUnfurlDeps(): SearchAndUnfurlDeps {
+    return {
+      store: this.options.store,
+      getProfiles: this.options.getProfiles,
+      publicBaseUrl: this.options.publicBaseUrl,
+      isOwner: (oid) => this.roleOf(oid) === "owner",
+      onEvent: this.options.onEvent,
+    };
+  }
+
   private messageIngressDeps(): MessageIngressDeps {
     return {
       store: this.options.store,
@@ -349,6 +368,65 @@ export class TeamsBotHandler {
           tenantId,
           correlationId,
         });
+      }
+
+      // Teams native AI feedback loop (thumbs up / thumbs down)
+      if (
+        activity.type === "invoke" &&
+        activity.name === "message/submitAction" &&
+        activity.value?.actionName === "feedback"
+      ) {
+        return handleFeedbackInvoke(this.searchAndUnfurlDeps(), {
+          activity,
+          actorOid,
+          tenantId,
+          correlationId,
+        });
+      }
+
+      // Adaptive Card Universal Actions (`Action.Execute` + card `refresh`)
+      if (activity.type === "invoke" && activity.name === "adaptiveCard/action") {
+        const actionObj = (activity.value?.action as Record<string, unknown> | undefined) ?? {};
+        const verb = typeof actionObj.verb === "string" ? actionObj.verb : "";
+        const actionData = (actionObj.data as Record<string, unknown> | undefined) ?? {};
+        if (verb === "h365_approval_refresh") {
+          return handleApprovalCardRefresh(this.searchAndUnfurlDeps(), {
+            approvalId: String(actionData.approvalId ?? ""),
+            actorOid,
+          });
+        }
+        if (verb === "h365_approval") {
+          const decisionRes = await this.handleApprovalAction(
+            { ...activity, value: actionData },
+            actorOid,
+            tenantId,
+            correlationId,
+          );
+          if (decisionRes.status === 200) {
+            return handleApprovalCardRefresh(this.searchAndUnfurlDeps(), {
+              approvalId: String(actionData.approvalId ?? ""),
+              actorOid,
+            });
+          }
+          return {
+            status: 200,
+            body: {
+              statusCode: decisionRes.status,
+              type: "application/vnd.microsoft.error",
+              value: { code: "ActionFailed", message: String(decisionRes.body.error ?? "Approval failed") },
+            },
+          };
+        }
+      }
+
+      // Teams Search Message Extension (`composeExtension/query`)
+      if (activity.type === "invoke" && activity.name === "composeExtension/query") {
+        return handleSearchMessageExtension(this.searchAndUnfurlDeps(), activity.value);
+      }
+
+      // Teams Link Unfurling (`composeExtension/queryLink`)
+      if (activity.type === "invoke" && activity.name === "composeExtension/queryLink") {
+        return handleLinkUnfurling(this.searchAndUnfurlDeps(), activity.value);
       }
 
       // Teams Message Extension fetchTask + invoke actions live in

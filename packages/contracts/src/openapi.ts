@@ -3,7 +3,7 @@
  * root package.json "version" (guarded by tests/config-validation.test.ts);
  * health payloads and the OpenAPI info block both read it from here.
  */
-export const SERVICE_VERSION = "0.3.0";
+export const SERVICE_VERSION = "0.4.0";
 
 export function buildOpenApiDocument(serverUrl = "http://127.0.0.1:3978"): Record<string, unknown> {
   return {
@@ -333,6 +333,106 @@ export function buildOpenApiDocument(serverUrl = "http://127.0.0.1:3978"): Recor
       "/api/v1/projects/{id}/discussions/{discussionId}/post-to-channel": {
         post: { summary: "Post discussion synthesis to the bound Teams channel (owner)" },
       },
+      // ── Extended Microsoft Graph Productivity, Copilot, Meetings & Webhooks ──
+      "/api/v1/m365/search": { post: { summary: "Unified Microsoft Search query across M365 workloads" } },
+      "/api/v1/m365/mail/inbox": { get: { summary: "List Outlook inbox messages (untrusted-framed)" } },
+      "/api/v1/m365/mail/messages/{messageId}": { get: { summary: "Read one Outlook email as untrusted data" } },
+      "/api/v1/m365/mail/messages/{messageId}/reply-draft": {
+        post: { summary: "Create a draft-only Outlook reply (never sends)" },
+      },
+      "/api/v1/m365/calendar/find-meeting-times": {
+        post: { summary: "Find available meeting time slots for attendees" },
+      },
+      "/api/v1/m365/calendar/schedule": { post: { summary: "Check free/busy schedules for attendees" } },
+      "/api/v1/m365/calendar/events": { post: { summary: "Create a calendar event (owner, confirmed)" } },
+      "/api/v1/m365/planner/tasks/{taskId}": { get: { summary: "Get full Microsoft Planner task metadata" } },
+      "/api/v1/m365/planner/tasks/{taskId}/details": {
+        patch: { summary: "Update Planner task description, checklist, and references" },
+      },
+      "/api/v1/projects/{id}/sharepoint/items/{itemId}/versions": {
+        get: { summary: "List version history for a SharePoint document" },
+      },
+      "/api/v1/projects/{id}/sharepoint/lists": { get: { summary: "List SharePoint lists in bound site" } },
+      "/api/v1/projects/{id}/sharepoint/lists/{listId}/items": {
+        get: { summary: "List items in a SharePoint list (untrusted-framed)" },
+      },
+      "/api/v1/m365/todo/lists": { get: { summary: "List Microsoft To Do lists" } },
+      "/api/v1/m365/todo/lists/{listId}/tasks": {
+        get: { summary: "List tasks in a Microsoft To Do list" },
+        post: { summary: "Create a Microsoft To Do task" },
+      },
+      "/api/v1/m365/people/relevant": { get: { summary: "List relevance-ranked collaborators (/me/people)" } },
+      "/api/v1/m365/people/org": { get: { summary: "Get user manager and direct reports" } },
+      "/api/v1/m365/presence/me": { get: { summary: "Get signed-in user Teams presence" } },
+      "/api/v1/m365/presence/batch": { post: { summary: "Batch-fetch Teams presence by user IDs" } },
+      "/api/v1/m365/insights/{kind}": { get: { summary: "List trending, used, or shared Office Graph insights" } },
+      "/api/v1/m365/onenote/notebooks": { get: { summary: "List OneNote notebooks" } },
+      "/api/v1/m365/onenote/pages": { get: { summary: "List OneNote pages" } },
+      "/api/v1/m365/onenote/pages/{pageId}": { get: { summary: "Read OneNote page content as untrusted data" } },
+      "/api/v1/m365/teams/{teamId}/channels/{channelId}/messages": {
+        get: { summary: "Read recent Teams channel messages (untrusted-framed)" },
+      },
+      "/api/v1/m365/chats/{chatId}/messages": {
+        get: { summary: "Read recent Teams chat messages (untrusted-framed)" },
+      },
+      "/api/v1/m365/copilot/retrieval": {
+        post: { summary: "Microsoft 365 Copilot Retrieval API (security-trimmed RAG chunks)" },
+      },
+      "/api/v1/m365/copilot/search": { post: { summary: "Microsoft 365 Copilot hybrid semantic Search API" } },
+      "/api/v1/m365/copilot/conversations": { post: { summary: "Create a Microsoft 365 Copilot Graph conversation" } },
+      "/api/v1/m365/copilot/conversations/{conversationId}/chat": {
+        post: { summary: "Send a message in a Microsoft 365 Copilot Graph conversation" },
+      },
+      "/api/v1/m365/connectors": { get: { summary: "List Microsoft 365 Copilot external connections" } },
+      "/api/v1/m365/connectors/{connectionId}/items": {
+        put: { summary: "Index an approved external item into a Copilot Connector (owner, confirmed)" },
+      },
+      "/api/v1/m365/meetings": { get: { summary: "List Teams online meetings" } },
+      "/api/v1/m365/meetings/{meetingId}/transcripts": { get: { summary: "List transcripts for a Teams meeting" } },
+      "/api/v1/m365/meetings/{meetingId}/transcripts/{transcriptId}": {
+        get: { summary: "Read VTT meeting transcript as untrusted data" },
+      },
+      "/api/v1/m365/meetings/{meetingId}/ai-insights": {
+        get: { summary: "Get Copilot AI Insights (Intelligent Recap) for a meeting" },
+      },
+      "/api/v1/m365/meetings/{meetingId}/extract-actions": {
+        post: { summary: "Dispatch Hermes to extract Kanban tasks & decisions from a meeting transcript or AI recap" },
+      },
+      "/api/v1/m365/agent-identity/status": {
+        get: { summary: "Inspect Microsoft Entra Agent ID configuration status (owner)" },
+      },
+      "/api/graph-webhooks": {
+        post: { summary: "Microsoft Graph Change Notification webhook ingress (clientState verified)", security: [] },
+      },
+      "/api/v1/m365/subscriptions": {
+        get: { summary: "List active Graph webhook subscriptions (owner)" },
+        post: { summary: "Create a Graph webhook subscription (owner)" },
+      },
+      "/api/v1/m365/subscriptions/{subscriptionId}/renew": {
+        post: { summary: "Renew a Graph webhook subscription (owner)" },
+      },
+      "/api/v1/m365/subscriptions/{subscriptionId}": {
+        delete: { summary: "Delete a Graph webhook subscription (owner)" },
+      },
+      "/api/v1/m365/subscriptions/{subscriptionId}/delta-sync": {
+        post: { summary: "Run a Graph delta query sync for a subscription (owner)" },
+      },
+      "/api/v1/m365/feedback": { get: { summary: "List recorded Teams Bot thumbs feedback (owner)" } },
+      // ── Microsoft Work IQ (MCP, REST, A2A) ──
+      "/api/v1/workiq/capabilities": { get: { summary: "Probe Work IQ MCP, REST, and A2A capabilities" } },
+      "/api/v1/workiq/ask": { post: { summary: "Ask Work IQ natural-language workplace intelligence" } },
+      "/api/v1/workiq/retrieve": {
+        post: { summary: "Retrieve-first Work IQ grounding chunks for local Hermes synthesis" },
+      },
+      "/api/v1/workiq/conversations": { post: { summary: "Create a Work IQ REST multi-turn conversation" } },
+      "/api/v1/workiq/conversations/{conversationId}/chat": {
+        post: { summary: "Send a chat message in a Work IQ REST conversation" },
+      },
+      "/api/v1/workiq/mcp/tool": {
+        post: { summary: "Invoke a policy-gated Work IQ MCP tool (mutations require owner + confirmed)" },
+      },
+      "/api/v1/workiq/a2a/delegate": { post: { summary: "Delegate a task to a Work IQ A2A agent" } },
+      "/api/v1/workiq/schema": { get: { summary: "Fetch runtime OpenAPI schema for a Work IQ resource path" } },
     },
   };
 }

@@ -4,6 +4,7 @@ import { type HermesGatewayClient, HermesOfflineError } from "@hermes365/hermes-
 import type { Hermes365Store } from "@hermes365/persistence";
 import type { ProactiveSender } from "./bot-handler.js";
 import { buildAgentQuestionCard, buildAgentResponseCard, buildApprovalCard, buildOfflineCard } from "./cards.js";
+import { TeamsStreamSession } from "./streaming.js";
 import { withPartialNote } from "./suspended-delivery.js";
 
 /**
@@ -82,6 +83,13 @@ export async function dispatchAndDeliverAsync(
 
     let accumulated = "";
     let deliveredTerminal = false;
+    const streamSession = new TeamsStreamSession(deps.proactiveSender, {
+      conversationId: params.conversationId,
+      serviceUrl: params.serviceUrl,
+    });
+    if (streamSession.isSupported) {
+      await streamSession.sendInformative(`${params.profile.displayName} is working on your request...`);
+    }
     pollForTerminal = async () => {
       if (pollRan) return deliveredTerminal;
       pollRan = true;
@@ -177,6 +185,15 @@ export async function dispatchAndDeliverAsync(
     )) {
       if (evt.type === "delta") {
         accumulated += evt.text;
+        if (streamSession.isSupported) {
+          await streamSession.sendDelta(accumulated);
+        }
+      } else if (evt.type === "tool_call" && streamSession.isSupported) {
+        const toolName =
+          typeof (evt as Record<string, unknown>).toolName === "string"
+            ? String((evt as Record<string, unknown>).toolName)
+            : "tool";
+        await streamSession.sendInformative(`${params.profile.displayName} is running ${toolName}...`);
       } else if (evt.type === "approval_required") {
         awaitingDecision = true;
         const nonce = generateApprovalNonce();
@@ -212,6 +229,7 @@ export async function dispatchAndDeliverAsync(
           card: buildApprovalCard({
             approval,
             deepLinkUrl: `${deps.publicBaseUrl}/app/approvals/${approval.id}`,
+            useUniversalActions: true,
           }),
         });
         if (sent?.activityId) {
@@ -249,16 +267,28 @@ export async function dispatchAndDeliverAsync(
       } else if (evt.type === "completed") {
         deliveredTerminal = true;
         const finalText = evt.outputText || accumulated;
-        await deps.proactiveSender.send({
-          conversationId: params.conversationId,
-          serviceUrl: params.serviceUrl,
-          card: buildAgentResponseCard({
-            agent: params.profile,
-            text: finalText,
-            runId: run.runId,
-            deepLinkUrl: `${deps.publicBaseUrl}/app/runs/${run.runId}?profile=${encodeURIComponent(params.profile.slug)}`,
-          }),
+        const responseCard = buildAgentResponseCard({
+          agent: params.profile,
+          text: finalText,
+          runId: run.runId,
+          deepLinkUrl: `${deps.publicBaseUrl}/app/runs/${run.runId}?profile=${encodeURIComponent(params.profile.slug)}`,
         });
+        const streamed = streamSession.isSupported
+          ? await streamSession.finalize({
+              text: finalText,
+              card: responseCard,
+              aiGenerated: true,
+              feedbackLoopEnabled: true,
+              streamResult: "success",
+            })
+          : false;
+        if (!streamed) {
+          await deps.proactiveSender.send({
+            conversationId: params.conversationId,
+            serviceUrl: params.serviceUrl,
+            card: responseCard,
+          });
+        }
       } else if (evt.type === "failed") {
         deliveredTerminal = true;
         await deps.proactiveSender.send({

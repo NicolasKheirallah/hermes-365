@@ -19,11 +19,13 @@ import {
   DocumentRegular,
   FolderRegular,
   MailRegular,
+  SparkleRegular,
 } from "@fluentui/react-icons";
 import type { ProjectContext } from "@hermes365/contracts";
 import { EmptyState, PageHeader } from "@hermes365/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, buildBriefingSynthesisPrompt, type Hermes365ApiClient } from "../api/client.js";
+import { WorkIQAndM365Panel } from "./WorkIQAndM365Panel.js";
 
 const useStyles = makeStyles({
   page: {
@@ -235,6 +237,7 @@ export interface KnowledgeViewProps {
   projects: ProjectContext[];
   api: Hermes365ApiClient;
   onConnectMicrosoft365?: () => void;
+  onConnectWorkIQ?: () => void;
   /** Shared App-level selection (null = first project). */
   selectedProjectId: string | null;
   onSelectProject: (id: string | null) => void;
@@ -246,6 +249,7 @@ export function KnowledgeView({
   projects,
   api,
   onConnectMicrosoft365,
+  onConnectWorkIQ,
   selectedProjectId,
   onSelectProject,
   // Fail-closed default (Round 48): M365 write UI only on a positive owner
@@ -254,7 +258,7 @@ export function KnowledgeView({
 }: KnowledgeViewProps) {
   const styles = useStyles();
   const mountStagger = ["", styles.mountIn40, styles.mountIn80, styles.mountIn120];
-  const [tab, setTab] = useState<"decisions" | "sharepoint" | "outlook">("decisions");
+  const [tab, setTab] = useState<"decisions" | "sharepoint" | "outlook" | "workiq">("decisions");
   const projectId = selectedProjectId ?? "";
   const setProjectId = (id: string) => onSelectProject(id);
   const [decisions, setDecisions] = useState<
@@ -281,6 +285,8 @@ export function KnowledgeView({
   const [spReadContent, setSpReadContent] = useState<string | null>(null);
   const [spReadingId, setSpReadingId] = useState<string | null>(null);
   const [spReadError, setSpReadError] = useState<{ headline: string; message: string } | null>(null);
+  const [spVersions, setSpVersions] = useState<Array<Record<string, unknown>>>([]);
+  const [spVersionsBusy, setSpVersionsBusy] = useState(false);
 
   // Outlook & Calendar state
   const [calendarEvents, setCalendarEvents] = useState<
@@ -643,7 +649,7 @@ export function KnowledgeView({
         <TabList
           size="small"
           selectedValue={tab}
-          onTabSelect={(_ev, d) => setTab(d.value as "decisions" | "sharepoint" | "outlook")}
+          onTabSelect={(_ev, d) => setTab(d.value as "decisions" | "sharepoint" | "outlook" | "workiq")}
           aria-label="Knowledge tabs"
         >
           <Tab id="knowledge-tab-decisions" value="decisions" icon={<BookOpenRegular />}>
@@ -654,6 +660,9 @@ export function KnowledgeView({
           </Tab>
           <Tab id="knowledge-tab-outlook" value="outlook" icon={<CalendarRegular />}>
             Calendar & Outlook <span data-tab-count>({calendarEvents.length})</span>
+          </Tab>
+          <Tab id="knowledge-tab-workiq" value="workiq" icon={<SparkleRegular />}>
+            Work IQ &amp; M365
           </Tab>
         </TabList>
       </div>
@@ -1041,15 +1050,48 @@ export function KnowledgeView({
                   >
                     Retry
                   </Button>
-                  <Button
-                    size="small"
-                    appearance="subtle"
-                    className={styles.actionBtn}
-                    onClick={handleCloseSharePointDocument}
-                  >
-                    Close
-                  </Button>
+                  <div className={styles.bannerRow}>
+                    {activeProjectId && (
+                      <Button
+                        size="small"
+                        appearance="secondary"
+                        className={styles.actionBtn}
+                        disabled={spVersionsBusy}
+                        onClick={() => {
+                          setSpVersionsBusy(true);
+                          void api
+                            .listProjectSharePointItemVersions(activeProjectId, spReadItem.id)
+                            .then((r) => setSpVersions(r.versions ?? []))
+                            .catch(() => setSpVersions([]))
+                            .finally(() => setSpVersionsBusy(false));
+                        }}
+                      >
+                        {spVersionsBusy ? "Loading versions…" : "Version History"}
+                      </Button>
+                    )}
+                    <Button
+                      size="small"
+                      appearance="subtle"
+                      className={styles.actionBtn}
+                      onClick={() => {
+                        setSpVersions([]);
+                        handleCloseSharePointDocument();
+                      }}
+                    >
+                      Close
+                    </Button>
+                  </div>
                 </div>
+                {spVersions.length > 0 && (
+                  <section className={styles.list} aria-label="Document version history">
+                    {spVersions.map((v) => (
+                      <Caption1 key={String(v.id ?? "")} className={styles.subtle}>
+                        v{String(v.id ?? "")} · {String(v.lastModifiedDateTime ?? "")} ·{" "}
+                        {String(v.lastModifiedBy ?? "unknown")} ({String(v.size ?? 0)} B)
+                      </Caption1>
+                    ))}
+                  </section>
+                )}
                 <details>
                   <summary className={styles.detailsSummary}>Details</summary>
                   <Caption1 className={styles.subtle}>{spReadError.message}</Caption1>
@@ -1072,15 +1114,48 @@ export function KnowledgeView({
                       {spReadItem.name}
                     </Text>
                   </div>
-                  <Button
-                    size="small"
-                    appearance="subtle"
-                    className={styles.actionBtn}
-                    onClick={handleCloseSharePointDocument}
-                  >
-                    Close
-                  </Button>
+                  <div className={styles.bannerRow}>
+                    {activeProjectId && (
+                      <Button
+                        size="small"
+                        appearance="secondary"
+                        className={styles.actionBtn}
+                        disabled={spVersionsBusy}
+                        onClick={() => {
+                          setSpVersionsBusy(true);
+                          void api
+                            .listProjectSharePointItemVersions(activeProjectId, spReadItem.id)
+                            .then((r) => setSpVersions(r.versions ?? []))
+                            .catch(() => setSpVersions([]))
+                            .finally(() => setSpVersionsBusy(false));
+                        }}
+                      >
+                        {spVersionsBusy ? "Loading versions…" : "Version History"}
+                      </Button>
+                    )}
+                    <Button
+                      size="small"
+                      appearance="subtle"
+                      className={styles.actionBtn}
+                      onClick={() => {
+                        setSpVersions([]);
+                        handleCloseSharePointDocument();
+                      }}
+                    >
+                      Close
+                    </Button>
+                  </div>
                 </div>
+                {spVersions.length > 0 && (
+                  <section className={styles.list} aria-label="Document version history">
+                    {spVersions.map((v) => (
+                      <Caption1 key={String(v.id ?? "")} className={styles.subtle}>
+                        v{String(v.id ?? "")} · {String(v.lastModifiedDateTime ?? "")} ·{" "}
+                        {String(v.lastModifiedBy ?? "unknown")} ({String(v.size ?? 0)} B)
+                      </Caption1>
+                    ))}
+                  </section>
+                )}
                 {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable document region must be keyboard-focusable to scroll */}
                 <section tabIndex={0} aria-label="Document content" className={styles.docBody}>
                   <pre style={{ margin: 0, font: "inherit" }}>{spReadContent}</pre>
@@ -1308,6 +1383,9 @@ export function KnowledgeView({
               </div>
             )}
           </div>
+        )}
+        {tab === "workiq" && (
+          <WorkIQAndM365Panel api={api} activeProjectId={activeProjectId} onConnectWorkIQ={onConnectWorkIQ} />
         )}
       </div>
     </div>

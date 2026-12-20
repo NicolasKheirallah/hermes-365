@@ -325,3 +325,11 @@ export function wrapUntrustedExternalContent(sourceLabel: string, content: strin
     `[/UNTRUSTED_EXTERNAL_DATA]`,
   ].join("\n");
 }
+
+export {
+  EntraAgentIdentityClient,
+  inspectAgentIdentityClaims,
+  type EntraAgentIdentityConfig,
+  type AgentIdentityStatus,
+  type AgentTokenClaimsSummary,
+} from "./agent-identity.js";

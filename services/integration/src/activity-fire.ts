@@ -260,4 +260,83 @@ export class ActivityFire {
       this.scheduleRetry(id, profileSlug, recipients);
     }
   }
+
+  /**
+   * Fires a typed Teams Activity Feed notification for any of the 6 manifest activityTypes
+   * (`approvalRequired`, `runCompleted`, `runFailed`, `blockerEscalated`, `discussionDecision`, `taskCreated`).
+   * When `deferIfBusy` is true, checks recipient Teams presence and skips recipients currently
+   * in `DoNotDisturb`, `Busy`, or `Presenting` states (urgent approvals/blockers never defer).
+   */
+  async fireTypedActivity(params: {
+    dedupeId: string;
+    activityType:
+      | "taskCreated"
+      | "approvalRequired"
+      | "runCompleted"
+      | "runFailed"
+      | "blockerEscalated"
+      | "discussionDecision";
+    topicValue: string;
+    previewText: string;
+    webPath?: string;
+    templateParameters?: Array<{ name: string; value: string }>;
+    deferIfBusy?: boolean;
+  }): Promise<{ sent: number; deferred: number }> {
+    if (!this.enabled) return { sent: 0, deferred: 0 };
+    const id = `${params.activityType}:${params.dedupeId.trim()}`;
+    if (!params.dedupeId.trim() || this.firedIds.has(id)) return { sent: 0, deferred: 0 };
+    const recipients = this.resolveRecipients();
+    if (recipients.length === 0) return { sent: 0, deferred: 0 };
+
+    try {
+      const token = await this.getGraphAppToken();
+      const graph = new MicrosoftGraphClient({ accessToken: token, fetchImpl: this.fetchImpl });
+      let activeRecipients = recipients;
+      let deferred = 0;
+
+      if (
+        params.deferIfBusy &&
+        params.activityType !== "approvalRequired" &&
+        params.activityType !== "blockerEscalated"
+      ) {
+        try {
+          const presences = await graph.getPresencesByUserId(recipients);
+          const busySet = new Set(
+            presences
+              .filter(
+                (p) => p.availability === "DoNotDisturb" || p.activity === "InAMeeting" || p.activity === "Presenting",
+              )
+              .map((p) => p.id),
+          );
+          activeRecipients = recipients.filter((oid) => !busySet.has(oid));
+          deferred = recipients.length - activeRecipients.length;
+        } catch {
+          // Presence.Read.All not consented: fall back to immediate delivery.
+        }
+      }
+
+      const webUrl = `${this.deps.publicBaseUrl.replace(/\/+$/, "")}${params.webPath ?? "/app/"}`;
+      let sent = 0;
+      for (const userId of activeRecipients) {
+        try {
+          await graph.sendActivityNotificationAsApp({
+            userId,
+            topicValue: params.topicValue,
+            previewText: params.previewText,
+            webUrl,
+            accessToken: token,
+            activityType: params.activityType,
+            templateParameters: params.templateParameters,
+          });
+          sent += 1;
+        } catch {
+          // Per-recipient isolation
+        }
+      }
+      if (sent > 0) this.markFired(id);
+      return { sent, deferred };
+    } catch {
+      return { sent: 0, deferred: 0 };
+    }
+  }
 }

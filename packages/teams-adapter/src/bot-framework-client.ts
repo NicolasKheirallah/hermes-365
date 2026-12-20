@@ -1,6 +1,7 @@
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { AuthenticationError, isAllowedBotServiceUrl } from "@hermes365/auth";
 import type { OutgoingTeamsMessage, ProactiveSender } from "./bot-handler.js";
+import type { TeamsStreamChunkParams } from "./streaming.js";
 
 const BOT_FRAMEWORK_JWKS_URL = "https://login.botframework.com/v1/.well-known/keys";
 const BOT_FRAMEWORK_ISSUER = "https://api.botframework.com";
@@ -166,6 +167,89 @@ export class BotFrameworkProactiveSender implements ProactiveSender {
     }
     const body = (await res.json().catch(() => ({}))) as { id?: string };
     return { activityId: typeof body.id === "string" ? body.id : null };
+  }
+
+  /**
+   * Sends a Teams Bot Framework progressive streaming chunk (`informative`, `streaming`, or `final`),
+   * attaching AI-generated labels, grounded citations, and native feedback loop flags on `final`.
+   */
+  async sendStreamChunk(params: TeamsStreamChunkParams): Promise<{ streamId: string | null }> {
+    if (!isAllowedBotServiceUrl(params.serviceUrl)) {
+      throw new Error(`Refusing stream delivery to untrusted serviceUrl: ${params.serviceUrl}`);
+    }
+    const token = await this.getAccessToken();
+    const base = params.serviceUrl.replace(/\/+$/, "");
+    const url = `${base}/v3/conversations/${encodeURIComponent(params.conversationId)}/activities`;
+
+    const isFinal = params.streamType === "final";
+    const entities: Array<Record<string, unknown>> = [
+      {
+        type: "streaminfo",
+        ...(params.streamId ? { streamId: params.streamId } : {}),
+        streamType: params.streamType,
+        streamSequence: params.streamSequence,
+        ...(isFinal && params.streamResult ? { streamResult: params.streamResult } : {}),
+      },
+    ];
+
+    if (isFinal && (params.aiGenerated || (params.citations && params.citations.length > 0))) {
+      const msgEntity: Record<string, unknown> = {
+        type: "https://schema.org/Message",
+        "@type": "Message",
+        "@context": "https://schema.org",
+      };
+      if (params.aiGenerated) {
+        msgEntity.additionalType = ["AIGeneratedContent"];
+      }
+      if (params.citations && params.citations.length > 0) {
+        msgEntity.citation = params.citations.map((c) => ({
+          "@type": "Claim",
+          position: c.position,
+          appearance: {
+            "@type": "DigitalDocument",
+            name: c.title,
+            url: c.url,
+            ...(c.snippet ? { abstract: c.snippet } : {}),
+          },
+        }));
+      }
+      entities.push(msgEntity);
+    }
+
+    const activity: Record<string, unknown> = {
+      type: isFinal ? "message" : "typing",
+      text: params.text,
+      ...(isFinal ? { textFormat: "markdown" } : {}),
+      ...(params.replyToId ? { replyToId: params.replyToId } : {}),
+      entities,
+      ...(isFinal && params.feedbackLoopEnabled ? { channelData: { feedbackLoopEnabled: true } } : {}),
+    };
+
+    if (isFinal && params.card) {
+      activity.attachments = [
+        {
+          contentType: "application/vnd.microsoft.card.adaptive",
+          content: params.card,
+        },
+      ];
+    }
+
+    const res = await this.fetchImpl(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(activity),
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(`Teams stream chunk (${params.streamType}) failed (${res.status}): ${errText}`);
+    }
+    const body = (await res.json().catch(() => ({}))) as { id?: string };
+    return { streamId: typeof body.id === "string" ? body.id : (params.streamId ?? null) };
   }
 
   async updateActivity(params: {

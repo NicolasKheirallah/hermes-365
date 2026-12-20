@@ -77,6 +77,22 @@ const ConfigSchema = z
     localDiagToken: z.string().min(16).optional(),
     trustProxy: z.boolean().default(false),
     logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
+    /** Optional Work IQ endpoints (GA June 2026); default to Microsoft's hosted endpoints. */
+    workiqEnabled: z.boolean().optional(),
+    workiqMcpUrl: z.string().url().optional(),
+    workiqRestUrl: z.string().url().optional(),
+    workiqA2aUrl: z.string().url().optional(),
+    /** Optional Microsoft Entra Agent ID configuration for autonomous background Graph access. */
+    entraAgentBlueprintId: z
+      .string()
+      .refine((v) => v === "" || GUID_RE.test(v), "ENTRA_AGENT_BLUEPRINT_ID must be a GUID when set")
+      .optional(),
+    entraAgentIdentityId: z
+      .string()
+      .refine((v) => v === "" || GUID_RE.test(v), "ENTRA_AGENT_IDENTITY_ID must be a GUID when set")
+      .optional(),
+    entraAgentClientSecret: z.string().optional(),
+    entraAgentFicAssertionPath: z.string().optional(),
   })
   .superRefine((cfg, ctx) => {
     // All-zeros GUIDs are setup-wizard loopback placeholders: tolerated only in
@@ -158,6 +174,14 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Integra
     tunnelProvider: env.TUNNEL_PROVIDER,
     maxConcurrentRuns: env.HERMES365_MAX_CONCURRENT_RUNS,
     kanbanWatchMaxBoards: env.HERMES365_KANBAN_WATCH_MAX_BOARDS,
+    workiqEnabled: env.WORKIQ_ENABLED === "true" || env.WORKIQ_ENABLED === "1",
+    workiqMcpUrl: env.WORKIQ_MCP_URL || undefined,
+    workiqRestUrl: env.WORKIQ_REST_URL || undefined,
+    workiqA2aUrl: env.WORKIQ_A2A_URL || undefined,
+    entraAgentBlueprintId: env.ENTRA_AGENT_BLUEPRINT_ID ?? "",
+    entraAgentIdentityId: env.ENTRA_AGENT_IDENTITY_ID ?? "",
+    entraAgentClientSecret: env.ENTRA_AGENT_CLIENT_SECRET ?? "",
+    entraAgentFicAssertionPath: env.ENTRA_AGENT_FIC_ASSERTION_PATH ?? "",
     tokenPrices: parseTokenPrices(env.HERMES365_TOKEN_PRICES_JSON),
     approvalTtlSeconds: env.HERMES365_APPROVAL_TTL_SECONDS,
     runStreamMaxLifetimeMs: env.HERMES365_RUN_STREAM_MAX_LIFETIME_MS,

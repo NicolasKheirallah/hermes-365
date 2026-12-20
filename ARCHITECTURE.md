@@ -1,6 +1,6 @@
 # Hermes 365: System Architecture
 
-**Version:** 0.3.0 (single source: root `package.json`; reported version is `SERVICE_VERSION` in `@hermes365/contracts`, parity-tested).
+**Version:** 0.4.0 (single source: root `package.json`; reported version is `SERVICE_VERSION` in `@hermes365/contracts`, parity-tested).
 **Target Runtime:** macOS 14+ and Windows 11 (local-first) + Microsoft Teams (Desktop, Web, Mobile).  
 **Upstream Runtime:** Stock `Hermes Agent` (`>= v0.23.1`, zero-fork).
 
@@ -137,12 +137,17 @@ Every incoming request must resolve to an explicit, authorized `ProjectContext`.
 ## 7. Microsoft 365 integration & auth separation
 
 1. **Interactive Tab / Web Operations (User-Delegated via MSAL NAA):**
-   - The packages `@azure/msal-browser` and `@microsoft/teams-js` acquire scoped tokens directly inside Teams (Nested App Authentication). They also acquire tokens in standalone browsers.
-   - Used for user-initiated SharePoint browsing, Planner milestone push, and Outlook/Calendar context + draft creation.
-2. **Bot Messaging Identity (Azure Bot F0):**
-   - Used strictly for receiving Teams activities and sending proactive notifications/Adaptive Cards via stored `ConversationReference` records.
-3. **Autonomous Background Operations:**
-   - Never assume delegated user tokens remain valid indefinitely. If a background agent requires Graph access, it needs a valid delegated token. It also needs a user-consented delegated permission (`Sites.Selected`). Without a valid token or permission, the task pauses cleanly. It notifies the owner to re-authenticate or approve.
+   - The packages `@azure/msal-browser` and `@microsoft/teams-js` acquire scoped tokens directly inside Teams (Nested App Authentication) and standalone browsers.
+   - Covers SharePoint browsing/lists/versions/upload sessions, Microsoft Search (`/search/query`), Planner milestones + task details, Outlook inbox/drafts/reply-drafts, Calendar `calendarView`/`findMeetingTimes`/`getSchedule`/confirmed event creation, Microsoft To Do, People/Org/Presence/Insights, OneNote, Teams channel/chat context, Teams meeting transcripts, and Microsoft 365 Copilot Graph APIs (`/copilot/retrieval`, `/copilot/search`, `/copilot/conversations`, `/aiInsights`, Copilot Connectors).
+2. **Optional Microsoft Work IQ Integration (MCP, REST & A2A):**
+   - Optional consumption-based integration (`WORKIQ_ENABLED=true`, billed via Copilot Credits independent of per-user Copilot seats) connecting to `https://workiq.svc.cloud.microsoft/mcp`, `/rest/conversations`, and `/a2a/`.
+   - Enforces fail-closed `x-workiq-token` JWT signature/OID/audience (`api://workiq.svc.cloud.microsoft`)/scope (`WorkIQAgent.Ask`) binding, `confirmed: true` + owner RBAC on all mutation MCP tools, and `wrapUntrustedExternalContent` framing on all outputs.
+3. **Bot Messaging Identity (Azure Bot F0):**
+   - Used for receiving Teams activities, progressive streaming responses (`informative` → `streaming` → `final` with `AIGeneratedContent` label, Schema.org citations, and native feedback loop), Adaptive Card Universal Actions (`Action.Execute` + `refresh`), Search Message Extensions (`searchHermes`), Link Unfurling + Loop-ready cards, and proactive notifications via stored `ConversationReference` records.
+   - Typed Activity Feed pings (`approvalRequired`, `runCompleted`, `runFailed`, `blockerEscalated`, `discussionDecision`, `taskCreated`) support presence-aware deferral for non-urgent events.
+4. **Autonomous Background Operations & Entra Agent ID:**
+   - Never assume delegated user tokens remain valid indefinitely. When optional **Microsoft Entra Agent ID** (`ENTRA_AGENT_BLUEPRINT_ID`, `ENTRA_AGENT_IDENTITY_ID`, FIC assertion or secret) is configured, background operations (such as automatic Graph webhook subscription renewal) acquire `fmi_path` autonomous tokens with a distinct agent `sub` identity; interactive multi-agent chains use OAuth 2.0 OBO preserving user `sub` + agent `act` claims. Without Agent ID or a valid delegated token, background Graph tasks pause cleanly.
+   - Real-time **Graph Change Notifications (Webhooks)** terminate at `POST /api/graph-webhooks` (verified via constant-time SHA-256 `clientState` hash against SQLite migration v18 `graph_subscriptions`) and pair with `@odata.deltaLink` pull-sync.
 
 ---
 

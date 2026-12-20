@@ -12,8 +12,25 @@ export {
   buildPullRequestReviewCard,
   buildMilestoneCompletionCard,
   buildBlockerEscalationCard,
+  buildStageViewAction,
+  buildUnfurledEntityCard,
+  buildCodeDiffCard,
   type AdaptiveCardPayload,
 } from "./cards.js";
+export {
+  TeamsStreamSession,
+  extractInlineCitations,
+  type TeamsStreamCitation,
+  type TeamsStreamChunkParams,
+  type StreamChunkSender,
+} from "./streaming.js";
+export {
+  handleSearchMessageExtension,
+  handleLinkUnfurling,
+  handleFeedbackInvoke,
+  handleApprovalCardRefresh,
+  type SearchAndUnfurlDeps,
+} from "./search-and-unfurl.js";
 export {
   validateTeamsAttachment,
   parseMessageExtensionAction,

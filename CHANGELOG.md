@@ -4,6 +4,42 @@ Version history for Hermes 365. The single source of truth for the reported
 service version is the root `package.json` (`SERVICE_VERSION` in
 `@hermes365/contracts`, kept in parity by test).
 
+## 0.4.0 — 2026-12-20
+
+- **Microsoft Work IQ (GA June 2026):** Added `WorkIQClient` (MCP JSON-RPC 2.0
+  with all 10+ generic tools, REST `/rest/conversations` multi-turn chat, and
+  A2A agent-card discovery + delegation), fail-closed `x-workiq-token` JWT
+  binding (`api://workiq.svc.cloud.microsoft/WorkIQAgent.Ask`), confirmation +
+  owner gates on mutation tools, 8 `/api/v1/workiq/*` routes, and CSP updates.
+- **Expanded Microsoft Graph & Copilot APIs:** Added Microsoft Search
+  (`/search/query`), Outlook inbox triage + draft-only reply creation + rich
+  HTML/CC/BCC/attachments on drafts, Calendar `findMeetingTimes`/`getSchedule`
+  + confirmation-gated event creation, Planner full read + `plannerTaskDetails`
+  (description/checklist/references), SharePoint resumable upload sessions,
+  format conversion, version history & Lists, Microsoft To Do, People/Org/
+  Presence/Insights, OneNote, Teams channel/chat context, Graph `$batch` &
+  Delta queries, and Copilot Graph APIs (`/copilot/retrieval`,
+  `/copilot/search`, `/copilot/conversations`, `/aiInsights`, Connectors).
+- **Teams Bot Streaming, Universal Actions, Extensions & Manifest v1.25:**
+  Implemented native Bot Connector progressive streaming (`informative` →
+  `streaming` → `final`) with `AIGeneratedContent` label, Schema.org inline
+  citations, and native thumbs feedback loop (`message/submitAction`); Adaptive
+  Card Universal Actions (`Action.Execute` + `refresh`), Loop-compatible
+  unfurled cards with Stage View, `CodeBlock` diff cards, `searchHermes` Search
+  Message Extension, Link Unfurling (`composeExtension/queryLink`), meeting
+  side-panel/stage scopes, and 6 typed Activity Feed notification types with
+  presence-aware deferral for non-urgent events.
+- **Graph Webhooks, Meetings Pipeline & Entra Agent ID:** Added SQLite
+  migration v18 (`graph_subscriptions`, `bot_feedback`), constant-time
+  `clientState`-verified Graph webhook ingress + delta sync + 10-minute
+  auto-renewal, Teams meeting transcript & Copilot AI Insights → Hermes
+  Kanban/Decisions extraction pipeline, and `EntraAgentIdentityClient`
+  (`fmi_path` autonomous tokens + OAuth 2.0 OBO).
+- **Web / Teams Tab UI & OpenAPI Parity:** Added `Work IQ & M365` tab in
+  `KnowledgeView`, Work IQ & Entra Agent ID readiness strip in
+  `CapabilitiesView`, MSAL `acquireWorkIQToken`, and 100% OpenAPI route parity
+  (202 paths).
+
 ## 0.3.0 — 2026-12-15
 
 Teams three-tab release: Workspace, Chief of Staff, and Approvals deep-link

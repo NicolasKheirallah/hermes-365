@@ -15,7 +15,12 @@ import {
   ProjectService,
   type KanbanWatcherState,
 } from "@hermes365/project-management";
-import { GraphTokenUnavailableError, GraphApiError } from "@hermes365/microsoft-graph";
+import {
+  GraphTokenUnavailableError,
+  GraphApiError,
+  WorkIQTokenUnavailableError,
+  WorkIQApiError,
+} from "@hermes365/microsoft-graph";
 import {
   discoverHermesProfiles,
   HermesApiError,
@@ -116,6 +121,11 @@ export interface ApiContext {
   deps: IntegrationAppDeps;
   auditMutation: (req: AuthenticatedRequest, action: string, target: string, projectId?: string | null) => void;
   getGraphToken: (
+    req: AuthenticatedRequest,
+    res: Response,
+    requiredScopes?: readonly string[],
+  ) => Promise<string | null>;
+  getWorkIQToken: (
     req: AuthenticatedRequest,
     res: Response,
     requiredScopes?: readonly string[],
@@ -221,6 +231,41 @@ export function createApiContext(deps: IntegrationAppDeps): ApiContext {
     }
     if (event.type === "approval.created") {
       void activityFire.fireApprovalCreated(event.payload.approvalId, event.payload.profileSlug);
+    } else if (event.type === "run.completed" && typeof event.payload.runId === "string") {
+      void activityFire.fireTypedActivity({
+        dedupeId: event.payload.runId,
+        activityType: "runCompleted",
+        topicValue: `Run completed (${String(event.payload.profileSlug ?? "agent")})`,
+        previewText: `Run ${event.payload.runId} completed in Hermes 365.`,
+        webPath: `/app/runs/${encodeURIComponent(event.payload.runId)}`,
+        templateParameters: [
+          { name: "agent", value: String(event.payload.profileSlug ?? "agent") },
+          { name: "runId", value: event.payload.runId },
+        ],
+        deferIfBusy: true,
+      });
+    } else if (event.type === "run.failed" && typeof event.payload.runId === "string") {
+      void activityFire.fireTypedActivity({
+        dedupeId: event.payload.runId,
+        activityType: "runFailed",
+        topicValue: `Run failed (${String(event.payload.profileSlug ?? "agent")})`,
+        previewText: `Run ${event.payload.runId} failed in Hermes 365.`,
+        webPath: `/app/runs/${encodeURIComponent(event.payload.runId)}`,
+        templateParameters: [
+          { name: "agent", value: String(event.payload.profileSlug ?? "agent") },
+          { name: "runId", value: event.payload.runId },
+        ],
+        deferIfBusy: true,
+      });
+    } else if (event.type === "decision.recorded" && typeof event.payload.decisionId === "string") {
+      void activityFire.fireTypedActivity({
+        dedupeId: event.payload.decisionId,
+        activityType: "discussionDecision",
+        topicValue: `Project decision recorded`,
+        previewText: `A new decision was recorded in Hermes 365.`,
+        templateParameters: [{ name: "project", value: String(event.payload.projectId ?? "workspace") }],
+        deferIfBusy: true,
+      });
     }
   };
 
@@ -350,6 +395,67 @@ export function createApiContext(deps: IntegrationAppDeps): ApiContext {
     return token.trim();
   };
 
+  const getWorkIQToken = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    requiredScopes: readonly string[] = ["WorkIQAgent.Ask"],
+  ): Promise<string | null> => {
+    const token = req.headers["x-workiq-token"];
+    if (typeof token !== "string" || !token.trim()) {
+      res.status(401).json({
+        error:
+          "Work IQ delegated token required (x-workiq-token header with api://workiq.svc.cloud.microsoft/WorkIQAgent.Ask).",
+        code: "WORKIQ_TOKEN_UNAVAILABLE",
+      });
+      return null;
+    }
+    let bindingFailure: "malformed" | "signature" | "oid_mismatch" | "audience" | "expired" | "scope" | null = null;
+    try {
+      const parts = token.trim().split(".");
+      if (parts.length !== 3 || !parts[1] || !req.principal) {
+        bindingFailure = "malformed";
+      } else {
+        let claims: GraphTokenClaims | null = null;
+        try {
+          claims = await verifyGraphToken(token.trim());
+        } catch {
+          bindingFailure = "signature";
+        }
+        if (claims !== null) {
+          const { oid, exp, aud, scp } = claims;
+          const audiences = Array.isArray(aud) ? aud : [aud];
+          const isWorkIQAudience = audiences.some(
+            (a) =>
+              a === "api://workiq.svc.cloud.microsoft" ||
+              a === "https://workiq.svc.cloud.microsoft" ||
+              a === "https://workiq.svc.cloud.microsoft/",
+          );
+          if (typeof oid !== "string" || oid.toLowerCase() !== req.principal.oid.toLowerCase()) {
+            bindingFailure = "oid_mismatch";
+          } else if (!isWorkIQAudience) {
+            bindingFailure = "audience";
+          } else if (typeof exp !== "number" || exp * 1000 <= Date.now()) {
+            bindingFailure = "expired";
+          } else if (requiredScopes.length > 0) {
+            const granted = new Set(typeof scp === "string" ? scp.split(/\s+/).filter(Boolean) : []);
+            if (!requiredScopes.every((s) => granted.has(s))) bindingFailure = "scope";
+          }
+        }
+      }
+    } catch {
+      bindingFailure = "malformed";
+    }
+    if (bindingFailure) {
+      logEvent("warn", "workiq.token_binding_failed", {
+        reason: bindingFailure,
+        correlationId: req.correlationId,
+      });
+      res.status(403).json({ error: "Work IQ token does not belong to the authenticated principal" });
+      return null;
+    }
+    return token.trim();
+  };
+
   const cliBridge = deps.cliBridge ?? new HermesCliBridge();
 
   const getChiefOfStaffSlug = () => deps.store.getSetting("chief_of_staff_slug") ?? deps.config.defaultChiefOfStaffSlug;
@@ -383,6 +489,7 @@ export function createApiContext(deps: IntegrationAppDeps): ApiContext {
     deps,
     auditMutation,
     getGraphToken,
+    getWorkIQToken,
     auth: { oidOf, tenantOf, requireEntraAuth, requireRole, requireOwner, requireCollaborator, rateLimitExceeded },
     events: { sseClients, sseByOid, broadcastEvent },
     approvals: { updateApprovalCard, forwardApprovalDecision },
@@ -415,6 +522,14 @@ export function handleError(err: unknown, res: Response, correlationId?: string)
     return;
   }
   if (err instanceof GraphApiError) {
+    res.status(err.statusCode).json({ error: err.message });
+    return;
+  }
+  if (err instanceof WorkIQTokenUnavailableError) {
+    res.status(401).json({ error: err.message, code: "WORKIQ_TOKEN_UNAVAILABLE" });
+    return;
+  }
+  if (err instanceof WorkIQApiError) {
     res.status(err.statusCode).json({ error: err.message });
     return;
   }

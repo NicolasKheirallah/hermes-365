@@ -1736,6 +1736,7 @@ function WorkspaceShell() {
                               if (ok) void refreshData();
                             })
                         }
+                        onConnectWorkIQ={() => void authClient.acquireWorkIQTokenInteractive()}
                       />
                     )}
                     {activeView === "automations" && <AutomationsView api={api} />}

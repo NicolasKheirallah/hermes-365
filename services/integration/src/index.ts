@@ -14,6 +14,7 @@ import { createIntegrationApp } from "./app.js";
 import { startScheduledBackups } from "./backup-schedule.js";
 import { loadConfigFromEnv } from "./config.js";
 import { initLogLevel, logEvent } from "./logger.js";
+import { renewExpiringGraphSubscriptions } from "./m365-background.js";
 import { reconcileSuspendedDeliveries } from "./reconciler.js";
 import { applyPendingRestore } from "./restore-apply.js";
 import { getUnhandledRejectionCount, incrementUnhandledRejections } from "./rejection-counter.js";
@@ -194,6 +195,15 @@ async function main(): Promise<void> {
     24 * 60 * 60 * 1000,
   );
   pruneTimer.unref?.();
+  // Auto-renew persisted Graph webhook subscriptions every 10 minutes when
+  // Microsoft Entra Agent ID is configured for autonomous background access.
+  const graphSubRenewTimer = setInterval(
+    () => {
+      void renewExpiringGraphSubscriptions({ store, config });
+    },
+    10 * 60 * 1000,
+  );
+  graphSubRenewTimer.unref?.();
   // Scheduled daily hot backup (retention: newest 14, same as manual POST).
   const stopScheduledBackups = startScheduledBackups(store, config.dbPath, logEvent);
 

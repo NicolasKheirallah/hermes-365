@@ -451,7 +451,54 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE approval_requests ADD COLUMN description TEXT;
     `,
   },
+  {
+    version: 18,
+    name: "graph_subscriptions_and_bot_feedback",
+    sql: `
+      CREATE TABLE IF NOT EXISTS graph_subscriptions (
+        subscription_id TEXT PRIMARY KEY,
+        resource TEXT NOT NULL,
+        change_type TEXT NOT NULL,
+        client_state_hash TEXT NOT NULL,
+        expiration_date_time TEXT NOT NULL,
+        delta_link TEXT,
+        project_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS bot_feedback (
+        id TEXT PRIMARY KEY,
+        activity_id TEXT NOT NULL,
+        reaction TEXT NOT NULL,
+        comment TEXT NOT NULL DEFAULT '',
+        actor_oid TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_bot_feedback_created_at ON bot_feedback(created_at);
+    `,
+  },
 ];
+
+export interface GraphSubscriptionRecord {
+  subscriptionId: string;
+  resource: string;
+  changeType: string;
+  clientStateHash: string;
+  expirationDateTime: string;
+  deltaLink: string | null;
+  projectId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BotFeedbackRecord {
+  id: string;
+  activityId: string;
+  reaction: string;
+  comment: string;
+  actorOid: string;
+  createdAt: string;
+}
 
 export interface TokenUsageRunRow {
   runId: string;
@@ -2092,5 +2139,132 @@ export class Hermes365Store {
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
     };
+  }
+
+  // ── Graph Change Notification Subscriptions & Delta Links ─────────────────
+
+  upsertGraphSubscription(input: {
+    subscriptionId: string;
+    resource: string;
+    changeType: string;
+    clientStateHash: string;
+    expirationDateTime: string;
+    deltaLink?: string | null;
+    projectId?: string | null;
+  }): GraphSubscriptionRecord {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO graph_subscriptions
+           (subscription_id, resource, change_type, client_state_hash, expiration_date_time, delta_link, project_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(subscription_id) DO UPDATE SET
+           resource = excluded.resource,
+           change_type = excluded.change_type,
+           client_state_hash = excluded.client_state_hash,
+           expiration_date_time = excluded.expiration_date_time,
+           delta_link = COALESCE(excluded.delta_link, graph_subscriptions.delta_link),
+           project_id = excluded.project_id,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        input.subscriptionId,
+        input.resource,
+        input.changeType,
+        input.clientStateHash,
+        input.expirationDateTime,
+        input.deltaLink ?? null,
+        input.projectId ?? null,
+        now,
+        now,
+      );
+    const saved = this.getGraphSubscription(input.subscriptionId);
+    if (!saved) throw new Error(`Failed to persist graph subscription ${input.subscriptionId}`);
+    return saved;
+  }
+
+  getGraphSubscription(subscriptionId: string): GraphSubscriptionRecord | null {
+    const row = this.db.prepare("SELECT * FROM graph_subscriptions WHERE subscription_id = ?").get(subscriptionId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) return null;
+    return {
+      subscriptionId: String(row.subscription_id),
+      resource: String(row.resource),
+      changeType: String(row.change_type),
+      clientStateHash: String(row.client_state_hash),
+      expirationDateTime: String(row.expiration_date_time),
+      deltaLink: row.delta_link ? String(row.delta_link) : null,
+      projectId: row.project_id ? String(row.project_id) : null,
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+
+  listGraphSubscriptions(): GraphSubscriptionRecord[] {
+    const rows = this.db.prepare("SELECT * FROM graph_subscriptions ORDER BY created_at DESC").all() as Array<
+      Record<string, unknown>
+    >;
+    return rows.map((row) => ({
+      subscriptionId: String(row.subscription_id),
+      resource: String(row.resource),
+      changeType: String(row.change_type),
+      clientStateHash: String(row.client_state_hash),
+      expirationDateTime: String(row.expiration_date_time),
+      deltaLink: row.delta_link ? String(row.delta_link) : null,
+      projectId: row.project_id ? String(row.project_id) : null,
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    }));
+  }
+
+  updateGraphSubscriptionExpiration(subscriptionId: string, expirationDateTime: string): void {
+    this.db
+      .prepare("UPDATE graph_subscriptions SET expiration_date_time = ?, updated_at = ? WHERE subscription_id = ?")
+      .run(expirationDateTime, new Date().toISOString(), subscriptionId);
+  }
+
+  updateGraphSubscriptionDeltaLink(subscriptionId: string, deltaLink: string): void {
+    this.db
+      .prepare("UPDATE graph_subscriptions SET delta_link = ?, updated_at = ? WHERE subscription_id = ?")
+      .run(deltaLink, new Date().toISOString(), subscriptionId);
+  }
+
+  deleteGraphSubscription(subscriptionId: string): boolean {
+    const res = this.db.prepare("DELETE FROM graph_subscriptions WHERE subscription_id = ?").run(subscriptionId);
+    return Number(res.changes) > 0;
+  }
+
+  // ── Teams Bot Native Feedback Loop ────────────────────────────────────────
+
+  recordBotFeedback(input: {
+    activityId: string;
+    reaction: string;
+    comment: string;
+    actorOid: string;
+  }): BotFeedbackRecord {
+    const id = randomUUID();
+    const createdAt = new Date().toISOString();
+    this.db
+      .prepare(
+        "INSERT INTO bot_feedback (id, activity_id, reaction, comment, actor_oid, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(id, input.activityId, input.reaction, input.comment, input.actorOid, createdAt);
+    return { id, ...input, createdAt };
+  }
+
+  listBotFeedback(limit = 50): BotFeedbackRecord[] {
+    const safeLimit = Math.max(1, Math.min(limit, 200));
+    const rows = this.db.prepare("SELECT * FROM bot_feedback ORDER BY created_at DESC LIMIT ?").all(safeLimit) as Array<
+      Record<string, unknown>
+    >;
+    return rows.map((row) => ({
+      id: String(row.id),
+      activityId: String(row.activity_id),
+      reaction: String(row.reaction),
+      comment: String(row.comment ?? ""),
+      actorOid: String(row.actor_oid),
+      createdAt: String(row.created_at),
+    }));
   }
 }

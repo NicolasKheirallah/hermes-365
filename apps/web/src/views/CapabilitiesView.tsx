@@ -229,6 +229,39 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
     content: string;
   } | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [workiqCaps, setWorkiqCaps] = useState<{
+    enabled: boolean;
+    connected: boolean;
+    provenance: "measured" | "unavailable";
+    requiredScope: string;
+    tools: Array<{ name: string }>;
+  } | null>(null);
+  const [agentIdStatus, setAgentIdStatus] = useState<{
+    configured: boolean;
+    mode: "fic" | "client_secret" | "unconfigured";
+    blueprintId: string | null;
+    agentIdentityId: string | null;
+    provenance: "measured";
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .getWorkIQCapabilities(false)
+      .then((res) => {
+        if (active) setWorkiqCaps(res);
+      })
+      .catch(() => undefined);
+    void api
+      .getAgentIdentityStatus()
+      .then((res) => {
+        if (active) setAgentIdStatus(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [api]);
 
   useEffect(() => {
     setProfileSlug(activeProfileSlug);
@@ -899,6 +932,38 @@ export function CapabilitiesView({ api, agents, activeProfileSlug, onUseSkillInC
           </DialogBody>
         </DialogSurface>
       </Dialog>
+
+      {(workiqCaps || agentIdStatus) && (
+        <section
+          aria-label="Microsoft Work IQ and Entra Agent ID Status"
+          style={{
+            padding: "14px 16px",
+            borderRadius: "8px",
+            border: "1px solid var(--colorNeutralStroke2)",
+            background: "var(--colorNeutralBackground2)",
+            display: "flex",
+            flexDirection: "column",
+            gap: "6px",
+          }}
+        >
+          <Text weight="semibold" size={300}>
+            Microsoft 365 Intelligence &amp; Autonomous Identity
+          </Text>
+          {workiqCaps && (
+            <Caption1>
+              Work IQ: {workiqCaps.enabled ? "enabled" : "optional (disabled)"} ·{" "}
+              {workiqCaps.connected ? `connected (${workiqCaps.tools.length} MCP tools)` : "not connected"} ·{" "}
+              provenance: {workiqCaps.provenance}
+            </Caption1>
+          )}
+          {agentIdStatus && (
+            <Caption1>
+              Entra Agent ID: {agentIdStatus.configured ? `configured (${agentIdStatus.mode})` : "unconfigured"} ·{" "}
+              provenance: {agentIdStatus.provenance}
+            </Caption1>
+          )}
+        </section>
+      )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.25/MicrosoftTeams.schema.json",
   "manifestVersion": "1.25",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "id": "${TEAMS_APP_ID}",
   "developer": {
     "name": "Hermes 365 (Self-Hosted)",
@@ -50,7 +50,8 @@
     {
       "configurationUrl": "https://${PUBLIC_DOMAIN}/app/channel-config",
       "canUpdateConfiguration": true,
-      "scopes": ["team", "groupChat"]
+      "scopes": ["team", "groupChat"],
+      "context": ["channelTab", "privateChatTab", "meetingSidePanel", "meetingStage"]
     }
   ],
   "bots": [
@@ -103,7 +104,30 @@
   "composeExtensions": [
     {
       "botId": "${BOT_APP_ID}",
+      "messageHandlers": [
+        {
+          "type": "link",
+          "value": {
+            "domains": ["${PUBLIC_DOMAIN}"]
+          }
+        }
+      ],
       "commands": [
+        {
+          "id": "searchHermes",
+          "type": "query",
+          "context": ["compose", "commandBox"],
+          "title": "Search Hermes 365",
+          "description": "Search Hermes projects, agents, and runs to insert rich cards",
+          "initialRun": true,
+          "parameters": [
+            {
+              "name": "query",
+              "title": "Search",
+              "description": "Project, agent, or run keyword"
+            }
+          ]
+        },
         {
           "id": "createTaskFromMessage",
           "type": "action",
@@ -129,6 +153,31 @@
         "type": "taskCreated",
         "description": "Hermes 365 approval needed",
         "templateText": "An agent action is waiting for your approval in Hermes 365."
+      },
+      {
+        "type": "approvalRequired",
+        "description": "Agent approval request",
+        "templateText": "{agent} requested approval for {action}."
+      },
+      {
+        "type": "runCompleted",
+        "description": "Agent run completed",
+        "templateText": "{agent} completed run {runId}."
+      },
+      {
+        "type": "runFailed",
+        "description": "Agent run failed",
+        "templateText": "{agent} run {runId} failed."
+      },
+      {
+        "type": "blockerEscalated",
+        "description": "Project blocker escalated",
+        "templateText": "A blocker was escalated in {project}."
+      },
+      {
+        "type": "discussionDecision",
+        "description": "Multi-agent discussion decision",
+        "templateText": "A new decision was recorded in {project}."
       }
     ]
   },

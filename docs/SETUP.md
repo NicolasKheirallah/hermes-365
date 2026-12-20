@@ -134,7 +134,22 @@ In Microsoft Entra admin center, open App registrations, Hermes 365, API permiss
 
 Click Grant admin consent for your tenant.
 
-> **Server-side activity-feed pings:** approval notifications are sent by the integration service using the *bot* app registration's credentials (application permission `TeamsActivity.Send.User` via resource-specific consent, or admin-consented `TeamsActivity.Send`). Grant that permission on the **bot app** (`BOT_APP_ID`), not only the tab app. A startup warning (`teams.activity_fire_app_identity_mismatch`) fires when the two app ids differ. The Teams manifest declares the `taskCreated` activity type under `activities.activityTypes`. (The wizard uses a single app registration for tab + bot by default, which avoids the mismatch.)
+> **Server-side activity-feed pings:** approval and lifecycle notifications are sent by the integration service using the *bot* app registration's credentials (application permission `TeamsActivity.Send.User` via resource-specific consent, or admin-consented `TeamsActivity.Send`). Grant that permission on the **bot app** (`BOT_APP_ID`), not only the tab app. A startup warning (`teams.activity_fire_app_identity_mismatch`) fires when the two app ids differ. The Teams manifest declares 6 activity types (`taskCreated`, `approvalRequired`, `runCompleted`, `runFailed`, `blockerEscalated`, `discussionDecision`) under `activities.activityTypes`. (The wizard uses a single app registration for tab + bot by default, which avoids the mismatch.)
+
+### 3.1 Optional: Microsoft Work IQ, Extended Graph Scopes & Entra Agent ID
+
+Hermes 365 works at `$0/mo` with standard M365 Graph permissions. To enable optional advanced capabilities:
+
+- **Microsoft Work IQ (Copilot Credits, PAYG):**
+  1. In Entra ID → App registrations → API permissions, add delegated permission `api://workiq.svc.cloud.microsoft/WorkIQAgent.Ask` and click **Grant admin consent**.
+  2. Set `WORKIQ_ENABLED=true` in `.env` and restart the integration service.
+- **Teams Meeting Transcripts & Copilot AI Insights:**
+  - Grant delegated `OnlineMeetings.Read` and `OnlineMeetingTranscript.Read.All` (works without a Copilot license; enable tenant access via `Set-CsTeamsMeetingConfiguration -EnableGraphTranscriptAccess $true`).
+  - For Copilot Intelligent Recap, additionally grant `OnlineMeetingAiInsight.Read.All`.
+- **Extended M365 Productivity Scopes (incremental consent):**
+  - `Mail.Read` (inbox triage), `Calendars.Read.Shared` / `Calendars.ReadWrite` (slot finding + confirmed event creation), `People.Read`, `Presence.Read` / `Presence.Read.All` (presence-aware notification deferral), `Notes.Read` (OneNote), `ChannelMessage.Read.All` / `Chat.Read` (Teams context), `Files.Read.All` (Copilot Retrieval/Search), `ExternalConnection.Read.All` / `ExternalItem.ReadWrite.OwnedBy` (Copilot Connectors).
+- **Microsoft Entra Agent ID (Autonomous Background Graph Access & Webhook Renewal):**
+  - Provision an Entra Agent Identity Blueprint + Agent Identity and configure `ENTRA_AGENT_BLUEPRINT_ID`, `ENTRA_AGENT_IDENTITY_ID`, and `ENTRA_AGENT_FIC_ASSERTION_PATH` (preferred over `ENTRA_AGENT_CLIENT_SECRET`) in `.env`.
 
 ## 4. Package and upload the Teams app
 

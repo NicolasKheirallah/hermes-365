@@ -285,6 +285,23 @@ export class HermesAuthClient {
     return token !== null;
   }
 
+  /**
+   * Acquires a delegated Microsoft Work IQ token (`api://workiq.svc.cloud.microsoft/WorkIQAgent.Ask`)
+   * via MSAL NAA. Requires tenant admin consent and Work IQ Copilot Credits.
+   */
+  async acquireWorkIQToken(): Promise<string | null> {
+    const token = await this.acquireScopes(["api://workiq.svc.cloud.microsoft/WorkIQAgent.Ask"], false);
+    if (!token) {
+      throw new Error(this.authError ?? "Work IQ silent token acquisition failed.");
+    }
+    return token;
+  }
+
+  async acquireWorkIQTokenInteractive(): Promise<boolean> {
+    const token = await this.acquireScopes(["api://workiq.svc.cloud.microsoft/WorkIQAgent.Ask"], true);
+    return token !== null;
+  }
+
   private async acquireScopes(scopes: string[], interactive: boolean): Promise<string | null> {
     // First actual token need: run full MSAL init now (single-flight).
     await this.init(this.inTeams);

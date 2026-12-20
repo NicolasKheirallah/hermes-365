@@ -1,6 +1,6 @@
 {
   "name": "hermes365",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "packageManager": "pnpm@10.34.10",
   "description": "Local-first Microsoft Teams collaboration workspace for an existing Hermes Agent organization",

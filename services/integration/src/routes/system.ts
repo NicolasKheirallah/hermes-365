@@ -27,6 +27,7 @@ import {
 import { handleError, readPersistedTokenUsage, type ApiContext, type AuthenticatedRequest } from "./context.js";
 
 import { pruneBackups } from "../backup-prune.js";
+import { getRecentLogs, type LogLevel } from "../logger.js";
 import { computeSystemAlerts, readBackupStats } from "../system-alerts.js";
 
 /** Best-effort fsync: Windows commonly refuses it on read-only/dir handles. */
@@ -59,8 +60,8 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
     requireOwner,
     async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
       const action = String(req.params.action);
-      // Specific routes registered later (e.g. /system/backup, /system/restore) must not be shadowed.
-      if (action === "backup" || action === "restore") {
+      // Specific routes registered later (e.g. /system/backup, /system/restore, /system/restart, /system/restart-gateway) must not be shadowed.
+      if (action === "backup" || action === "restore" || action === "restart" || action === "restart-gateway") {
         next();
         return;
       }
@@ -846,8 +847,95 @@ export function registerSystemRoutes(app: Express, ctx: ApiContext): void {
       unhandledRejections,
       kanbanWatchesAlive: watcherState?.aliveWatches ?? null,
       kanbanWatcherFailingBoards: watcherState?.failingBoards ?? [],
+      pendingRestore: deps.config.dbPath !== ":memory:" && existsSync(`${deps.config.dbPath}.restore-pending`),
     });
   });
+
+  // Redacted recent structured logs from in-memory ring buffer (owner-only).
+  app.get("/api/v1/system/logs", requireEntraAuth, requireOwner, (req: AuthenticatedRequest, res: Response) => {
+    const levelRaw = typeof req.query.level === "string" ? req.query.level : "warn";
+    const minLevel: LogLevel =
+      levelRaw === "debug" || levelRaw === "info" || levelRaw === "warn" || levelRaw === "error" ? levelRaw : "warn";
+    const limitRaw = Number(req.query.limit ?? 100);
+    const correlationId =
+      typeof req.query.correlationId === "string" && req.query.correlationId.trim()
+        ? req.query.correlationId.trim()
+        : undefined;
+    const logs = getRecentLogs({
+      minLevel,
+      limit: Number.isFinite(limitRaw) ? limitRaw : 100,
+      correlationId,
+    });
+    res.json({ logs, count: logs.length, minLevel });
+  });
+
+  // Owner-only graceful restart of the integration service (launchd/systemd/Docker KeepAlive respawns it).
+  app.post("/api/v1/system/restart", requireEntraAuth, requireOwner, (req: AuthenticatedRequest, res: Response) => {
+    if (req.body?.confirmed !== true) {
+      res.status(428).json({
+        error: "Explicit confirmation is required before restarting the integration service.",
+        code: "CONFIRMATION_REQUIRED",
+      });
+      return;
+    }
+    deps.store.appendAuditEvent({
+      correlationId: req.correlationId ?? randomUUID(),
+      actorOid: oidOf(req),
+      tenantId: tenantOf(req),
+      action: "system.restart",
+      target: "integration-service",
+      outcome: "allowed",
+    });
+    broadcastEvent({ type: "system.restarting", payload: { actorOid: oidOf(req) } });
+    if (deps.requestRestart) {
+      const trigger = deps.requestRestart;
+      const timer = setTimeout(() => trigger(), 250);
+      timer.unref?.();
+      res.status(202).json({
+        ok: true,
+        restarting: true,
+        message:
+          "Integration service is draining and restarting. Your supervisor (launchd/systemd/Docker) will bring it back online in a few seconds.",
+      });
+      return;
+    }
+    res.status(202).json({
+      ok: true,
+      restarting: false,
+      message: "Restart requested, but no process supervisor hook is attached in this runtime.",
+    });
+  });
+
+  // Owner-only Hermes gateway restart via CLI bridge.
+  app.post(
+    "/api/v1/system/restart-gateway",
+    requireEntraAuth,
+    requireOwner,
+    async (req: AuthenticatedRequest, res: Response) => {
+      if (req.body?.confirmed !== true) {
+        res.status(428).json({
+          error: "Explicit confirmation is required before restarting the Hermes gateway.",
+          code: "CONFIRMATION_REQUIRED",
+        });
+        return;
+      }
+      try {
+        const result = await cliBridge.restartGateway();
+        broadcastEvent({ type: "system.gateway_restarted", payload: { actorOid: oidOf(req) } });
+        deps.store.appendAuditEvent({
+          correlationId: req.correlationId ?? randomUUID(),
+          actorOid: oidOf(req),
+          tenantId: tenantOf(req),
+          action: "system.restart_gateway",
+          target: "hermes-gateway",
+          outcome: "allowed",
+        });
+        res.json({ ok: true, output: result.stdout });
+      } catch (err) {
+        handleError(err, res, req.correlationId);
+      }
+    },
+  );
 
   // Filtered per-run token-usage ledger query (owner). Same rows behind the
   // recorder aggregates; this endpoint never feeds them.

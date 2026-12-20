@@ -1,0 +1,5 @@
+# Hermes 365 macOS log rotation (install to /etc/newsyslog.d/com.hermes365.conf)
+# Rotates launchd stdout/stderr logs at 10 MB (or daily at midnight), keeping 7 compressed generations.
+# logfilename                                                       [owner:group] mode count size  when flags
+/Users/REPLACE_WITH_USER/.hermes365/logs/integration.stdout.log     REPLACE_USER:staff 600 7     10240 *    JCN
+/Users/REPLACE_WITH_USER/.hermes365/logs/integration.stderr.log     REPLACE_USER:staff 600 7     10240 *    JCN

@@ -4,6 +4,7 @@ import type { HermesGatewayClient } from "@hermes365/hermes-client";
 import type { Hermes365Store } from "@hermes365/persistence";
 import { sanitizeForTeams } from "@hermes365/auth";
 import type { BotActivityResponse, ProactiveSender } from "./bot-handler.js";
+import { buildSystemStatusCard } from "./cards.js";
 
 /**
  * Built-in Teams slash commands extracted from TeamsBotHandler.handleActivity:
@@ -21,6 +22,14 @@ export interface SlashCommandsDeps {
   isOwner: (oid: string) => boolean;
   hasCollaboratorRole: (oid: string) => boolean;
   onPauseResume?: (action: "pause" | "resume") => Promise<void>;
+  getSystemStatus?: () => Promise<{
+    uptimeMs?: number;
+    tunnelProvider?: string;
+    tunnelConnected?: boolean;
+    activeRuns?: number;
+    alerts?: string[];
+  }>;
+  publicBaseUrl?: string;
   onEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
   issueProjectProposalCard: (params: {
     proposalId: string;
@@ -49,15 +58,36 @@ export async function handleSlashCommand(
   const { conversationId, serviceUrl, actorOid, tenantId, correlationId } = params;
   const profiles = params.profiles;
   const lowerCmd = params.cleanedPrompt.toLowerCase();
-  if (lowerCmd === "/status" || lowerCmd === "status") {
+  if (lowerCmd === "/status" || lowerCmd === "status" || lowerCmd === "/ops" || lowerCmd === "ops") {
     const caps = await deps.hermesClient.probeCapabilities();
     const pending = deps.store.listPendingApprovals().length;
+    const activeRunsFallback = deps.store.listActiveRuns().filter((r) => r.status !== "pending").length;
+    const sys: {
+      uptimeMs?: number;
+      tunnelProvider?: string;
+      tunnelConnected?: boolean;
+      activeRuns?: number;
+      alerts?: string[];
+    } = deps.getSystemStatus ? await deps.getSystemStatus().catch(() => ({})) : {};
+    const card = buildSystemStatusCard({
+      gatewayReachable: caps.gatewayReachable,
+      hermesVersion: caps.hermesVersion,
+      tunnelProvider: sys.tunnelProvider,
+      tunnelConnected: sys.tunnelConnected,
+      uptimeMs: sys.uptimeMs,
+      agentsCount: profiles.length,
+      activeRunsCount: sys.activeRuns ?? activeRunsFallback,
+      pendingApprovalsCount: pending,
+      alerts: sys.alerts,
+      publicBaseUrl: deps.publicBaseUrl,
+    });
     await deps.proactiveSender.send({
       conversationId,
       serviceUrl,
       text: `Hermes 365 Status: Gateway ${caps.gatewayReachable ? `connected (${sanitizeForTeams(caps.hermesVersion ?? "v0.23.1")})` : "offline"} · ${profiles.length} agents discovered · ${pending} pending approval(s).`,
+      card,
     });
-    return { status: 200, body: { status: "command_handled", command: "status" } };
+    return { status: 200, body: { status: "command_handled", command: lowerCmd.replace(/^\//, "") } };
   }
   if (lowerCmd === "/approvals" || lowerCmd === "approvals") {
     const pending = deps.store.listPendingApprovals();

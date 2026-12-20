@@ -6,6 +6,7 @@ import {
   assertBotServiceUrlClaimMatches,
   BotFrameworkJwtVerifier,
   BotFrameworkProactiveSender,
+  buildSystemAlertCard,
   type OutgoingTeamsMessage,
   type ProactiveSender,
 } from "@hermes365/teams-adapter";
@@ -21,6 +22,7 @@ import { getUnhandledRejectionCount, incrementUnhandledRejections } from "./reje
 import { resolveLocalDiagToken } from "./diag-token.js";
 import { loadPersistedUsageTotals } from "./usage-totals.js";
 import { createShutdownHandler } from "./shutdown.js";
+import { createSleepGuard } from "./sleep-guard.js";
 import { computeSystemAlerts, createSystemAlertEvaluator, readBackupStats } from "./system-alerts.js";
 import { ConfiguredTunnelProvider } from "./tunnel.js";
 
@@ -228,6 +230,7 @@ async function main(): Promise<void> {
   logEvent("info", "diagnostics.token_ready", { source: diagToken.source });
 
   let kanbanWatcherRef: KanbanChangeWatcher | undefined;
+  let shutdownRef: ((signal: string, exitCode?: number) => Promise<void>) | undefined;
   const { app, diagApp, botHandler, broadcastEvent, health } = createIntegrationApp({
     config,
     store,
@@ -240,6 +243,9 @@ async function main(): Promise<void> {
     enableApprovalForwardRetry: true,
     getKanbanWatcherState: () => kanbanWatcherRef?.snapshot() ?? null,
     getUnhandledRejectionCount,
+    requestRestart: () => {
+      if (shutdownRef) void shutdownRef("REMOTE_RESTART", 0);
+    },
     verifyBotRequest: botJwtVerifier
       ? async (req) => {
           const { serviceUrlClaim } = await botJwtVerifier.verifyAuthorizationHeader(req.headers.authorization);
@@ -388,9 +394,24 @@ async function main(): Promise<void> {
   kanbanWatcherRef = kanbanWatcher;
   kanbanWatcher.start();
 
+  // Activity-scoped macOS sleep guard (opt-in via HERMES365_PREVENT_SLEEP=true).
+  const sleepGuard = createSleepGuard({
+    enabled: process.env.HERMES365_PREVENT_SLEEP === "true",
+    onEvent: (event, detail) => {
+      logEvent(event === "error" ? "warn" : "info", `sleep_guard.${event}`, detail ? { detail } : {});
+    },
+  });
+  const sleepGuardTimer = setInterval(() => {
+    const activeCount = store.listActiveRuns().filter((r) => r.status !== "pending").length;
+    sleepGuard.sync(activeCount);
+  }, 15_000);
+  sleepGuardTimer.unref?.();
+
   // Push-based alerting: recompute the /system/metrics alert set every 60s
   // (same shared computation) and broadcast + audit transitions only, so
   // dead letters / stale backups / watcher failures surface without polling.
+  const alertNotifyCooldownMs = 10 * 60 * 1000;
+  const lastAlertSentAt = new Map<string, number>();
   const alertEvaluator = createSystemAlertEvaluator({
     computeAlerts: () => {
       health.refreshDbIntegrityIfStale();
@@ -422,6 +443,36 @@ async function main(): Promise<void> {
         transition,
         activeAlerts,
       });
+      // Proactively notify the owner in Teams on alert transitions (rate-limited per alert+transition).
+      const cooldownKey = `${alert}:${transition}`;
+      const now = Date.now();
+      const prev = lastAlertSentAt.get(cooldownKey) ?? 0;
+      if (now - prev >= alertNotifyCooldownMs) {
+        const mapping = store.listLatestConversationMapping();
+        if (mapping) {
+          lastAlertSentAt.set(cooldownKey, now);
+          const card = buildSystemAlertCard({
+            alert,
+            transition,
+            activeAlerts,
+            publicBaseUrl: config.publicBaseUrl,
+          });
+          void proactiveSender
+            .send({
+              conversationId: mapping.conversationId,
+              serviceUrl: mapping.serviceUrl,
+              text: `Hermes 365 system alert ${transition}: ${alert}`,
+              card,
+            })
+            .catch((err) => {
+              logEvent("warn", "system.alert_teams_notify_failed", {
+                alert,
+                transition,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            });
+        }
+      }
     },
     onError: (err) => {
       logEvent("warn", "system.alert_evaluation_failed", {
@@ -453,6 +504,8 @@ async function main(): Promise<void> {
     stopWatcher: () => {
       alertEvaluator.stop();
       kanbanWatcher.stop();
+      sleepGuard.stop();
+      clearInterval(sleepGuardTimer);
       stopScheduledBackups();
       clearInterval(pruneTimer);
       clearInterval(reconcileTimer);
@@ -461,6 +514,7 @@ async function main(): Promise<void> {
     exit: (code) => process.exit(code),
     log: logEvent,
   });
+  shutdownRef = shutdown;
 
   process.on("SIGINT", () => void shutdown("SIGINT"));
   process.on("SIGTERM", () => void shutdown("SIGTERM"));

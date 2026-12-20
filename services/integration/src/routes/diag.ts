@@ -67,6 +67,39 @@ export function buildDiagApp(ctx: ApiContext): { diagApp: Express; localDiagToke
     res.json(await buildDetailedHealth());
   });
 
+  diagApp.post("/local/system/:action", express.json(), async (req: Request, res: Response) => {
+    if (!requireDiagAuth(req, res)) return;
+    const action = String(req.params.action);
+    if (action !== "pause" && action !== "resume" && action !== "restart-gateway") {
+      res.status(400).json({ error: "Action must be pause, resume, or restart-gateway" });
+      return;
+    }
+    try {
+      const cli = ctx.profiles.cliBridge;
+      const result =
+        action === "pause"
+          ? await cli.pauseHermes()
+          : action === "resume"
+            ? await cli.resumeHermes()
+            : await cli.restartGateway();
+      const eventType = action === "restart-gateway" ? "system.gateway_restarted" : `system.${action}d`;
+      const auditAction = action === "restart-gateway" ? "system.restart_gateway" : `system.${action}`;
+      broadcastEvent({ type: eventType, payload: { actorOid: "local-macos-companion" } });
+      deps.store.appendAuditEvent({
+        correlationId: randomUUID(),
+        actorOid: "local-macos-companion",
+        tenantId: deps.config.allowedTenantId,
+        action: auditAction,
+        target: "hermes-gateway",
+        outcome: "allowed",
+        metadata: { surface: "macos-companion" },
+      });
+      res.json({ ok: true, output: result.stdout });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   diagApp.get("/local/approvals", (req: Request, res: Response) => {
     if (!requireDiagAuth(req, res)) return;
     res.json({ approvals: deps.store.listPendingApprovals() });

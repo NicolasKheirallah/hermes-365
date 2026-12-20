@@ -193,6 +193,11 @@ export function buildOpenApiDocument(serverUrl = "http://127.0.0.1:3978"): Recor
       },
       "/api/v1/projects/{id}/worktrees/restore": { post: { summary: "Restore an archived worktree (owner)" } },
       "/api/v1/system/{action}": { post: { summary: "Emergency pause or resume Hermes dispatch" } },
+      "/api/v1/system/restart": {
+        post: { summary: "Gracefully restart integration service via supervisor (owner, confirmed)" },
+      },
+      "/api/v1/system/restart-gateway": { post: { summary: "Restart local Hermes gateway daemon (owner, confirmed)" } },
+      "/api/v1/system/logs": { get: { summary: "Redacted recent integration service logs from ring buffer (owner)" } },
       "/api/v1/system/backup": { post: { summary: "Trigger hot SQLite backup snapshot" } },
       "/api/v1/system/restore": {
         post: { summary: "Stage a verified backup for restore-on-restart (owner, confirmed)" },

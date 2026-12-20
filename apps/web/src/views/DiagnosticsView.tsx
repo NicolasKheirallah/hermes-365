@@ -22,7 +22,7 @@ import {
 } from "@fluentui/react-icons";
 import type { HealthDetailed, ProjectContext } from "@hermes365/contracts";
 import { EmptyState, PageHeader, type TeamsThemeMode } from "@hermes365/ui";
-import { ApiError, type Hermes365ApiClient, type SystemMetricsDto } from "../api/client.js";
+import { ApiError, type Hermes365ApiClient, type RedactedLogEntryDto, type SystemMetricsDto } from "../api/client.js";
 
 const useStyles = makeStyles({
   page: {
@@ -223,6 +223,13 @@ export function DiagnosticsView({
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [principalsLoaded, setPrincipalsLoaded] = useState(false);
   const [backupsLoaded, setBackupsLoaded] = useState(false);
+  const [confirmRestartService, setConfirmRestartService] = useState(false);
+  const [confirmRestartGateway, setConfirmRestartGateway] = useState(false);
+  const [restartingTarget, setRestartingTarget] = useState<"service" | "gateway" | null>(null);
+  const [serviceLogs, setServiceLogs] = useState<RedactedLogEntryDto[]>([]);
+  const [logLevelFilter, setLogLevelFilter] = useState<"warn" | "error" | "info">("warn");
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsError, setLogsError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<SystemMetricsDto | null>(null);
   const [metricsLoaded, setMetricsLoaded] = useState(false);
   const [metricsForbidden, setMetricsForbidden] = useState(false);
@@ -336,6 +343,49 @@ export function DiagnosticsView({
       })
       .finally(() => setBackupsLoaded(true));
   }, [api]);
+
+  const loadServiceLogs = useCallback(
+    (level: "warn" | "error" | "info" = logLevelFilter) => {
+      setLogsLoading(true);
+      setLogsError(null);
+      api
+        .getSystemLogs({ level, limit: 50 })
+        .then((res) => setServiceLogs(res.logs ?? []))
+        .catch((err) => {
+          setServiceLogs([]);
+          setLogsError(err instanceof Error ? err.message : "Could not load service logs.");
+        })
+        .finally(() => setLogsLoading(false));
+    },
+    [api, logLevelFilter],
+  );
+
+  const handleRestartService = async () => {
+    setConfirmRestartService(false);
+    setRestartingTarget("service");
+    try {
+      const res = await api.restartIntegrationService();
+      succeed(res.message || "Integration service restart requested.");
+    } catch (err) {
+      fail("We couldn't restart the integration service.", err, "Restart failed");
+    } finally {
+      setRestartingTarget(null);
+    }
+  };
+
+  const handleRestartGateway = async () => {
+    setConfirmRestartGateway(false);
+    setRestartingTarget("gateway");
+    try {
+      await api.restartHermesGateway();
+      succeed("Hermes gateway restart completed.");
+      onRefresh();
+    } catch (err) {
+      fail("We couldn't restart the Hermes gateway.", err, "Gateway restart failed");
+    } finally {
+      setRestartingTarget(null);
+    }
+  };
 
   // Move focus into the two-step confirm clusters when they open (the
   // trigger buttons unmount, which would otherwise drop focus to <body>).
@@ -1384,6 +1434,177 @@ export function DiagnosticsView({
             )}
           </div>
         )}
+      </section>
+
+      <section className={styles.section} aria-label="Recent service logs">
+        <div className={styles.row} style={{ borderBottom: "none", padding: 0 }}>
+          <div>
+            <Subtitle2>Recent service logs (redacted)</Subtitle2>
+            <Caption1 block className={styles.subtle}>
+              Bounded in-memory structured events with credentials and bearer tokens scrubbed.
+            </Caption1>
+          </div>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+            {(["error", "warn", "info"] as const).map((lvl) => (
+              <Button
+                key={lvl}
+                size="small"
+                appearance={logLevelFilter === lvl ? "primary" : "outline"}
+                className={styles.actionBtn}
+                onClick={() => {
+                  setLogLevelFilter(lvl);
+                  loadServiceLogs(lvl);
+                }}
+              >
+                {lvl.toUpperCase()}
+              </Button>
+            ))}
+            <Button
+              size="small"
+              appearance="outline"
+              className={styles.actionBtn}
+              icon={<ArrowClockwiseRegular />}
+              disabled={logsLoading}
+              onClick={() => loadServiceLogs(logLevelFilter)}
+            >
+              {logsLoading ? "Loading..." : "Load logs"}
+            </Button>
+          </div>
+        </div>
+        {logsError && (
+          <Caption1 role="alert" className={styles.dangerText}>
+            {logsError}
+          </Caption1>
+        )}
+        {serviceLogs.length > 0 && (
+          <div className={styles.list}>
+            {serviceLogs.slice(0, 30).map((entry) => (
+              <div
+                key={`${entry.ts}-${entry.event}-${entry.correlationId ?? JSON.stringify(entry.fields)}`}
+                className={styles.row}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: "2px", minWidth: 0, flex: 1 }}>
+                  <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                    <Badge
+                      appearance="tint"
+                      color={entry.level === "error" ? "danger" : entry.level === "warn" ? "warning" : "informative"}
+                    >
+                      {entry.level}
+                    </Badge>
+                    <Text size={200} className={styles.mono}>
+                      {entry.event}
+                    </Text>
+                    <Caption1 className={`${styles.subtle} ${styles.nums}`}>
+                      {new Date(entry.ts).toLocaleTimeString()}
+                    </Caption1>
+                  </div>
+                  {Object.keys(entry.fields ?? {}).length > 0 && (
+                    <Caption1 className={`${styles.mono} ${styles.subtle}`}>
+                      {JSON.stringify(entry.fields).slice(0, 240)}
+                    </Caption1>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className={styles.dangerSection} aria-label="Service lifecycle controls">
+        <Subtitle2 className={styles.dangerHeading}>Service lifecycle &amp; remote recovery</Subtitle2>
+        {metrics?.pendingRestore && (
+          <div role="status" className={styles.warningItem}>
+            <Text size={200} weight="semibold">
+              A staged database restore is pending. Restart the integration service below to apply it.
+            </Text>
+          </div>
+        )}
+        <div className={styles.row}>
+          <div>
+            <Text className={styles.fieldLabel} block>
+              Restart Integration Service
+            </Text>
+            <Caption1 className={styles.subtle}>
+              Drains SSE connections and exits cleanly so launchd / systemd / Docker respawns the service.
+            </Caption1>
+          </div>
+          <span style={{ display: "inline-flex", gap: "8px", flexWrap: "wrap" }}>
+            {confirmRestartService ? (
+              <>
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  className={styles.actionBtn}
+                  onClick={() => setConfirmRestartService(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  size="small"
+                  appearance="primary"
+                  className={styles.actionBtn}
+                  disabled={restartingTarget !== null}
+                  onClick={() => void handleRestartService()}
+                >
+                  {restartingTarget === "service" ? "Restarting..." : "Confirm restart"}
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="small"
+                appearance="outline"
+                className={styles.actionBtn}
+                disabled={restartingTarget !== null}
+                onClick={() => setConfirmRestartService(true)}
+              >
+                Restart service…
+              </Button>
+            )}
+          </span>
+        </div>
+        <div className={styles.row}>
+          <div>
+            <Text className={styles.fieldLabel} block>
+              Restart Hermes Gateway
+            </Text>
+            <Caption1 className={styles.subtle}>
+              Runs <code>hermes gateway restart</code> on the host to recover an offline gateway.
+            </Caption1>
+          </div>
+          <span style={{ display: "inline-flex", gap: "8px", flexWrap: "wrap" }}>
+            {confirmRestartGateway ? (
+              <>
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  className={styles.actionBtn}
+                  onClick={() => setConfirmRestartGateway(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  size="small"
+                  appearance="primary"
+                  className={styles.actionBtn}
+                  disabled={restartingTarget !== null}
+                  onClick={() => void handleRestartGateway()}
+                >
+                  {restartingTarget === "gateway" ? "Restarting..." : "Confirm gateway restart"}
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="small"
+                appearance="outline"
+                className={styles.actionBtn}
+                disabled={restartingTarget !== null}
+                onClick={() => setConfirmRestartGateway(true)}
+              >
+                Restart gateway…
+              </Button>
+            )}
+          </span>
+        </div>
       </section>
     </div>
   );

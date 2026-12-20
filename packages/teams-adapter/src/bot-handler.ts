@@ -18,7 +18,12 @@ import {
   type MessageExtensionDeps,
 } from "./message-extension-handling.js";
 import { handleApprovalAction, type ApprovalActionDeps } from "./approval-action.js";
-import { handleClarifyAction, handlePrReviewAction, type CardActionsDeps } from "./card-actions.js";
+import {
+  handleClarifyAction,
+  handlePrReviewAction,
+  handleSystemOpsAction,
+  type CardActionsDeps,
+} from "./card-actions.js";
 import { prepareMessageDispatch, type MessageIngressDeps } from "./message-ingress.js";
 import {
   handleApprovalCardRefresh,
@@ -95,6 +100,14 @@ export interface TeamsBotHandlerOptions {
   onEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
   onCreateKanbanTask?: (params: { boardSlug: string; title: string; body?: string }) => Promise<void>;
   onPauseResume?: (action: "pause" | "resume") => Promise<void>;
+  onRestartGateway?: () => Promise<void>;
+  getSystemStatus?: () => Promise<{
+    uptimeMs?: number;
+    tunnelProvider?: string;
+    tunnelConnected?: boolean;
+    activeRuns?: number;
+    alerts?: string[];
+  }>;
   /**
    * Shared approval-forwarding path (outbox + dead-letter) injected by the
    * host; the inline submit remains as standalone fallback when absent.
@@ -191,6 +204,8 @@ export class TeamsBotHandler {
       isOwner: (oid) => this.roleOf(oid) === "owner",
       hasCollaboratorRole: (oid) => this.hasRole(oid, "collaborator"),
       onPauseResume: this.options.onPauseResume,
+      getSystemStatus: this.options.getSystemStatus,
+      publicBaseUrl: this.options.publicBaseUrl,
       onEvent: this.options.onEvent,
       issueProjectProposalCard: (params) => this.issueProjectProposalCard(params),
     };
@@ -222,6 +237,9 @@ export class TeamsBotHandler {
       hermesClient: this.options.hermesClient,
       proactiveSender: this.options.proactiveSender,
       hasCollaboratorRole: (oid) => this.hasRole(oid, "collaborator"),
+      isOwner: (oid) => this.roleOf(oid) === "owner",
+      onPauseResume: this.options.onPauseResume,
+      onRestartGateway: this.options.onRestartGateway,
       onEvent: this.options.onEvent,
     };
   }
@@ -370,6 +388,18 @@ export class TeamsBotHandler {
         });
       }
 
+      // Owner-only operations card actions (/status, /ops).
+      if (activity.value?.action === "h365_ops") {
+        return await handleSystemOpsAction(this.cardActionsDeps(), {
+          value: activity.value,
+          conversationId: activity.conversation?.id,
+          serviceUrl: activity.serviceUrl,
+          actorOid,
+          tenantId,
+          correlationId,
+        });
+      }
+
       // Teams native AI feedback loop (thumbs up / thumbs down)
       if (
         activity.type === "invoke" &&
@@ -389,6 +419,34 @@ export class TeamsBotHandler {
         const actionObj = (activity.value?.action as Record<string, unknown> | undefined) ?? {};
         const verb = typeof actionObj.verb === "string" ? actionObj.verb : "";
         const actionData = (actionObj.data as Record<string, unknown> | undefined) ?? {};
+        if (verb === "h365_ops") {
+          const opsRes = await handleSystemOpsAction(this.cardActionsDeps(), {
+            value: actionData,
+            conversationId: activity.conversation?.id,
+            serviceUrl: activity.serviceUrl,
+            actorOid,
+            tenantId,
+            correlationId,
+          });
+          if (opsRes.status === 200) {
+            return {
+              status: 200,
+              body: {
+                statusCode: 200,
+                type: "application/vnd.microsoft.activity.message",
+                value: String(opsRes.body.message ?? "Operation completed."),
+              },
+            };
+          }
+          return {
+            status: 200,
+            body: {
+              statusCode: opsRes.status,
+              type: "application/vnd.microsoft.error",
+              value: { code: "ActionFailed", message: String(opsRes.body.error ?? "System operation failed") },
+            },
+          };
+        }
         if (verb === "h365_approval_refresh") {
           return handleApprovalCardRefresh(this.searchAndUnfurlDeps(), {
             approvalId: String(actionData.approvalId ?? ""),

@@ -23,6 +23,8 @@
     "setup": "node scripts/setup.mjs",
     "setup:dry": "node scripts/setup.mjs --dry-run",
     "setup:ui": "node apps/setup-ui/server.mjs --open",
+    "hermes365": "node scripts/hermes365-cli.mjs",
+    "deploy:local": "node scripts/deploy-release.mjs",
     "dev:integration": "pnpm --filter @hermes365/integration dev",
     "package:teams": "node scripts/package-teams-app.mjs",
     "clean": "pnpm -r --if-present clean",

@@ -463,6 +463,7 @@ describe("OpenAPI parity (DOC-3)", () => {
       "get /local/diagnostics",
       "post /local/approvals/{id}/decision",
       "post /local/hermes-events",
+      "post /local/system/{action}",
     ]);
   });
 

@@ -626,3 +626,147 @@ export function buildCodeDiffCard(params: {
       : undefined,
   };
 }
+
+/** Interactive Operations & Status Adaptive Card for /status and /ops. */
+export function buildSystemStatusCard(params: {
+  gatewayReachable: boolean;
+  hermesVersion?: string | null;
+  tunnelProvider?: string;
+  tunnelConnected?: boolean;
+  uptimeMs?: number;
+  agentsCount: number;
+  activeRunsCount: number;
+  pendingApprovalsCount: number;
+  alerts?: string[];
+  publicBaseUrl?: string;
+}): AdaptiveCardPayload {
+  const alerts = params.alerts ?? [];
+  const statusHeadline = !params.gatewayReachable
+    ? "Hermes 365 · Gateway Offline"
+    : alerts.length > 0
+      ? `Hermes 365 · ${alerts.length} Active Alert(s)`
+      : "Hermes 365 · Online";
+  const statusColor = !params.gatewayReachable ? "Attention" : alerts.length > 0 ? "Warning" : "Good";
+  const uptimeMinutes = params.uptimeMs !== undefined ? Math.floor(Math.max(0, params.uptimeMs) / 60_000) : null;
+  const uptimeText =
+    uptimeMinutes === null
+      ? "—"
+      : uptimeMinutes >= 1440
+        ? `${Math.floor(uptimeMinutes / 1440)}d ${Math.floor((uptimeMinutes % 1440) / 60)}h`
+        : uptimeMinutes >= 60
+          ? `${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m`
+          : `${uptimeMinutes}m`;
+
+  const facts: Array<{ title: string; value: string }> = [
+    {
+      title: "Hermes Gateway",
+      value: params.gatewayReachable ? `Connected (${sanitizeForTeams(params.hermesVersion ?? "v0.23.1")})` : "Offline",
+    },
+    {
+      title: "Tunnel",
+      value: params.tunnelProvider
+        ? `${sanitizeForTeams(params.tunnelProvider)} (${params.tunnelConnected ? "connected" : "disconnected"})`
+        : "Configured",
+    },
+    { title: "Uptime", value: uptimeText },
+    { title: "Agents", value: String(params.agentsCount) },
+    { title: "Active Runs", value: String(params.activeRunsCount) },
+    { title: "Pending Approvals", value: String(params.pendingApprovalsCount) },
+  ];
+  if (alerts.length > 0) {
+    facts.push({ title: "Alerts", value: alerts.map((a) => sanitizeForTeams(a)).join(", ") });
+  }
+
+  const actions: Array<Record<string, unknown>> = [
+    {
+      type: "Action.Execute",
+      title: "Pause Dispatch",
+      verb: "h365_ops",
+      data: { action: "h365_ops", op: "pause" },
+    },
+    {
+      type: "Action.Execute",
+      title: "Resume Dispatch",
+      verb: "h365_ops",
+      style: "positive",
+      data: { action: "h365_ops", op: "resume" },
+    },
+    {
+      type: "Action.Execute",
+      title: "Restart Gateway",
+      verb: "h365_ops",
+      data: { action: "h365_ops", op: "restart_gateway" },
+    },
+  ];
+  if (params.publicBaseUrl?.startsWith("https://")) {
+    actions.push({
+      type: "Action.OpenUrl",
+      title: "Open Diagnostics",
+      url: `${params.publicBaseUrl.replace(/\/+$/, "")}/app/diagnostics`,
+    });
+  }
+
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      {
+        type: "TextBlock",
+        text: statusHeadline,
+        weight: "Bolder",
+        size: "Medium",
+        color: statusColor,
+        wrap: true,
+      },
+      { type: "FactSet", facts },
+    ],
+    actions,
+  };
+}
+
+/** Proactive system alert card pushed to the owner on alert transitions. */
+export function buildSystemAlertCard(params: {
+  alert: string;
+  transition: "raised" | "resolved";
+  activeAlerts: string[];
+  publicBaseUrl?: string;
+}): AdaptiveCardPayload {
+  const isRaised = params.transition === "raised";
+  const label = sanitizeForTeams(params.alert.replace(/_/g, " "));
+  return {
+    type: "AdaptiveCard",
+    $schema: SCHEMA_URL,
+    version: "1.5",
+    body: [
+      {
+        type: "TextBlock",
+        text: isRaised ? `System Alert Raised: ${label}` : `System Alert Resolved: ${label}`,
+        weight: "Bolder",
+        size: "Medium",
+        color: isRaised ? "Attention" : "Good",
+        wrap: true,
+      },
+      {
+        type: "FactSet",
+        facts: [
+          { title: "Alert Code", value: sanitizeForTeams(params.alert) },
+          { title: "State", value: isRaised ? "RAISED" : "RESOLVED" },
+          {
+            title: "Active Alerts",
+            value: params.activeAlerts.length > 0 ? params.activeAlerts.map(sanitizeForTeams).join(", ") : "None",
+          },
+        ],
+      },
+    ],
+    actions: params.publicBaseUrl?.startsWith("https://")
+      ? [
+          {
+            type: "Action.OpenUrl",
+            title: "Open Diagnostics",
+            url: `${params.publicBaseUrl.replace(/\/+$/, "")}/app/diagnostics`,
+          },
+        ]
+      : undefined,
+  };
+}

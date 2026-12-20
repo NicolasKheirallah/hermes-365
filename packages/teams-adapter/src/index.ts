@@ -15,6 +15,8 @@ export {
   buildStageViewAction,
   buildUnfurledEntityCard,
   buildCodeDiffCard,
+  buildSystemStatusCard,
+  buildSystemAlertCard,
   type AdaptiveCardPayload,
 } from "./cards.js";
 export {
@@ -55,4 +57,9 @@ export {
   type SuspendedDeliveryOutcome,
 } from "./bot-handler.js";
 export { handleSlashCommand, type SlashCommandsDeps } from "./slash-commands.js";
-export { handleClarifyAction, handlePrReviewAction, type CardActionsDeps } from "./card-actions.js";
+export {
+  handleClarifyAction,
+  handlePrReviewAction,
+  handleSystemOpsAction,
+  type CardActionsDeps,
+} from "./card-actions.js";

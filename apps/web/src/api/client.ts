@@ -357,6 +357,15 @@ export interface SystemMetricsDto {
   };
   kanbanWatchesAlive: number | null;
   kanbanWatcherFailingBoards: string[];
+  pendingRestore?: boolean;
+}
+
+export interface RedactedLogEntryDto {
+  ts: string;
+  level: "debug" | "info" | "warn" | "error";
+  event: string;
+  correlationId?: string;
+  fields: Record<string, unknown>;
 }
 
 export interface ModelOptionsResponse {
@@ -1074,6 +1083,33 @@ export class Hermes365ApiClient {
 
   async getSystemMetrics(): Promise<SystemMetricsDto> {
     return this.request<SystemMetricsDto>("/api/v1/system/metrics");
+  }
+
+  async restartIntegrationService(): Promise<{ ok: boolean; restarting: boolean; message: string }> {
+    return this.request("/api/v1/system/restart", {
+      method: "POST",
+      body: JSON.stringify({ confirmed: true }),
+    });
+  }
+
+  async restartHermesGateway(): Promise<{ ok: boolean; output?: string }> {
+    return this.request("/api/v1/system/restart-gateway", {
+      method: "POST",
+      body: JSON.stringify({ confirmed: true }),
+    });
+  }
+
+  async getSystemLogs(opts?: {
+    level?: "debug" | "info" | "warn" | "error";
+    limit?: number;
+    correlationId?: string;
+  }): Promise<{ logs: RedactedLogEntryDto[]; count: number; minLevel: string }> {
+    const qs = new URLSearchParams();
+    if (opts?.level) qs.set("level", opts.level);
+    if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
+    if (opts?.correlationId) qs.set("correlationId", opts.correlationId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request(`/api/v1/system/logs${suffix}`);
   }
 
   async getProjectByChannel(channelId: string): Promise<ProjectContext | null> {

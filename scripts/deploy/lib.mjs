@@ -122,6 +122,22 @@ export function renderLaunchdPlist(template, { nodePath, repoRoot, homeDir }) {
   return rendered;
 }
 
+/**
+ * Render the macOS newsyslog rotation config for this user.
+ * Replaces /Users/REPLACE_WITH_USER and REPLACE_USER; throws on leftover placeholders.
+ */
+export function renderNewsyslogConf(template, { homeDir, username }) {
+  const rendered = String(template)
+    .replaceAll("/Users/REPLACE_WITH_USER", String(homeDir))
+    .replaceAll("REPLACE_USER", String(username));
+  for (const token of ["REPLACE_WITH_USER", "REPLACE_USER"]) {
+    if (rendered.includes(token)) {
+      throw new Error(`newsyslog template still contains unexpanded placeholder: ${token}`);
+    }
+  }
+  return rendered;
+}
+
 /** Extract the stable *.ts.net domain from `tailscale status --json` output. */
 export function deriveTailscaleDomain(statusJson) {
   const dnsName = statusJson?.Self?.DNSName;

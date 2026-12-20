@@ -14,6 +14,9 @@ export interface CardActionsDeps {
   hermesClient: HermesGatewayClient;
   proactiveSender: ProactiveSender;
   hasCollaboratorRole: (oid: string) => boolean;
+  isOwner?: (oid: string) => boolean;
+  onPauseResume?: (action: "pause" | "resume") => Promise<void>;
+  onRestartGateway?: () => Promise<void>;
   onEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
 }
 
@@ -125,4 +128,74 @@ export function handlePrReviewAction(
     payload: { target: targetRef, decision, actorOid },
   });
   return { status: 200, body: { status: "card_action_recorded", action: "h365_pr_review", decision } };
+}
+
+/** h365_ops: owner-only operations action from the /status or /ops Adaptive Card. */
+export async function handleSystemOpsAction(
+  deps: CardActionsDeps,
+  params: {
+    value: Record<string, unknown>;
+    conversationId?: string;
+    serviceUrl?: string;
+    actorOid: string;
+    tenantId: string;
+    correlationId: string;
+  },
+): Promise<BotActivityResponse> {
+  const { actorOid, tenantId, correlationId } = params;
+  const op = typeof params.value.op === "string" ? params.value.op : "";
+  if (op !== "pause" && op !== "resume" && op !== "restart_gateway") {
+    return { status: 400, body: { error: "Invalid system operation" } };
+  }
+  const isOwner = deps.isOwner ? deps.isOwner(actorOid) : false;
+  if (!isOwner) {
+    deps.store.appendAuditEvent({
+      correlationId,
+      actorOid,
+      tenantId,
+      action: `system.${op}`,
+      target: "hermes-gateway",
+      outcome: "denied",
+      metadata: { reason: "insufficient_role", surface: "teams-card" },
+    });
+    return { status: 403, body: { error: "Owner role required for system operations" } };
+  }
+  try {
+    if (op === "pause" || op === "resume") {
+      if (!deps.onPauseResume) {
+        return { status: 501, body: { error: "Pause/resume handler not configured" } };
+      }
+      await deps.onPauseResume(op);
+      deps.onEvent?.({ type: `system.${op}d`, payload: { actorOid } });
+    } else if (op === "restart_gateway") {
+      if (!deps.onRestartGateway) {
+        return { status: 501, body: { error: "Gateway restart handler not configured" } };
+      }
+      await deps.onRestartGateway();
+      deps.onEvent?.({ type: "system.gateway_restarted", payload: { actorOid } });
+    }
+    deps.store.appendAuditEvent({
+      correlationId,
+      actorOid,
+      tenantId,
+      action: `system.${op}`,
+      target: "hermes-gateway",
+      outcome: "allowed",
+      metadata: { surface: "teams-card" },
+    });
+    const label =
+      op === "pause"
+        ? "Hermes dispatch paused."
+        : op === "resume"
+          ? "Hermes dispatch resumed."
+          : "Hermes gateway restart requested.";
+    if (params.conversationId && params.serviceUrl) {
+      await deps.proactiveSender
+        .send({ conversationId: params.conversationId, serviceUrl: params.serviceUrl, text: label })
+        .catch(() => undefined);
+    }
+    return { status: 200, body: { status: "ops_completed", op, message: label } };
+  } catch (err) {
+    return { status: 502, body: { error: err instanceof Error ? err.message : String(err) } };
+  }
 }

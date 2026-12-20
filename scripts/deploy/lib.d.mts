@@ -10,6 +10,10 @@ export function renderLaunchdPlist(
   template: string,
   opts: { nodePath: string; repoRoot: string; homeDir: string }
 ): string;
+export function renderNewsyslogConf(
+  template: string,
+  opts: { homeDir: string; username: string }
+): string;
 export function deriveTailscaleDomain(statusJson: unknown): string | null;
 export function funnelStatusShowsPort(statusText: unknown, port: number | string): boolean;
 export function pickDefaultChiefOfStaff(profileNames: string[]): string | null;

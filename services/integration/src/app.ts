@@ -8,6 +8,7 @@ import { registerExactSecretsForRedaction } from "@hermes365/auth";
 import { buildOpenApiDocument } from "@hermes365/contracts";
 import { TeamsBotHandler, type TeamsActivity } from "@hermes365/teams-adapter";
 import { logEvent } from "./logger.js";
+import { computeSystemAlerts, readBackupStats } from "./system-alerts.js";
 import {
   createApiContext,
   handleError,
@@ -75,6 +76,28 @@ export function createIntegrationApp(deps: IntegrationAppDeps): {
     onPauseResume: async (action) => {
       if (action === "pause") await cliBridge.pauseHermes();
       else await cliBridge.resumeHermes();
+    },
+    onRestartGateway: async () => {
+      await cliBridge.restartGateway();
+    },
+    getSystemStatus: async () => {
+      const tunnel = await deps.tunnelProvider.probeStatus();
+      const backups = readBackupStats(deps.config.dbPath);
+      const alerts = computeSystemAlerts({
+        dbIntegrityOk: ctx.health.dbIntegrity.ok,
+        scheduledBackupCount: backups.scheduledBackupCount,
+        newestScheduledBackupMs: backups.newestScheduledBackupMs,
+        deadLetteredApprovals: deps.store.countDeadLetteredApprovals(),
+        watcherFailingBoards: deps.getKanbanWatcherState?.()?.failingBoards ?? null,
+        unhandledRejections: deps.getUnhandledRejectionCount?.() ?? 0,
+      });
+      return {
+        uptimeMs: Math.round(process.uptime() * 1000),
+        tunnelProvider: tunnel.provider,
+        tunnelConnected: tunnel.connected,
+        activeRuns: deps.store.listActiveRuns().filter((r) => r.status !== "pending").length,
+        alerts,
+      };
     },
     forwardApprovalDecision: ctx.approvals.forwardApprovalDecision,
     updateApprovalCard: ctx.approvals.updateApprovalCard,

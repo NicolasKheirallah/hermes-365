@@ -471,6 +471,29 @@ final class CompanionState: NSObject, ObservableObject {
         }
     }
 
+    func runLocalSystemAction(_ action: String) async {
+        guard let url = URL(string: "http://127.0.0.1:\(diagPort)/local/system/\(action)") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = LaunchdServiceController.localDiagToken(), !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        var failure: String?
+        do {
+            let (_, response) = try await URLSession.shared.data(for: req)
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                failure = "System action '\(action)' failed (HTTP \(http.statusCode))."
+            }
+        } catch {
+            failure = "System action '\(action)' failed: service unreachable."
+        }
+        await self.refresh()
+        if let failure {
+            self.lastError = failure
+        }
+    }
+
     func refreshLogs() {
         self.recentLogs = LaunchdServiceController.readRecentLogs()
     }

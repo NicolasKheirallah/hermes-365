@@ -15,6 +15,7 @@ struct Hermes365CompanionApp: App {
     @State private var denyReason: String = "Decided from macOS menu bar companion"
     @State private var confirmRestart: Bool = false
     @State private var confirmStop: Bool = false
+    @State private var logLevelFilter: String = "all"
 
     var body: some Scene {
         MenuBarExtra {
@@ -110,6 +111,33 @@ struct Hermes365CompanionApp: App {
 
                 Button("Open Workspace") {
                     NSWorkspace.shared.open(ServicePorts.workspaceURL)
+                }
+
+                if let publicUrl = state.diagnostics?.tunnel.publicUrl, !publicUrl.isEmpty {
+                    Button("Copy Public Tunnel URL") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(publicUrl, forType: .string)
+                    }
+                }
+
+                if state.serviceReachable {
+                    HStack(spacing: 6) {
+                        Button("Pause") {
+                            Task { await state.runLocalSystemAction("pause") }
+                        }
+                        .controlSize(.small)
+                        .disabled(state.isRefreshing)
+                        Button("Resume") {
+                            Task { await state.runLocalSystemAction("resume") }
+                        }
+                        .controlSize(.small)
+                        .disabled(state.isRefreshing)
+                        Button("Restart Gateway") {
+                            Task { await state.runLocalSystemAction("restart-gateway") }
+                        }
+                        .controlSize(.small)
+                        .disabled(state.isRefreshing)
+                    }
                 }
 
                 Button {
@@ -233,10 +261,17 @@ struct Hermes365CompanionApp: App {
                 HStack {
                     Text("Integration Service Logs").font(.headline)
                     Spacer()
+                    Picker("Level", selection: $logLevelFilter) {
+                        Text("All").tag("all")
+                        Text("Warn+").tag("warn")
+                        Text("Error").tag("error")
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 180)
                     Button("Refresh") { state.refreshLogs() }
                 }
                 ScrollView {
-                    Text(state.recentLogs.isEmpty ? "No logs loaded." : state.recentLogs)
+                    Text(filteredLogs)
                         .font(.system(.caption, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
@@ -245,6 +280,21 @@ struct Hermes365CompanionApp: App {
             .padding(14)
             .frame(minWidth: 560, minHeight: 360)
         }
+    }
+
+    private var filteredLogs: String {
+        guard !state.recentLogs.isEmpty else { return "No logs loaded." }
+        if logLevelFilter == "all" { return state.recentLogs }
+        let lines = state.recentLogs.components(separatedBy: .newlines).filter { line in
+            if logLevelFilter == "error" {
+                return line.contains("\"level\":\"error\"") || line.localizedCaseInsensitiveContains("error")
+            }
+            return line.contains("\"level\":\"error\"")
+                || line.contains("\"level\":\"warn\"")
+                || line.localizedCaseInsensitiveContains("warn")
+                || line.localizedCaseInsensitiveContains("error")
+        }
+        return lines.isEmpty ? "No matching log entries for filter '\(logLevelFilter)'." : lines.joined(separator: "\n")
     }
 
     private var pendingBadgeCount: Int {

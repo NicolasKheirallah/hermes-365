@@ -44,6 +44,12 @@ export class HermesGatewayAdminBridge {
     return { stdout };
   }
 
+  /** Restarts the local Hermes gateway daemon (`hermes gateway restart`). */
+  async restartGateway(): Promise<{ stdout: string }> {
+    const { stdout } = await this.runner(this.binPath, ["gateway", "restart"], { timeoutMs: 30_000 });
+    return { stdout };
+  }
+
   /** Scheduler liveness (`hermes cron status`) — human-readable stdout. */
   async cronStatus(): Promise<{ stdout: string }> {
     const { stdout } = await this.runner(this.binPath, ["cron", "status"]);

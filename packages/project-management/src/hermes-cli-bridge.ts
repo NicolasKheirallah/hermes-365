@@ -142,6 +142,7 @@ export class HermesCliBridge {
     this.installSkill = this.gatewayAdmin.installSkill.bind(this.gatewayAdmin);
     this.pauseHermes = this.gatewayAdmin.pauseHermes.bind(this.gatewayAdmin);
     this.resumeHermes = this.gatewayAdmin.resumeHermes.bind(this.gatewayAdmin);
+    this.restartGateway = this.gatewayAdmin.restartGateway.bind(this.gatewayAdmin);
     this.setProfileModel = this.gatewayAdmin.setProfileModel.bind(this.gatewayAdmin);
     this.cronStatus = this.gatewayAdmin.cronStatus.bind(this.gatewayAdmin);
     this.cronRuns = this.gatewayAdmin.cronRuns.bind(this.gatewayAdmin);
@@ -651,6 +652,7 @@ export class HermesCliBridge {
   installSkill!: HermesGatewayAdminBridge["installSkill"];
   pauseHermes!: HermesGatewayAdminBridge["pauseHermes"];
   resumeHermes!: HermesGatewayAdminBridge["resumeHermes"];
+  restartGateway!: HermesGatewayAdminBridge["restartGateway"];
   setProfileModel!: HermesGatewayAdminBridge["setProfileModel"];
   cronStatus!: HermesGatewayAdminBridge["cronStatus"];
   cronRuns!: HermesGatewayAdminBridge["cronRuns"];

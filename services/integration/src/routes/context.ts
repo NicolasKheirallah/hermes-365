@@ -67,6 +67,8 @@ export interface IntegrationAppDeps {
   enableApprovalForwardRetry?: boolean;
   /** Optional Kanban watcher health source for /system/metrics (wired in index.ts). */
   getKanbanWatcherState?: () => KanbanWatcherState | null;
+  /** Optional graceful-exit callback for owner-initiated remote restart (wired in index.ts). */
+  requestRestart?: () => void;
   verifyBotRequest?: (req: Request) => Promise<void>;
   /**
    * Cryptographic verifier for delegated Graph tokens (signature + issuer +

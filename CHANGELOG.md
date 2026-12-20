@@ -4,6 +4,30 @@ Version history for Hermes 365. The single source of truth for the reported
 service version is the root `package.json` (`SERVICE_VERSION` in
 `@hermes365/contracts`, kept in parity by test).
 
+## Unreleased (post-0.4.0) — 2026-12-20
+
+- **Background Lifecycle & Packaging:** Hardened `launchd` template with
+  `ExitTimeOut` (30s) and `ProcessType: Interactive`, shipped
+  `infrastructure/launchd/com.hermes365.newsyslog.conf.template` +
+  `renderNewsyslogConf()`, added opt-in activity-scoped macOS sleep prevention
+  (`HERMES365_PREVENT_SLEEP=true` via `caffeinate -i` only while runs are
+  active), and synced `scripts/package-macos-app.sh` version from root
+  `package.json` with an `--install` flag.
+- **Remote Teams Ops & Diagnostics:** Upgraded `/status` (and added `/ops`) to
+  an interactive Adaptive Card with owner-gated `Action.Execute` controls
+  (Pause, Resume, Restart Gateway, Open Diagnostics), wired proactive Teams
+  alert cards on system alert transitions (10-minute cooldown), added
+  owner-only `POST /api/v1/system/restart`, `POST /api/v1/system/restart-gateway`,
+  and redacted `GET /api/v1/system/logs` (200-entry ring buffer), and surfaced
+  pending staged restores, lifecycle controls, and redacted logs in
+  `DiagnosticsView`.
+- **Local CLI, Atomic Deployer & macOS Companion:** Added unified
+  `scripts/hermes365-cli.mjs` (`pnpm hermes365`, `install-cli` shim), atomic
+  `scripts/deploy-release.mjs` (`~/.hermes365/releases` + `current` symlink +
+  `/readyz` auto-rollback + `--rollback`), loopback `POST /local/system/:action`,
+  and macOS menu bar Pause/Resume/Restart Gateway, Copy Public URL, and log
+  level filtering.
+
 ## 0.4.0 — 2026-12-20
 
 - **Microsoft Work IQ (GA June 2026):** Added `WorkIQClient` (MCP JSON-RPC 2.0
